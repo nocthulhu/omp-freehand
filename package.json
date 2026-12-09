@@ -1,0 +1,139 @@
+{
+  "name": "omp-freehand",
+  "version": "40.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Native-first model autonomy and reversible context management for OMP",
+  "omp": {
+    "name": "Freehand",
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "settings": {
+      "preset": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "balanced",
+          "autonomous",
+          "raw",
+          "off"
+        ],
+        "default": "inherit",
+        "description": "Autonomy preset; inherit keeps the saved profile. Presets never create grants. Run /freehand settings reload after edits."
+      },
+      "promptMode": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "normal",
+          "minimal",
+          "freehand",
+          "raw"
+        ],
+        "default": "inherit",
+        "description": "Prompt style override. An explicit --system-prompt-template still takes precedence."
+      },
+      "toolProfile": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "hybrid",
+          "bash",
+          "off"
+        ],
+        "default": "inherit",
+        "description": "Native tool selection profile. Never widens a restricted or off profile; dynamic grants stay explicit."
+      },
+      "skillMode": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "catalog",
+          "full"
+        ],
+        "default": "inherit",
+        "description": "Verified skill catalog (compact) or full native skill descriptions."
+      },
+      "memoryMode": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "lean"
+        ],
+        "default": "inherit",
+        "description": "Memory tool exposure in the hybrid profile only; the native memory backend is unchanged."
+      },
+      "telemetry": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "manual",
+          "auto",
+          "adaptive",
+          "ui"
+        ],
+        "default": "inherit",
+        "description": "auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request."
+      },
+      "contextEditing": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "enabled",
+          "paused"
+        ],
+        "default": "inherit",
+        "description": "enabled applies saved reversible overlays; paused bypasses them without deleting history."
+      },
+      "discovery": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "essential",
+          "discoverable"
+        ],
+        "default": "inherit",
+        "description": "Native tool presentation (essential top-level or discoverable). Restart OMP to apply."
+      },
+      "telemetryInterval": {
+        "type": "number",
+        "min": 1,
+        "max": 128,
+        "step": 1,
+        "default": 8,
+        "description": "Minimum completed turns between pulse updates (1-128)."
+      },
+      "statusIndicator": {
+        "type": "boolean",
+        "default": true,
+        "description": "Show the compact FH status in the OMP/Tern status bar (interactive UI only)."
+      },
+      "quietStartup": {
+        "type": "boolean",
+        "default": true,
+        "description": "Suppress the routine Freehand startup notification."
+      },
+      "promptCache": {
+        "type": "boolean",
+        "default": true,
+        "description": "Reuse exact verified prompt/skill projections within the session (local CPU only)."
+      },
+      "pressureThreshold": {
+        "type": "number",
+        "min": 0,
+        "max": 95,
+        "step": 5,
+        "default": 60,
+        "description": "Context percent where the pulse adds reclaimable tool-result hotspots. 0 disables the hint."
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "bench:local": "node --experimental-strip-types scripts/perf.mjs"
+  }
+}
