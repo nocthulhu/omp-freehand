@@ -28,11 +28,91 @@ function fakeHost({ values = {} } = {}) {
     compactionThresholdTokens: handle('compaction.thresholdTokens'),
     compactionModelThresholdsEnabled: handle('compaction.modelThresholdsEnabled'),
     compactionModelThresholds: handle('compaction.modelThresholds'),
+    compactionSupersedeReads: handle('compaction.supersedeReads'),
+    compactionDropUseless: handle('compaction.dropUseless'),
+    ttsrEnabled: handle('ttsr.enabled'),
+    intentTracing: handle('tools.intentTracing'),
+    outputMaxColumns: handle('tools.outputMaxColumns'),
+    shellMinimizerEnabled: handle('shellMinimizer.enabled'),
+    todoMidRunNudges: handle('todo.midRunNudges'),
+    cacheWarmingStrategy: handle('providers.cacheWarmingStrategy'),
     skillful: handle('skillful'),
     todoReminders: handle('todo.reminders'),
     systemPromptTemplates: handle('systemPromptTemplates'),
   };
   return { calls, handles, get: id => overrides.get(id) };
+}
+
+// Mirrors OMP's overlay reads: a child scope falls through to its parent, and
+// writes stay in the layer they were made on. Used for isolation tests.
+function scopedHost() {
+  const layers = new WeakMap();
+  const layerOf = settings => {
+    let map = layers.get(settings);
+    if (!map) {
+      map = new Map();
+      layers.set(settings, map);
+    }
+    return map;
+  };
+  const root = { getProvenance: () => undefined };
+  const child = { overlayParent: () => root, getProvenance: () => undefined };
+  const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value);
+  const effective = (settings, id) => {
+    const stack = [];
+    let current = settings;
+    while (current) {
+      const map = layers.get(current);
+      if (map?.has(id)) stack.unshift(map.get(id));
+      current = current.overlayParent?.();
+    }
+    if (!stack.length) return undefined;
+    return stack.reduce((acc, value) => (isRecord(acc) && isRecord(value) ? { ...acc, ...value } : value));
+  };
+  const calls = [];
+  const handle = id => ({
+    id,
+    override(settings, value) {
+      calls.push([id, value, settings === child ? 'child' : 'parent']);
+      const map = layerOf(settings);
+      if (value === undefined) map.delete(id);
+      else map.set(id, value);
+    },
+    get(settings) {
+      return effective(settings, id);
+    },
+    provenance(settings) {
+      return effective(settings, id) === undefined ? 'global' : 'runtime';
+    },
+  });
+  const handles = {
+    findScopedSettings: cwd => (cwd === '/parent' ? root : cwd === '/child' ? child : null),
+    compactionThresholdPercent: handle('compaction.thresholdPercent'),
+    compactionIdleEnabled: handle('compaction.idleEnabled'),
+    compactionThresholdTokens: handle('compaction.thresholdTokens'),
+    compactionModelThresholdsEnabled: handle('compaction.modelThresholdsEnabled'),
+    compactionModelThresholds: handle('compaction.modelThresholds'),
+    compactionSupersedeReads: handle('compaction.supersedeReads'),
+    compactionDropUseless: handle('compaction.dropUseless'),
+    ttsrEnabled: handle('ttsr.enabled'),
+    intentTracing: handle('tools.intentTracing'),
+    outputMaxColumns: handle('tools.outputMaxColumns'),
+    shellMinimizerEnabled: handle('shellMinimizer.enabled'),
+    todoMidRunNudges: handle('todo.midRunNudges'),
+    cacheWarmingStrategy: handle('providers.cacheWarmingStrategy'),
+    skillful: handle('skillful'),
+    todoReminders: handle('todo.reminders'),
+    systemPromptTemplates: handle('systemPromptTemplates'),
+  };
+  return {
+    root,
+    child,
+    handles,
+    calls,
+    seed: (settings, id, value) => layerOf(settings).set(id, value),
+    own: (settings, id) => layers.get(settings)?.get(id),
+    effective,
+  };
 }
 
 const ctx = { cwd: '/tmp/fh-native', sessionManager: { getSessionId: () => 'session-1' } };
@@ -44,8 +124,10 @@ const state = (patch = {}) => ({
   reminders: 'native',
   ...patch,
 });
+const freehand = (patch = {}) =>
+  state({ ttsr: 'off', intentTracing: 'off', bashOutput: 'raw', autoPrune: 'off', reminders: 'off', ...patch });
 
-test('last-resort maps to thresholdPercent, idle off, and neutralizes outranking limits', async () => {
+test('last-resort maps to thresholdPercent, idle off, cache keepalive, and neutralizes outranking limits', async () => {
   const host = fakeHost({
     values: { 'compaction.thresholdTokens': 250000, 'compaction.modelThresholds': { 'test/*': 80 } },
   });
@@ -53,7 +135,7 @@ test('last-resort maps to thresholdPercent, idle off, and neutralizes outranking
   const adapter = createNativeAdapter({ loadHost: async () => host.handles });
   const report = await adapter.sync(
     ctx,
-    state({ compactionMode: 'last-resort', compactionReserve: 90, skillMode: 'off', reminders: 'off' }),
+    freehand({ compactionMode: 'last-resort', compactionReserve: 90, skillMode: 'off' }),
   );
   assert.equal(report.available, true);
   assert.equal(host.get('compaction.thresholdPercent'), 90);
@@ -62,30 +144,62 @@ test('last-resort maps to thresholdPercent, idle off, and neutralizes outranking
   assert.equal(host.get('compaction.modelThresholdsEnabled'), false);
   assert.equal(host.get('skillful'), false);
   assert.equal(host.get('todo.reminders'), false);
+  assert.equal(host.get('todo.midRunNudges'), 'off');
+  assert.equal(host.get('ttsr.enabled'), false);
+  assert.equal(host.get('tools.intentTracing'), false);
+  assert.equal(host.get('tools.outputMaxColumns'), 0);
+  assert.equal(host.get('shellMinimizer.enabled'), false);
+  assert.equal(host.get('compaction.supersedeReads'), false);
+  assert.equal(host.get('compaction.dropUseless'), false);
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'keepalive');
+  assert.deepEqual(report.compaction, {
+    mode: 'last-resort',
+    window: null,
+    thresholdTokens: null,
+    fallback: true,
+  });
 });
 
 test('native mode applies no overrides and clears ones already set', async () => {
   const host = fakeHost();
   const adapter = createNativeAdapter({ loadHost: async () => host.handles });
-  await adapter.sync(ctx, state({ compactionMode: 'last-resort', skillMode: 'off', reminders: 'off' }));
+  await adapter.sync(ctx, freehand({ compactionMode: 'last-resort', skillMode: 'off' }));
   assert.equal(host.get('compaction.idleEnabled'), false);
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'keepalive');
   const report = await adapter.sync(ctx, state());
   assert.deepEqual(
     [...report.cleared].sort(),
-    ['compaction.idleEnabled', 'compaction.thresholdPercent', 'skillful', 'todo.reminders'].sort(),
+    [
+      'compaction.dropUseless',
+      'compaction.idleEnabled',
+      'compaction.supersedeReads',
+      'compaction.thresholdPercent',
+      'providers.cacheWarmingStrategy',
+      'shellMinimizer.enabled',
+      'skillful',
+      'todo.midRunNudges',
+      'todo.reminders',
+      'tools.intentTracing',
+      'tools.outputMaxColumns',
+      'ttsr.enabled',
+    ].sort(),
   );
   assert.equal(host.get('compaction.idleEnabled'), undefined);
+  assert.equal(host.get('providers.cacheWarmingStrategy'), undefined);
   assert.equal(host.get('skillful'), undefined);
 });
 
 test('a prior runtime override is restored on clear; a lower layer is revealed', async () => {
-  const host = fakeHost({ values: { 'compaction.thresholdPercent': 42 } });
+  const host = fakeHost({ values: { 'compaction.thresholdPercent': 42, 'providers.cacheWarmingStrategy': 'auto' } });
   const adapter = createNativeAdapter({ loadHost: async () => host.handles });
   await adapter.sync(ctx, state({ compactionMode: 'last-resort', compactionReserve: 90 }));
   assert.equal(host.get('compaction.thresholdPercent'), 90);
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'keepalive');
   const cleared = await adapter.clear(ctx);
   assert(cleared.includes('compaction.thresholdPercent'));
+  assert(cleared.includes('providers.cacheWarmingStrategy'));
   assert.equal(host.get('compaction.thresholdPercent'), 42);
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'auto');
   // idleEnabled had no prior runtime override: clearing removes the runtime layer.
   assert.equal(host.get('compaction.idleEnabled'), undefined);
 });
@@ -114,6 +228,70 @@ test('missing host modules fail closed without throwing', async () => {
   assert.match(report.reason, /no host/);
   assert.deepEqual(report.applied, []);
   assert.deepEqual(await adapter.clear(ctx), []);
+});
+
+test('freehand compaction uses window-16384 and recomputes on model change', async () => {
+  const host = fakeHost({ values: { 'providers.cacheWarmingStrategy': 'auto' } });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  const first = await adapter.sync(
+    { ...ctx, model: { contextWindow: 200000 } },
+    state({ compactionMode: 'freehand' }),
+  );
+  assert.equal(host.get('compaction.thresholdTokens'), 183616);
+  assert.equal(host.get('compaction.idleEnabled'), false);
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'keepalive');
+  assert.deepEqual(first.compaction, {
+    mode: 'freehand',
+    window: 200000,
+    thresholdTokens: 183616,
+    fallback: false,
+  });
+
+  const second = await adapter.sync(
+    { ...ctx, model: { contextWindow: 128000 } },
+    state({ compactionMode: 'freehand' }),
+  );
+  assert.equal(host.get('compaction.thresholdTokens'), 111616);
+  assert.equal(second.compaction.window, 128000);
+  assert.equal(second.compaction.thresholdTokens, 111616);
+  assert.equal(second.compaction.fallback, false);
+});
+
+test('freehand compaction falls back to getContextBreakdown when model window is unavailable', async () => {
+  const host = fakeHost();
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  const report = await adapter.sync(
+    { ...ctx, getContextBreakdown: async () => ({ contextWindow: 32000 }) },
+    state({ compactionMode: 'freehand' }),
+  );
+  assert.equal(host.get('compaction.thresholdTokens'), 15616);
+  assert.equal(report.compaction.window, 32000);
+});
+
+test('freehand compaction with an unknown window falls back to last-resort and reports it', async () => {
+  const host = fakeHost({ values: { 'compaction.thresholdTokens': 250000 } });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  const report = await adapter.sync(ctx, state({ compactionMode: 'freehand', compactionReserve: 88 }));
+  assert.equal(host.get('compaction.thresholdPercent'), 88);
+  assert.equal(host.get('compaction.thresholdTokens'), -1);
+  assert.equal(host.get('compaction.idleEnabled'), false);
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'keepalive');
+  assert.equal(report.compaction.fallback, true);
+  assert.equal(report.compaction.thresholdTokens, null);
+  assert.match(report.reason, /context window unknown/i);
+});
+
+test('cache warming is pinned only for last-resort and freehand', async () => {
+  const host = fakeHost({ values: { 'providers.cacheWarmingStrategy': 'auto' } });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  await adapter.sync(ctx, state({ compactionMode: 'native' }));
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'auto');
+  await adapter.sync(ctx, state({ compactionMode: 'last-resort' }));
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'keepalive');
+  await adapter.sync(ctx, state({ compactionMode: 'freehand' }));
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'keepalive');
+  await adapter.sync(ctx, state({ compactionMode: 'native' }));
+  assert.equal(host.get('providers.cacheWarmingStrategy'), 'auto');
 });
 
 test('prompt template merges the current record, follows the model, and restores it', async () => {
@@ -159,6 +337,64 @@ test('clearing the prompt template through sync restores the prior record', asyn
   const report = await adapter.sync(ctx, state());
   assert(report.cleared.includes('systemPromptTemplates'));
   assert.deepEqual(host.get('systemPromptTemplates'), { 'existing/model': 'C:/templates/user.md' });
+});
+
+test('isolation restores every new setting for an out-of-scope subagent', async () => {
+  const host = scopedHost();
+  host.seed(host.root, 'ttsr.enabled', true);
+  host.seed(host.root, 'tools.intentTracing', true);
+  host.seed(host.root, 'tools.outputMaxColumns', 768);
+  host.seed(host.root, 'shellMinimizer.enabled', true);
+  host.seed(host.root, 'compaction.supersedeReads', true);
+  host.seed(host.root, 'compaction.dropUseless', true);
+  host.seed(host.root, 'todo.reminders', true);
+  host.seed(host.root, 'todo.midRunNudges', 'capped');
+  host.seed(host.root, 'providers.cacheWarmingStrategy', 'auto');
+  host.seed(host.root, 'compaction.thresholdTokens', 250000);
+  host.seed(host.root, 'compaction.idleEnabled', true);
+
+  const parent = createNativeAdapter({ loadHost: async () => host.handles });
+  const parentCtx = { cwd: '/parent', sessionManager: { getSessionId: () => 'parent-session' }, model: { contextWindow: 200000 } };
+  const report = await parent.sync(parentCtx, freehand({ compactionMode: 'freehand' }));
+  assert.equal(host.effective(host.root, 'ttsr.enabled'), false);
+  assert.equal(host.effective(host.root, 'compaction.thresholdTokens'), 183616);
+  assert.equal(host.effective(host.root, 'providers.cacheWarmingStrategy'), 'keepalive');
+  assert.equal(report.compaction.fallback, false);
+
+  const isolated = createNativeAdapter({ loadHost: async () => host.handles });
+  const childCtx = { cwd: '/child', sessionManager: { getSessionId: () => 'child-session' } };
+  const isolatedReport = await isolated.isolate(childCtx);
+  const expected = [
+    'compaction.dropUseless',
+    'compaction.idleEnabled',
+    'compaction.supersedeReads',
+    'compaction.thresholdTokens',
+    'providers.cacheWarmingStrategy',
+    'shellMinimizer.enabled',
+    'todo.midRunNudges',
+    'todo.reminders',
+    'tools.intentTracing',
+    'tools.outputMaxColumns',
+    'ttsr.enabled',
+  ];
+  assert.deepEqual([...isolatedReport.restored].sort(), expected.sort());
+  assert.equal(host.own(host.child, 'ttsr.enabled'), true);
+  assert.equal(host.own(host.child, 'tools.intentTracing'), true);
+  assert.equal(host.own(host.child, 'tools.outputMaxColumns'), 768);
+  assert.equal(host.own(host.child, 'shellMinimizer.enabled'), true);
+  assert.equal(host.own(host.child, 'compaction.supersedeReads'), true);
+  assert.equal(host.own(host.child, 'compaction.dropUseless'), true);
+  assert.equal(host.own(host.child, 'todo.reminders'), true);
+  assert.equal(host.own(host.child, 'todo.midRunNudges'), 'capped');
+  assert.equal(host.own(host.child, 'providers.cacheWarmingStrategy'), 'auto');
+  assert.equal(host.own(host.child, 'compaction.thresholdTokens'), 250000);
+  assert.equal(host.own(host.child, 'compaction.idleEnabled'), true);
+
+  const cleared = await isolated.clear(childCtx);
+  assert.deepEqual([...cleared].sort(), expected.sort());
+  // Clearing the child layer reveals the parent's runtime overrides again.
+  assert.equal(host.effective(host.child, 'ttsr.enabled'), false);
+  assert.equal(host.effective(host.child, 'providers.cacheWarmingStrategy'), 'keepalive');
 });
 
 test('transcript resolution uses the artifacts local root and falls back to temp without one', async () => {

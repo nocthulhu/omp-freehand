@@ -273,9 +273,49 @@ function sessionStarted(ctx: MeterContext | null | undefined, s: State): unknown
   } catch { /* fall back to the in-memory start */ }
   return s?.started;
 }
+function commaCount(value:number):string {
+  return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g,",");
+}
+// The latest provider request's input size: the newest assistant usage in the
+// active branch. Missing, zero-filled, or partial usage is unknown, not zero.
+function latestAssistantInput(ctx:any):number|null {
+  try {
+    const branch=ctx?.sessionManager?.getBranch?.();
+    if(!Array.isArray(branch))return null;
+    for(let i=branch.length-1;i>=0;i--){
+      const entry=branch[i];
+      if(entry?.type!=="message"||entry?.message?.role!=="assistant")continue;
+      const {quality,usage}=normalizeUsage(entry.message.usage);
+      if(!usage||quality==="missing"||quality==="zero-or-unreported")return null;
+      if(usage.input===null||usage.cacheRead===null||usage.cacheWrite===null)return null;
+      return usage.input+usage.cacheRead+usage.cacheWrite;
+    }
+  } catch { /* unavailable */ }
+  return null;
+}
+// FreeHand's status_line, with the meter's existing known/unknown handling.
+function freehandMeterLine(ctx:any,s:State,context:any,opts:{turn?:number;transcriptStatus?:string|null}|undefined,status:string):string {
+  const tokens=latestAssistantInput(ctx)??finite(context?.tokens),window=finite(context?.contextWindow);
+  const ledger=resourceLedger(ctx);
+  const recorded="recordedTokens" in ledger?ledger.recordedTokens:null;
+  let input=finite(recorded?.input),cacheRead=finite(recorded?.cacheRead),cacheWrite=finite(recorded?.cacheWrite),out=finite(recorded?.output);
+  let cost="recordedUSD" in ledger?finite(ledger.recordedUSD?.total):null;
+  // Some providers report usage only on a run's final message, so mid-run totals
+  // read as all zeros. Zero recorded tokens after a completed request is unknown, not zero.
+  if((input??0)+(cacheRead??0)+(cacheWrite??0)+(out??0)===0){input=cacheRead=cacheWrite=out=null;if(!cost)cost=null;}
+  const totalIn=input!==null&&cacheRead!==null&&cacheWrite!==null?input+cacheRead+cacheWrite:null;
+  const observed=finite(s?.observedTurns);
+  const turn=finite(opts?.turn)??observed;
+  const started=sessionStarted(ctx,s);
+  const elapsed=typeof started==="number"&&Number.isFinite(started)?Math.max(0,Date.now()-started)/60_000:null;
+  const line=`[harness] turn ${turn===null?"?":Math.floor(turn)} | context ${tokens===null?"?":commaCount(tokens)}${window===null?"":` / ${commaCount(window)}`} tokens | total in ${totalIn===null?"?":commaCount(totalIn)} (cached ${cacheRead===null?"?":commaCount(cacheRead)}) out ${out===null?"?":commaCount(out)}${cost===null?"":` | $${cost.toFixed(2)}`} | ${elapsed===null?"?":elapsed.toFixed(1)} min elapsed`;
+  return status?`${line} | ${status}`:line;
+}
 export async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:string|null}):Promise<string> {
   let context:any;
   try { context=await ctx?.getContextUsage?.(); } catch { /* unavailable */ }
+  const status=typeof opts?.transcriptStatus==="string"?opts.transcriptStatus.replace(/\s+/g," ").trim():"";
+  if(s?.meterStyle==="freehand")return freehandMeterLine(ctx,s,context,opts,status);
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
   const reported=finite(context?.percent);
   const pressure=reported!==null?reported:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
@@ -287,7 +327,6 @@ export async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptSt
   const cached=cache===null?"?":`${fixed(cache*100,1)}%`;
   const observed=finite(s?.observedTurns);
   const turn=finite(opts?.turn)??observed;
-  const status=typeof opts?.transcriptStatus==="string"?opts.transcriptStatus.replace(/\s+/g," ").trim():"";
   const line=`[meter] turn ${turn===null?"?":Math.floor(turn)} | ctx ${compactCount(tokens)}/${compactCount(window)} (${pressure===null?"?":`${fixed(pressure,1)}%`}) | tok ${compactCount(total)} cached ${cached} | ${cost} | ${elapsedText(sessionStarted(ctx,s))}`;
   return status?`${line} | ${status}`:line;
 }

@@ -13,15 +13,21 @@ export const SETTINGS_SCHEMA = {
   skillMode:{type:"enum",values:["inherit","catalog","full","off"],default:"inherit",description:"Verified skill catalog (compact), full native skill descriptions, or off to omit skills from the descriptive prompt and disable OMP's prompt skill listing for the session (skill:// stays available)."},
   memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:"Memory tool exposure in the hybrid profile only; the native memory backend is unchanged."},
   cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:"off removes the appended Freehand policy line and advice text from pulses; the tool and data sources stay available."},
-  reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP todo reminders for this session; native leaves them on."},
+  reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP todo reminders and mid-run todo nudges for this session; native leaves them on."},
+  ttsr:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off sets ttsr.enabled=false for this session (no Time-Traveling Stream Rules); native leaves OMP rules on."},
+  intentTracing:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP's per-call intent-tracing prompts (tools.intentTracing=false) for this session."},
+  bashOutput:{type:"enum",values:["inherit","native","raw"],default:"inherit",description:"raw disables the shell output minimizer and the per-line column cap for this session; native leaves both OMP settings on."},
+  autoPrune:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP's cache-aware stale-read supersede and useless-result pruning for this session; only the model prunes. Presets keep native."},
   telemetry:{type:"enum",values:["inherit","manual","auto","adaptive","ui","meter"],default:"inherit",description:"auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request; meter: one neutral meter line per interval, no advice."},
+  meterStyle:{type:"enum",values:["inherit","freehand","percent"],default:"inherit",description:"Meter presentation: freehand selects the FreeHand-style meter; percent keeps the compact percent format."},
+  editTiming:{type:"enum",values:["inherit","immediate","cache-aware"],default:"inherit",description:"When saved context edits apply: immediate before the next request, or cache-aware at a cache-safe boundary."},
   telemetryInterval:{type:"number",min:1,max:128,step:1,default:8,description:"Minimum completed turns between pulse or meter updates (1-128)."},
   contextAccess:{type:"enum",values:["inherit","tool","file","both"],default:"inherit",description:"tool exposes freehand_context only; file exposes the editable transcript file only; both exposes both."},
   transcriptScope:{type:"enum",values:["inherit","safe","full"],default:"inherit",description:"safe allows text edits, dropping whole tool-call/result groups, notes and images; full also allows reordering messages."},
-  compaction:{type:"enum",values:["inherit","native","last-resort"],default:"inherit",description:"native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve and disables idle compaction. Manual /compact and overflow recovery stay native."},
-  compactionReserve:{type:"number",min:50,max:99,step:1,default:95,description:"Native compaction threshold percent used by last-resort mode (50-99)."},
   contextEditing:{type:"enum",values:["inherit","enabled","paused"],default:"inherit",description:"enabled applies saved reversible overlays; paused bypasses them without deleting history."},
   discovery:{type:"enum",values:["inherit","essential","discoverable"],default:"inherit",description:"Native tool presentation (essential top-level or discoverable). Restart OMP to apply."},
+  compaction:{type:"enum",values:["inherit","native","last-resort","freehand"],default:"inherit",description:"native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve; freehand sets a fixed threshold at contextWindow-16384 (falling back to last-resort when the window is unknown) and disables idle compaction. Manual /compact and overflow recovery stay native."},
+  compactionReserve:{type:"number",min:50,max:99,step:1,default:95,description:"Native compaction threshold percent used by last-resort mode (50-99)."},
   statusIndicator:{type:"boolean",default:true,description:"Show the compact FH status in the OMP/Tern status bar (interactive UI only)."},
   quietStartup:{type:"boolean",default:true,description:"Suppress the routine Freehand startup notification."},
   promptCache:{type:"boolean",default:true,description:"Reuse exact verified prompt/skill projections within the session (local CPU only)."},
@@ -35,12 +41,17 @@ export type SettingsSnapshot = {status:"native"|"unavailable"|"invalid"|"standal
 export type CueMode = "on"|"off";
 export type ContextAccess = "tool"|"file"|"both";
 export type TranscriptScope = "safe"|"full";
-export type CompactionMode = "native"|"last-resort";
+export type CompactionMode = "native"|"last-resort"|"freehand";
 export type RemindersMode = "native"|"off";
-export type ResolvedModeSettings = {cues:CueMode;meter:boolean;contextAccess:ContextAccess;transcriptScope:TranscriptScope;compactionMode:CompactionMode;compactionReserve:number;promptProjectContext:boolean;reminders:RemindersMode};
+export type TtsrMode = "native"|"off";
+export type IntentTracingMode = "native"|"off";
+export type BashOutputMode = "native"|"raw";
+export type AutoPruneMode = "native"|"off";
+export type MeterStyle = "freehand"|"percent";
+export type EditTiming = "immediate"|"cache-aware";
+export type ResolvedModeSettings = {cues:CueMode;meter:boolean;meterStyle:MeterStyle;editTiming:EditTiming;contextAccess:ContextAccess;transcriptScope:TranscriptScope;compactionMode:CompactionMode;compactionReserve:number;promptProjectContext:boolean;reminders:RemindersMode;ttsr:TtsrMode;intentTracing:IntentTracingMode;bashOutput:BashOutputMode;autoPrune:AutoPruneMode};
 // Structural base for per-model/profile defaults. Missing or "inherit" native
-// values fall through to this object, then to the documented defaults.
-export type ModeSettingsBase = Partial<ResolvedModeSettings>&{telemetry?:string;compaction?:"native"|"last-resort"};
+export type ModeSettingsBase = Partial<ResolvedModeSettings>&{telemetry?:string;compaction?:"native"|"last-resort"|"freehand"};
 export function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|null):ResolvedModeSettings {
   const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS]:null;
   const b:ModeSettingsBase={...(base??{}),...(preset??{})};
@@ -48,15 +59,22 @@ export function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|n
   const telemetry=typeof p.telemetry==="string"&&p.telemetry!=="inherit"?p.telemetry:null;
   const meter=telemetry!==null?telemetry==="meter":typeof b.meter==="boolean"?b.meter:typeof b.telemetry==="string"&&b.telemetry!=="inherit"?b.telemetry==="meter":false;
   const contextAccess:ContextAccess=p.contextAccess==="tool"||p.contextAccess==="file"||p.contextAccess==="both"?p.contextAccess:b.contextAccess==="tool"||b.contextAccess==="file"||b.contextAccess==="both"?b.contextAccess:"tool";
+  const compactionAllowed=(v:unknown):v is CompactionMode=>v==="native"||v==="last-resort"||v==="freehand";
+  const compactionMode:CompactionMode=compactionAllowed(p.compaction)?p.compaction:compactionAllowed(b.compactionMode)?b.compactionMode:compactionAllowed(b.compaction)?b.compaction:"native";
   const transcriptScope:TranscriptScope=p.transcriptScope==="safe"||p.transcriptScope==="full"?p.transcriptScope:b.transcriptScope==="safe"||b.transcriptScope==="full"?b.transcriptScope:"safe";
-  const compactionMode:CompactionMode=p.compaction==="native"||p.compaction==="last-resort"?p.compaction:b.compactionMode==="native"||b.compactionMode==="last-resort"?b.compactionMode:b.compaction==="native"||b.compaction==="last-resort"?b.compaction:"native";
   const reserve=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=50&&v<=99;
   const compactionReserve=reserve(p.compactionReserve)?p.compactionReserve:reserve(b.compactionReserve)?b.compactionReserve:95;
   const promptProjectContext=typeof p.promptProjectContext==="boolean"?p.promptProjectContext:typeof b.promptProjectContext==="boolean"?b.promptProjectContext:true;
   const reminders:RemindersMode=p.reminders==="off"?"off":p.reminders==="native"?"native":b.reminders==="off"?"off":"native";
-  return {cues,meter,contextAccess,transcriptScope,compactionMode,compactionReserve,promptProjectContext,reminders};
+  const ttsr:TtsrMode=p.ttsr==="off"?"off":p.ttsr==="native"?"native":b.ttsr==="off"?"off":"native";
+  const intentTracing:IntentTracingMode=p.intentTracing==="off"?"off":p.intentTracing==="native"?"native":b.intentTracing==="off"?"off":"native";
+  const bashOutput:BashOutputMode=p.bashOutput==="raw"?"raw":p.bashOutput==="native"?"native":b.bashOutput==="raw"?"raw":"native";
+  const autoPrune:AutoPruneMode=p.autoPrune==="off"?"off":p.autoPrune==="native"?"native":b.autoPrune==="off"?"off":"native";
+  const meterStyle:MeterStyle=p.meterStyle==="freehand"?"freehand":p.meterStyle==="percent"?"percent":b.meterStyle==="freehand"?"freehand":"percent";
+  const editTiming:EditTiming=p.editTiming==="cache-aware"?"cache-aware":p.editTiming==="immediate"?"immediate":b.editTiming==="cache-aware"?"cache-aware":"immediate";
+  return {cues,meter,meterStyle,editTiming,contextAccess,transcriptScope,compactionMode,compactionReserve,promptProjectContext,reminders,ttsr,intentTracing,bashOutput,autoPrune};
 }
-export const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode} as const;
+export const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,meterStyle:"percent" as MeterStyle,editTiming:"immediate" as EditTiming,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode,ttsr:"native" as TtsrMode,intentTracing:"native" as IntentTracingMode,bashOutput:"native" as BashOutputMode,autoPrune:"native" as AutoPruneMode} as const;
 export const PRESETS = {
   native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
   balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
@@ -64,10 +82,9 @@ export const PRESETS = {
   raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
   off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
   // True Freehand: bash-only native surface, descriptive prompt, transcript
-  // file instead of the tool, no cues/policy advice, neutral meter cadence,
-  // and last-resort compaction only. Presets never create grants.
-  freehand:{profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"last-resort",compactionMode:"last-resort",compactionReserve:95,promptProjectContext:true,reminders:"off"},
-  hybrid:{profile:"hybrid",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"both",transcriptScope:"safe",compaction:"last-resort",compactionMode:"last-resort",compactionReserve:95,promptProjectContext:true,reminders:"off"},
+  // and FreeHand compaction (window - 16384), raw bash output. Presets never create grants.
+  freehand:{profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
+  hybrid:{profile:"hybrid",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"both",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];
 export type AgentScope = {main:boolean;all:boolean;names:string[]};
@@ -171,9 +188,9 @@ export function effectiveUi(p:NativePreferences):UiPreferences{return {telemetry
 export function loadMode(p:NativePreferences,env=process.env.OMP_FREEHAND_DISCOVERABLE):"essential"|"discoverable" {return env==="1"?"discoverable":env==="0"?"essential":p.discovery==="discoverable"?"discoverable":"essential";}
 // The selected legacy row is already exact-model matched by the original V36 runtime.
 // Native preferences cannot resurrect an unmatched model or create authorization.
-export function mergePreferences<T extends {version:1;profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;customTools?:string[];promptProjectContext?:boolean;cues?:CueMode;meter?:boolean;contextAccess?:ContextAccess;transcriptScope?:TranscriptScope;compactionMode?:CompactionMode;compactionReserve?:number;reminders?:RemindersMode}>(base:T|null|undefined,unmatched:boolean,p:NativePreferences):T|null|undefined {
+export function mergePreferences<T extends {version:1;profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;customTools?:string[];promptProjectContext?:boolean;cues?:CueMode;meter?:boolean;contextAccess?:ContextAccess;transcriptScope?:TranscriptScope;compactionMode?:CompactionMode;compactionReserve?:number;reminders?:RemindersMode;ttsr?:TtsrMode;intentTracing?:IntentTracingMode;bashOutput?:BashOutputMode;autoPrune?:AutoPruneMode;meterStyle?:MeterStyle;editTiming?:EditTiming}>(base:T|null|undefined,unmatched:boolean,p:NativePreferences):T|null|undefined {
   if(unmatched)return undefined;
-  const overrideKeys=["preset","promptMode","toolProfile","skillMode","memoryMode","telemetry","cues","contextAccess","transcriptScope","compaction","compactionReserve","promptProjectContext","reminders"] as const;
+  const overrideKeys=["preset","promptMode","toolProfile","skillMode","memoryMode","telemetry","cues","contextAccess","transcriptScope","compaction","compactionReserve","promptProjectContext","reminders","ttsr","intentTracing","bashOutput","autoPrune","meterStyle","editTiming"] as const;
   const hasOverride=overrideKeys.some(k=>{const v=p[k];return v!==undefined&&v!=="inherit";});
   if(!hasOverride)return base;
   const original=base??({version:1,profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"lean",autoTelemetry:false,effortGrant:null} as T);
@@ -191,10 +208,15 @@ export function mergePreferences<T extends {version:1;profile:string;promptMode:
   if(p.cues==="on"||p.cues==="off")out.cues=p.cues;
   if(p.contextAccess==="tool"||p.contextAccess==="file"||p.contextAccess==="both")out.contextAccess=p.contextAccess;
   if(p.transcriptScope==="safe"||p.transcriptScope==="full")out.transcriptScope=p.transcriptScope;
-  if(p.compaction==="native"||p.compaction==="last-resort")out.compactionMode=p.compaction;
-  if(typeof p.compactionReserve==="number"&&Number.isInteger(p.compactionReserve)&&p.compactionReserve>=50&&p.compactionReserve<=99)out.compactionReserve=p.compactionReserve;
+  if(p.compaction==="native"||p.compaction==="last-resort"||p.compaction==="freehand")out.compactionMode=p.compaction;
   if(typeof p.promptProjectContext==="boolean")out.promptProjectContext=p.promptProjectContext;
   if(p.reminders==="native"||p.reminders==="off")out.reminders=p.reminders;
+  if(p.ttsr==="native"||p.ttsr==="off")out.ttsr=p.ttsr;
+  if(p.intentTracing==="native"||p.intentTracing==="off")out.intentTracing=p.intentTracing;
+  if(p.bashOutput==="native"||p.bashOutput==="raw")out.bashOutput=p.bashOutput;
+  if(p.autoPrune==="native"||p.autoPrune==="off")out.autoPrune=p.autoPrune;
+  if(p.meterStyle==="freehand"||p.meterStyle==="percent")out.meterStyle=p.meterStyle;
+  if(p.editTiming==="immediate"||p.editTiming==="cache-aware")out.editTiming=p.editTiming;
   if(p.preset==="off"||p.toolProfile==="off"||base?.profile==="off")out.profile="off";
   if(out.profile==="off")out.effortGrant=null;
   // Never widen a legacy restricted selection from project-influenced settings;

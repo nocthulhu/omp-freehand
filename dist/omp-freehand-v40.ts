@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { basename, join, isAbsolute, dirname, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, Hash } from "node:crypto";
 import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync, chmodSync, rmSync } from "node:fs";
 
 // ---- settings.ts ----
@@ -18,15 +18,21 @@ const SETTINGS_SCHEMA = {
   skillMode:{type:"enum",values:["inherit","catalog","full","off"],default:"inherit",description:"Verified skill catalog (compact), full native skill descriptions, or off to omit skills from the descriptive prompt and disable OMP's prompt skill listing for the session (skill:// stays available)."},
   memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:"Memory tool exposure in the hybrid profile only; the native memory backend is unchanged."},
   cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:"off removes the appended Freehand policy line and advice text from pulses; the tool and data sources stay available."},
-  reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP todo reminders for this session; native leaves them on."},
+  reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP todo reminders and mid-run todo nudges for this session; native leaves them on."},
+  ttsr:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off sets ttsr.enabled=false for this session (no Time-Traveling Stream Rules); native leaves OMP rules on."},
+  intentTracing:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP's per-call intent-tracing prompts (tools.intentTracing=false) for this session."},
+  bashOutput:{type:"enum",values:["inherit","native","raw"],default:"inherit",description:"raw disables the shell output minimizer and the per-line column cap for this session; native leaves both OMP settings on."},
+  autoPrune:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP's cache-aware stale-read supersede and useless-result pruning for this session; only the model prunes. Presets keep native."},
   telemetry:{type:"enum",values:["inherit","manual","auto","adaptive","ui","meter"],default:"inherit",description:"auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request; meter: one neutral meter line per interval, no advice."},
+  meterStyle:{type:"enum",values:["inherit","freehand","percent"],default:"inherit",description:"Meter presentation: freehand selects the FreeHand-style meter; percent keeps the compact percent format."},
+  editTiming:{type:"enum",values:["inherit","immediate","cache-aware"],default:"inherit",description:"When saved context edits apply: immediate before the next request, or cache-aware at a cache-safe boundary."},
   telemetryInterval:{type:"number",min:1,max:128,step:1,default:8,description:"Minimum completed turns between pulse or meter updates (1-128)."},
   contextAccess:{type:"enum",values:["inherit","tool","file","both"],default:"inherit",description:"tool exposes freehand_context only; file exposes the editable transcript file only; both exposes both."},
   transcriptScope:{type:"enum",values:["inherit","safe","full"],default:"inherit",description:"safe allows text edits, dropping whole tool-call/result groups, notes and images; full also allows reordering messages."},
-  compaction:{type:"enum",values:["inherit","native","last-resort"],default:"inherit",description:"native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve and disables idle compaction. Manual /compact and overflow recovery stay native."},
-  compactionReserve:{type:"number",min:50,max:99,step:1,default:95,description:"Native compaction threshold percent used by last-resort mode (50-99)."},
   contextEditing:{type:"enum",values:["inherit","enabled","paused"],default:"inherit",description:"enabled applies saved reversible overlays; paused bypasses them without deleting history."},
   discovery:{type:"enum",values:["inherit","essential","discoverable"],default:"inherit",description:"Native tool presentation (essential top-level or discoverable). Restart OMP to apply."},
+  compaction:{type:"enum",values:["inherit","native","last-resort","freehand"],default:"inherit",description:"native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve; freehand sets a fixed threshold at contextWindow-16384 (falling back to last-resort when the window is unknown) and disables idle compaction. Manual /compact and overflow recovery stay native."},
+  compactionReserve:{type:"number",min:50,max:99,step:1,default:95,description:"Native compaction threshold percent used by last-resort mode (50-99)."},
   statusIndicator:{type:"boolean",default:true,description:"Show the compact FH status in the OMP/Tern status bar (interactive UI only)."},
   quietStartup:{type:"boolean",default:true,description:"Suppress the routine Freehand startup notification."},
   promptCache:{type:"boolean",default:true,description:"Reuse exact verified prompt/skill projections within the session (local CPU only)."},
@@ -40,12 +46,17 @@ type SettingsSnapshot = {status:"native"|"unavailable"|"invalid"|"standalone"; p
 type CueMode = "on"|"off";
 type ContextAccess = "tool"|"file"|"both";
 type TranscriptScope = "safe"|"full";
-type CompactionMode = "native"|"last-resort";
+type CompactionMode = "native"|"last-resort"|"freehand";
 type RemindersMode = "native"|"off";
-type ResolvedModeSettings = {cues:CueMode;meter:boolean;contextAccess:ContextAccess;transcriptScope:TranscriptScope;compactionMode:CompactionMode;compactionReserve:number;promptProjectContext:boolean;reminders:RemindersMode};
+type TtsrMode = "native"|"off";
+type IntentTracingMode = "native"|"off";
+type BashOutputMode = "native"|"raw";
+type AutoPruneMode = "native"|"off";
+type MeterStyle = "freehand"|"percent";
+type EditTiming = "immediate"|"cache-aware";
+type ResolvedModeSettings = {cues:CueMode;meter:boolean;meterStyle:MeterStyle;editTiming:EditTiming;contextAccess:ContextAccess;transcriptScope:TranscriptScope;compactionMode:CompactionMode;compactionReserve:number;promptProjectContext:boolean;reminders:RemindersMode;ttsr:TtsrMode;intentTracing:IntentTracingMode;bashOutput:BashOutputMode;autoPrune:AutoPruneMode};
 // Structural base for per-model/profile defaults. Missing or "inherit" native
-// values fall through to this object, then to the documented defaults.
-type ModeSettingsBase = Partial<ResolvedModeSettings>&{telemetry?:string;compaction?:"native"|"last-resort"};
+type ModeSettingsBase = Partial<ResolvedModeSettings>&{telemetry?:string;compaction?:"native"|"last-resort"|"freehand"};
 function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|null):ResolvedModeSettings {
   const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS]:null;
   const b:ModeSettingsBase={...(base??{}),...(preset??{})};
@@ -53,15 +64,22 @@ function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|null):Re
   const telemetry=typeof p.telemetry==="string"&&p.telemetry!=="inherit"?p.telemetry:null;
   const meter=telemetry!==null?telemetry==="meter":typeof b.meter==="boolean"?b.meter:typeof b.telemetry==="string"&&b.telemetry!=="inherit"?b.telemetry==="meter":false;
   const contextAccess:ContextAccess=p.contextAccess==="tool"||p.contextAccess==="file"||p.contextAccess==="both"?p.contextAccess:b.contextAccess==="tool"||b.contextAccess==="file"||b.contextAccess==="both"?b.contextAccess:"tool";
+  const compactionAllowed=(v:unknown):v is CompactionMode=>v==="native"||v==="last-resort"||v==="freehand";
+  const compactionMode:CompactionMode=compactionAllowed(p.compaction)?p.compaction:compactionAllowed(b.compactionMode)?b.compactionMode:compactionAllowed(b.compaction)?b.compaction:"native";
   const transcriptScope:TranscriptScope=p.transcriptScope==="safe"||p.transcriptScope==="full"?p.transcriptScope:b.transcriptScope==="safe"||b.transcriptScope==="full"?b.transcriptScope:"safe";
-  const compactionMode:CompactionMode=p.compaction==="native"||p.compaction==="last-resort"?p.compaction:b.compactionMode==="native"||b.compactionMode==="last-resort"?b.compactionMode:b.compaction==="native"||b.compaction==="last-resort"?b.compaction:"native";
   const reserve=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=50&&v<=99;
   const compactionReserve=reserve(p.compactionReserve)?p.compactionReserve:reserve(b.compactionReserve)?b.compactionReserve:95;
   const promptProjectContext=typeof p.promptProjectContext==="boolean"?p.promptProjectContext:typeof b.promptProjectContext==="boolean"?b.promptProjectContext:true;
   const reminders:RemindersMode=p.reminders==="off"?"off":p.reminders==="native"?"native":b.reminders==="off"?"off":"native";
-  return {cues,meter,contextAccess,transcriptScope,compactionMode,compactionReserve,promptProjectContext,reminders};
+  const ttsr:TtsrMode=p.ttsr==="off"?"off":p.ttsr==="native"?"native":b.ttsr==="off"?"off":"native";
+  const intentTracing:IntentTracingMode=p.intentTracing==="off"?"off":p.intentTracing==="native"?"native":b.intentTracing==="off"?"off":"native";
+  const bashOutput:BashOutputMode=p.bashOutput==="raw"?"raw":p.bashOutput==="native"?"native":b.bashOutput==="raw"?"raw":"native";
+  const autoPrune:AutoPruneMode=p.autoPrune==="off"?"off":p.autoPrune==="native"?"native":b.autoPrune==="off"?"off":"native";
+  const meterStyle:MeterStyle=p.meterStyle==="freehand"?"freehand":p.meterStyle==="percent"?"percent":b.meterStyle==="freehand"?"freehand":"percent";
+  const editTiming:EditTiming=p.editTiming==="cache-aware"?"cache-aware":p.editTiming==="immediate"?"immediate":b.editTiming==="cache-aware"?"cache-aware":"immediate";
+  return {cues,meter,meterStyle,editTiming,contextAccess,transcriptScope,compactionMode,compactionReserve,promptProjectContext,reminders,ttsr,intentTracing,bashOutput,autoPrune};
 }
-const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode} as const;
+const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,meterStyle:"percent" as MeterStyle,editTiming:"immediate" as EditTiming,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode,ttsr:"native" as TtsrMode,intentTracing:"native" as IntentTracingMode,bashOutput:"native" as BashOutputMode,autoPrune:"native" as AutoPruneMode} as const;
 const PRESETS = {
   native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
   balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
@@ -69,10 +87,9 @@ const PRESETS = {
   raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
   off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
   // True Freehand: bash-only native surface, descriptive prompt, transcript
-  // file instead of the tool, no cues/policy advice, neutral meter cadence,
-  // and last-resort compaction only. Presets never create grants.
-  freehand:{profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"last-resort",compactionMode:"last-resort",compactionReserve:95,promptProjectContext:true,reminders:"off"},
-  hybrid:{profile:"hybrid",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"both",transcriptScope:"safe",compaction:"last-resort",compactionMode:"last-resort",compactionReserve:95,promptProjectContext:true,reminders:"off"},
+  // and FreeHand compaction (window - 16384), raw bash output. Presets never create grants.
+  freehand:{profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
+  hybrid:{profile:"hybrid",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"both",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];
 type AgentScope = {main:boolean;all:boolean;names:string[]};
@@ -176,9 +193,9 @@ function effectiveUi(p:NativePreferences):UiPreferences{return {telemetryInterva
 function loadMode(p:NativePreferences,env=process.env.OMP_FREEHAND_DISCOVERABLE):"essential"|"discoverable" {return env==="1"?"discoverable":env==="0"?"essential":p.discovery==="discoverable"?"discoverable":"essential";}
 // The selected legacy row is already exact-model matched by the original V36 runtime.
 // Native preferences cannot resurrect an unmatched model or create authorization.
-function mergePreferences<T extends {version:1;profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;customTools?:string[];promptProjectContext?:boolean;cues?:CueMode;meter?:boolean;contextAccess?:ContextAccess;transcriptScope?:TranscriptScope;compactionMode?:CompactionMode;compactionReserve?:number;reminders?:RemindersMode}>(base:T|null|undefined,unmatched:boolean,p:NativePreferences):T|null|undefined {
+function mergePreferences<T extends {version:1;profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;customTools?:string[];promptProjectContext?:boolean;cues?:CueMode;meter?:boolean;contextAccess?:ContextAccess;transcriptScope?:TranscriptScope;compactionMode?:CompactionMode;compactionReserve?:number;reminders?:RemindersMode;ttsr?:TtsrMode;intentTracing?:IntentTracingMode;bashOutput?:BashOutputMode;autoPrune?:AutoPruneMode;meterStyle?:MeterStyle;editTiming?:EditTiming}>(base:T|null|undefined,unmatched:boolean,p:NativePreferences):T|null|undefined {
   if(unmatched)return undefined;
-  const overrideKeys=["preset","promptMode","toolProfile","skillMode","memoryMode","telemetry","cues","contextAccess","transcriptScope","compaction","compactionReserve","promptProjectContext","reminders"] as const;
+  const overrideKeys=["preset","promptMode","toolProfile","skillMode","memoryMode","telemetry","cues","contextAccess","transcriptScope","compaction","compactionReserve","promptProjectContext","reminders","ttsr","intentTracing","bashOutput","autoPrune","meterStyle","editTiming"] as const;
   const hasOverride=overrideKeys.some(k=>{const v=p[k];return v!==undefined&&v!=="inherit";});
   if(!hasOverride)return base;
   const original=base??({version:1,profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"lean",autoTelemetry:false,effortGrant:null} as T);
@@ -196,10 +213,15 @@ function mergePreferences<T extends {version:1;profile:string;promptMode:string;
   if(p.cues==="on"||p.cues==="off")out.cues=p.cues;
   if(p.contextAccess==="tool"||p.contextAccess==="file"||p.contextAccess==="both")out.contextAccess=p.contextAccess;
   if(p.transcriptScope==="safe"||p.transcriptScope==="full")out.transcriptScope=p.transcriptScope;
-  if(p.compaction==="native"||p.compaction==="last-resort")out.compactionMode=p.compaction;
-  if(typeof p.compactionReserve==="number"&&Number.isInteger(p.compactionReserve)&&p.compactionReserve>=50&&p.compactionReserve<=99)out.compactionReserve=p.compactionReserve;
+  if(p.compaction==="native"||p.compaction==="last-resort"||p.compaction==="freehand")out.compactionMode=p.compaction;
   if(typeof p.promptProjectContext==="boolean")out.promptProjectContext=p.promptProjectContext;
   if(p.reminders==="native"||p.reminders==="off")out.reminders=p.reminders;
+  if(p.ttsr==="native"||p.ttsr==="off")out.ttsr=p.ttsr;
+  if(p.intentTracing==="native"||p.intentTracing==="off")out.intentTracing=p.intentTracing;
+  if(p.bashOutput==="native"||p.bashOutput==="raw")out.bashOutput=p.bashOutput;
+  if(p.autoPrune==="native"||p.autoPrune==="off")out.autoPrune=p.autoPrune;
+  if(p.meterStyle==="freehand"||p.meterStyle==="percent")out.meterStyle=p.meterStyle;
+  if(p.editTiming==="immediate"||p.editTiming==="cache-aware")out.editTiming=p.editTiming;
   if(p.preset==="off"||p.toolProfile==="off"||base?.profile==="off")out.profile="off";
   if(out.profile==="off")out.effortGrant=null;
   // Never widen a legacy restricted selection from project-influenced settings;
@@ -408,11 +430,65 @@ const NATIVE_SETTING_DISPLAY={
   },
   reminders:{
     label:"Todo reminders",
-    help:"Off disables OMP todo reminders for this session; native leaves them on.",
+    help:"Off disables OMP todo reminders and mid-run nudges for this session; native leaves them on.",
     choices:{
       inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
       native:{name:"Native",description:"Leave OMP todo reminders on"},
-      off:{name:"Off",description:"Disable OMP todo reminders this session"},
+      off:{name:"Off",description:"Disable todo reminders and mid-run nudges this session"},
+    },
+  },
+  ttsr:{
+    label:"TTSR",
+    help:"Off sets ttsr.enabled=false for this session; native leaves stream rules on.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      native:{name:"Native",description:"Leave Time-Traveling Stream Rules on"},
+      off:{name:"Off",description:"Disable native TTSR interruptions this session"},
+    },
+  },
+  intentTracing:{
+    label:"Intent tracing",
+    help:"Off sets tools.intentTracing=false for this session.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      native:{name:"Native",description:"Keep OMP's per-call intent prompt"},
+      off:{name:"Off",description:"Disable per-call intent tracing this session"},
+    },
+  },
+  bashOutput:{
+    label:"Bash output",
+    help:"Raw disables the shell minimizer and the per-line column cap for this session.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      native:{name:"Native",description:"Keep OMP's minimizer and column cap"},
+      raw:{name:"Raw",description:"Return raw shell output; no minimizer or column cap"},
+    },
+  },
+  autoPrune:{
+    label:"Auto-prune",
+    help:"Native keeps OMP's cache-aware stale-read and useless-result pruning; off leaves pruning to the model.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      native:{name:"Native",description:"Keep OMP's cache-aware pruning"},
+      off:{name:"Off",description:"Disable read-supersede and useless-result pruning"},
+    },
+  },
+  meterStyle:{
+    label:"Meter style",
+    help:"Freehand selects the FreeHand-style meter; percent keeps the compact percent format.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      freehand:{name:"Freehand",description:"Use the FreeHand-style meter"},
+      percent:{name:"Percent",description:"Keep the compact percent meter format"},
+    },
+  },
+  editTiming:{
+    label:"Edit timing",
+    help:"Immediate applies saved edits before the next request; cache-aware defers them to a cache-safe boundary.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      immediate:{name:"Immediate",description:"Apply saved edits before the next request"},
+      "cache-aware":{name:"Cache-aware",description:"Apply saved edits at a cache-safe boundary"},
     },
   },
   contextAccess:{
@@ -436,11 +512,12 @@ const NATIVE_SETTING_DISPLAY={
   },
   compaction:{
     label:"Compaction",
-    help:"Native leaves compaction policy untouched; last-resort acts only at the reserve and never changes the native threshold.",
+    help:"Native leaves compaction policy untouched; freehand uses window-16384; last-resort uses the reserve.",
     choices:{
       inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
       native:{name:"Native",description:"No forced early compaction"},
-      "last-resort":{name:"Last resort",description:"Allow explicit early compaction at/above the reserve"},
+      "last-resort":{name:"Last resort",description:"Early compaction at/above the reserve"},
+      freehand:{name:"FreeHand",description:"Fixed threshold at contextWindow-16384"},
     },
   },
   compactionReserve:{
@@ -721,11 +798,11 @@ type ContextLayout = {messageCount:number; positions:Map<string,number[]>};
 type AssistantRow = {id:string; fingerprint:string; activeFingerprint?:string; text:string; index:number; blockIndex:number};
 type DynamicGrant = {model:string; names:string[]; added:Set<string>; revoked?:boolean};
 type InterventionEvent = "ttsr_triggered" | "todo_reminder" | "auto_compaction_start" | "auto_retry_start";
-type State = {profileLocation?:{path:string|null;source:string};nativeSettings?:SettingsSnapshot;uiPrefs?:UiPreferences;uiStatusKnown?:boolean;uiStatus?:string;lastUiPulse?:number;coldCachePending?:boolean;cleanupOpportunityOpen?:boolean;lastAlertKey?:string;editedIds?:Set<string>;promptCache?:PromptCache;perf?:{promptHits:number;promptMisses:number;promptBypasses:number;contextScans:number;contextMessages:number;branchEntries:number;actions?:Record<string,number>;lastAction?:string;lastActionTurn?:number;missedOpportunities?:number;peakReclaimableChars?:number;peakContextPercent?:number};interventionCounts?:Partial<Record<InterventionEvent,number>>;dynamicGrant?:DynamicGrant; dynamicBusy?:boolean;assistantGrant?:string; assistantRows?:AssistantRow[]; assistantReplay?:unknown; assistantDiagnostics?:Record<string,number>; assistantApplied?:number; assistantRecovery?:string; editsPaused?:boolean; ambiguousIds?:Set<string>; layout?:ContextLayout;lastModel?:string|null; savedScope?:SavedProfile; customTools?:string[];memoryMode:MemoryMode; effortGrant?:EffortGrant; promptMode:PromptMode;transcript?:TranscriptWorkspace; transcriptBusy?:boolean;skillMode:"full"|"catalog"|"off"; catalog:SkillRow[]; promptReport?:PromptReport;  profile: Profile; original: string[]; active: Result[]; started: number; samples: Sample[]; observedTurns: number; autoTelemetry: boolean; telemetryPrepared: number; lastFooter?: {turnCount: number; text: string}; cues?:CueMode; meter?:boolean; contextAccess?:ContextAccess; transcriptScope?:TranscriptScope; compactionMode?:CompactionMode; compactionReserve?:number; promptProjectContext?:boolean; reminders?:RemindersMode; nativeStatus?:{available:boolean;reason?:string;applied:string[];cleared:string[]}; promptTemplate?:{pattern:string;path:string}|null; promptTemplateReason?:string; };
+type State = {profileLocation?:{path:string|null;source:string};nativeSettings?:SettingsSnapshot;uiPrefs?:UiPreferences;uiStatusKnown?:boolean;uiStatus?:string;lastUiPulse?:number;coldCachePending?:boolean;cleanupOpportunityOpen?:boolean;lastAlertKey?:string;editedIds?:Set<string>;promptCache?:PromptCache;perf?:{promptHits:number;promptMisses:number;promptBypasses:number;contextScans:number;contextMessages:number;branchEntries:number;actions?:Record<string,number>;lastAction?:string;lastActionTurn?:number;missedOpportunities?:number;peakReclaimableChars?:number;peakContextPercent?:number};interventionCounts?:Partial<Record<InterventionEvent,number>>;dynamicGrant?:DynamicGrant; dynamicBusy?:boolean;assistantGrant?:string; assistantRows?:AssistantRow[]; assistantReplay?:unknown; assistantDiagnostics?:Record<string,number>; assistantApplied?:number; assistantRecovery?:string; editsPaused?:boolean; ambiguousIds?:Set<string>; layout?:ContextLayout;lastModel?:string|null; savedScope?:SavedProfile; customTools?:string[];memoryMode:MemoryMode; effortGrant?:EffortGrant; promptMode:PromptMode;transcript?:TranscriptWorkspace; transcriptBusy?:boolean;skillMode:"full"|"catalog"|"off"; catalog:SkillRow[]; promptReport?:PromptReport;  profile: Profile; original: string[]; active: Result[]; started: number; samples: Sample[]; observedTurns: number; autoTelemetry: boolean; telemetryPrepared: number; lastFooter?: {turnCount: number; text: string}; cues?:CueMode; meter?:boolean; meterStyle?:MeterStyle; editTiming?:EditTiming; contextAccess?:ContextAccess; transcriptScope?:TranscriptScope; compactionMode?:CompactionMode; compactionReserve?:number; promptProjectContext?:boolean; reminders?:RemindersMode; ttsr?:TtsrMode; intentTracing?:IntentTracingMode; bashOutput?:BashOutputMode; autoPrune?:AutoPruneMode; nativeStatus?:{available:boolean;reason?:string;applied:string[];cleared:string[];compaction?:{mode:"last-resort"|"freehand";window:number|null;thresholdTokens:number|null;fallback:boolean;note?:string}}; promptTemplate?:{pattern:string;path:string}|null; promptTemplateReason?:string; };
 // Explicit user-saved preferences only. Never save history, credentials,
 // context text, or usage. No changes to the OMP configuration file.
 
-type SavedProfile = {version:1;profile:Profile;memoryMode:MemoryMode;promptMode:PromptMode;skillMode:"full"|"catalog"|"off";autoTelemetry:boolean;effortGrant:EffortGrant|null; onlyModel?:string; customTools?:string[]; modelProfiles?:SavedProfile[]; cues?:CueMode; meter?:boolean; contextAccess?:ContextAccess; transcriptScope?:TranscriptScope; compactionMode?:CompactionMode; compactionReserve?:number; promptProjectContext?:boolean; reminders?:RemindersMode};
+type SavedProfile = {version:1;profile:Profile;memoryMode:MemoryMode;promptMode:PromptMode;skillMode:"full"|"catalog"|"off";autoTelemetry:boolean;effortGrant:EffortGrant|null; onlyModel?:string; customTools?:string[]; modelProfiles?:SavedProfile[]; cues?:CueMode; meter?:boolean; meterStyle?:MeterStyle; editTiming?:EditTiming; contextAccess?:ContextAccess; transcriptScope?:TranscriptScope; compactionMode?:CompactionMode; compactionReserve?:number; promptProjectContext?:boolean; reminders?:RemindersMode; ttsr?:TtsrMode; intentTracing?:IntentTracingMode; bashOutput?:BashOutputMode; autoPrune?:AutoPruneMode};
 function validateProfile(value:unknown, nested=false):SavedProfile {
   const p=value as Partial<SavedProfile>|null;
   if(!p||p.version!==1||!(["off","context","hybrid","bash","custom"] as unknown[]).includes(p.profile)||
@@ -734,11 +811,16 @@ function validateProfile(value:unknown, nested=false):SavedProfile {
   if(p.cues!==undefined&&p.cues!=="on"&&p.cues!=="off")throw new Error("Invalid saved cue mode");
   if(p.meter!==undefined&&typeof p.meter!=="boolean")throw new Error("Invalid saved meter flag");
   if(p.contextAccess!==undefined&&!(["tool","file","both"] as unknown[]).includes(p.contextAccess))throw new Error("Invalid saved context access");
-  if(p.transcriptScope!==undefined&&!(["safe","full"] as unknown[]).includes(p.transcriptScope))throw new Error("Invalid saved transcript scope");
-  if(p.compactionMode!==undefined&&!(["native","last-resort"] as unknown[]).includes(p.compactionMode))throw new Error("Invalid saved compaction mode");
+  if(p.compactionMode!==undefined&&!(["native","last-resort","freehand"] as unknown[]).includes(p.compactionMode))throw new Error("Invalid saved compaction mode");
   if(p.compactionReserve!==undefined&&(typeof p.compactionReserve!=="number"||!Number.isInteger(p.compactionReserve)||p.compactionReserve<50||p.compactionReserve>99))throw new Error("Invalid saved compaction reserve");
   if(p.promptProjectContext!==undefined&&typeof p.promptProjectContext!=="boolean")throw new Error("Invalid saved project-context flag");
   if(p.reminders!==undefined&&p.reminders!=="native"&&p.reminders!=="off")throw new Error("Invalid saved reminders mode");
+  if(p.ttsr!==undefined&&p.ttsr!=="native"&&p.ttsr!=="off")throw new Error("Invalid saved TTSR mode");
+  if(p.intentTracing!==undefined&&p.intentTracing!=="native"&&p.intentTracing!=="off")throw new Error("Invalid saved intent-tracing mode");
+  if(p.bashOutput!==undefined&&p.bashOutput!=="native"&&p.bashOutput!=="raw")throw new Error("Invalid saved bash-output mode");
+  if(p.autoPrune!==undefined&&p.autoPrune!=="native"&&p.autoPrune!=="off")throw new Error("Invalid saved auto-prune mode");
+  if(p.meterStyle!==undefined&&p.meterStyle!=="freehand"&&p.meterStyle!=="percent")throw new Error("Invalid saved meter style");
+  if(p.editTiming!==undefined&&p.editTiming!=="immediate"&&p.editTiming!=="cache-aware")throw new Error("Invalid saved edit timing");
   const grant=p.effortGrant;
   if(grant!==null && (!grant||typeof grant.modelKey!=="string"||!grant.modelKey.includes("/")||grant.modelKey.length>300||!isEffort(grant.ceiling))) throw new Error("Invalid saved effort permission");
   if(p.onlyModel!==undefined && (typeof p.onlyModel!=="string"||!p.onlyModel.includes("/")||p.onlyModel.length>300||!p.onlyModel.trim())) throw new Error("Invalid saved model scope");
@@ -751,7 +833,7 @@ function validateProfile(value:unknown, nested=false):SavedProfile {
     const keys=[p.onlyModel,...modelProfiles.map(row=>row.onlyModel)];
     if(keys.some(key=>!key)||new Set(keys).size!==keys.length) throw new Error("Model profiles require unique exact model IDs");
   }
-  return {version:1,profile:p.profile!,memoryMode:p.memoryMode!,promptMode:p.promptMode!,skillMode:p.skillMode!,autoTelemetry:p.autoTelemetry,effortGrant:grant===null||p.profile==="off"?null:{modelKey:grant!.modelKey,ceiling:grant!.ceiling},...(p.onlyModel!==undefined?{onlyModel:p.onlyModel}:{}),...(customTools?{customTools}:{}),...(modelProfiles?.length?{modelProfiles}:{}),...(p.cues!==undefined?{cues:p.cues}:{}),...(p.meter!==undefined?{meter:p.meter}:{}),...(p.contextAccess!==undefined?{contextAccess:p.contextAccess}:{}),...(p.transcriptScope!==undefined?{transcriptScope:p.transcriptScope}:{}),...(p.compactionMode!==undefined?{compactionMode:p.compactionMode}:{}),...(p.compactionReserve!==undefined?{compactionReserve:p.compactionReserve}:{}),...(p.promptProjectContext!==undefined?{promptProjectContext:p.promptProjectContext}:{}),...(p.reminders!==undefined?{reminders:p.reminders}:{})};
+  return {version:1,profile:p.profile!,memoryMode:p.memoryMode!,promptMode:p.promptMode!,skillMode:p.skillMode!,autoTelemetry:p.autoTelemetry,effortGrant:grant===null||p.profile==="off"?null:{modelKey:grant!.modelKey,ceiling:grant!.ceiling},...(p.onlyModel!==undefined?{onlyModel:p.onlyModel}:{}),...(customTools?{customTools}:{}),...(modelProfiles?.length?{modelProfiles}:{}),...(p.cues!==undefined?{cues:p.cues}:{}),...(p.meter!==undefined?{meter:p.meter}:{}),...(p.meterStyle!==undefined?{meterStyle:p.meterStyle}:{}),...(p.editTiming!==undefined?{editTiming:p.editTiming}:{}),...(p.contextAccess!==undefined?{contextAccess:p.contextAccess}:{}),...(p.transcriptScope!==undefined?{transcriptScope:p.transcriptScope}:{}),...(p.compactionMode!==undefined?{compactionMode:p.compactionMode}:{}),...(p.compactionReserve!==undefined?{compactionReserve:p.compactionReserve}:{}),...(p.promptProjectContext!==undefined?{promptProjectContext:p.promptProjectContext}:{}),...(p.reminders!==undefined?{reminders:p.reminders}:{}),...(p.ttsr!==undefined?{ttsr:p.ttsr}:{}),...(p.intentTracing!==undefined?{intentTracing:p.intentTracing}:{}),...(p.bashOutput!==undefined?{bashOutput:p.bashOutput}:{}),...(p.autoPrune!==undefined?{autoPrune:p.autoPrune}:{})};
 }
 function readProfile(profilePath:string|null=DEFAULT_PROFILE_PATH):SavedProfile|null {
   if(!profilePath)return null;
@@ -1366,6 +1448,41 @@ type TranscriptDoc = {
   hash: string;
 };
 
+// Per-session incremental state. It is intentionally not persisted: the file
+// and branch journal remain the source of truth.
+type TranscriptBuildCache = {
+  scope: TranscriptScope;
+  instructions: string;
+  entries: TranscriptEntry[];
+  compact: string[];
+  pretty: string[];
+  states: Hash[];
+};
+type TranscriptBuildOptions = { cache?: TranscriptBuildCache; incremental?: boolean };
+
+// Entry projections are keyed by the message object (history is append-only)
+// plus every input that can change the visible entry: location, group,
+// editability, scope and the active replacement string.
+type Projection = {
+  entryId: string;
+  group: string;
+  role: TranscriptRole;
+  editable: boolean;
+  scope: TranscriptScope;
+  replacement: string | undefined;
+  content: unknown;
+  contentLength: number;
+  tool: string | undefined;
+  images: number | undefined;
+  entry: TranscriptEntry;
+};
+const projections = new WeakMap<object, Projection>();
+const noteEntries = new Map<string, TranscriptEntry>();
+type EntrySerialization = { id: string; role: TranscriptRole; group: string; editable: boolean; text: string | null; tool: string | undefined; images: number | undefined; compact: string; pretty: string };
+const serializedEntries = new WeakMap<TranscriptEntry, EntrySerialization>();
+type DocParts = { scope: TranscriptScope; instructions: string; entries: TranscriptEntry[]; compact: string[]; pretty: string[]; hash: string };
+const docParts = new WeakMap<TranscriptDoc, DocParts>();
+
 type StructuralNote = { id: string; afterId: string | null; text: string };
 type StructuralTextEdit = { id: string; replacement: string };
 type StructuralState = {
@@ -1396,14 +1513,17 @@ type TranscriptChanges = {
   ignored?: string[];
 };
 
+type TranscriptJournalEntry = { entryType: string; payload: Record<string, unknown> };
 type AdoptResult = {
   status: "unchanged" | "changed" | "rejected";
   reason?: string;
   ignored?: string[];
-  journal: { entryType: string; payload: any }[];
+  journal: TranscriptJournalEntry[];
+  // Exact inverse of a changed adoption, ready to append when the provider
+  // rejects the very next request.
+  revert?: TranscriptJournalEntry[];
+  changes?: TranscriptChanges;
 };
-
-type BranchEntry = { id: string; message: any; index: number; key: string | null };
 type Located = {
   index: number;
   message: any;
@@ -1511,8 +1631,18 @@ function protectedAssistant(message: any): boolean {
   return false;
 }
 
-function entryKey(message: any): string | null {
+function entryKey(message: unknown): string | null {
   try { return JSON.stringify(message); } catch { return null; }
+}
+const messageKeyCache = new WeakMap<object, { role: unknown; content: unknown; stopReason: unknown; key: string | null }>();
+function cachedEntryKey(message: unknown): string | null {
+  if (!message || typeof message !== "object") return entryKey(message);
+  const record = message as { role?: unknown; content?: unknown; stopReason?: unknown };
+  const cached = messageKeyCache.get(message);
+  if (cached && cached.role === record.role && cached.content === record.content && cached.stopReason === record.stopReason) return cached.key;
+  const key = entryKey(message);
+  messageKeyCache.set(message, { role: record.role, content: record.content, stopReason: record.stopReason, key });
+  return key;
 }
 
 function branchEntries(branch: readonly any[]): { entries: BranchEntry[]; counts: Map<string, number> } {
@@ -1522,7 +1652,7 @@ function branchEntries(branch: readonly any[]): { entries: BranchEntry[]; counts
     if (entry?.type !== "message" || !entry.message || typeof entry.message !== "object") return;
     if (typeof entry.id !== "string" || !entry.id.length) return;
     counts.set(entry.id, (counts.get(entry.id) ?? 0) + 1);
-    entries.push({ id: entry.id, message: entry.message, index, key: entryKey(entry.message) });
+    entries.push({ id: entry.id, message: entry.message, index, key: null });
   });
   return { entries, counts };
 }
@@ -1534,15 +1664,24 @@ function branchMessageList(branch: readonly any[]): any[] {
 function locateMessages(messages: readonly any[], branch: readonly any[]): Located[] {
   const { entries, counts } = branchEntries(branch);
   const byObject = new Map<any, BranchEntry[]>();
-  const byKey = new Map<string, BranchEntry[]>();
   for (const entry of entries) {
     const list = byObject.get(entry.message);
     if (list) list.push(entry); else byObject.set(entry.message, [entry]);
-    if (entry.key) {
-      const keyed = byKey.get(entry.key);
-      if (keyed) keyed.push(entry); else byKey.set(entry.key, [entry]);
-    }
   }
+  // Key matching is only needed for cloned messages. Build it on the first
+  // miss so a normal append-only request never re-serializes history.
+  let byKey: Map<string, BranchEntry[]> | null = null;
+  const keyIndex = (): Map<string, BranchEntry[]> => {
+    if (byKey) return byKey;
+    byKey = new Map();
+    for (const entry of entries) {
+      const key = entry.key ??= cachedEntryKey(entry.message);
+      if (!key) continue;
+      const list = byKey.get(key);
+      if (list) list.push(entry); else byKey.set(key, [entry]);
+    }
+    return byKey;
+  };
   const used = new Set<BranchEntry>();
   const rows: Located[] = [];
   for (let index = 0; index < messages.length; index++) {
@@ -1552,8 +1691,8 @@ function locateMessages(messages: readonly any[], branch: readonly any[]): Locat
     if (message && typeof message === "object") {
       for (const entry of byObject.get(message) ?? []) candidates.push(entry);
       if (!candidates.length) {
-        const key = entryKey(message);
-        if (key) for (const entry of byKey.get(key) ?? []) candidates.push(entry);
+        const key = cachedEntryKey(message);
+        if (key) for (const entry of keyIndex().get(key) ?? []) candidates.push(entry);
       }
     }
     const unused = candidates.filter(entry => !used.has(entry) && counts.get(entry.id) === 1);
@@ -1628,18 +1767,41 @@ function currentText(row: Located, edits: Map<string, string>, structuralText: M
 }
 
 function makeEntry(row: Located, scope: TranscriptScope, edits: Map<string, string>, structuralText: Map<string, string>): TranscriptEntry | null {
-  const role = roleFor(row.message);
+  const message = row.message;
+  const role = roleFor(message);
   if (!role) return null;
+  const replacement = isResult(message) ? edits.get(message.toolCallId) : structuralText.get(row.entryId);
+  const editable = row.editable && (role === "toolResult" || scope === "full");
+  const tool = role === "toolResult" && typeof message.toolName === "string" ? message.toolName : undefined;
+  const images = imageCount(message) || undefined;
+  const content = message?.content;
+  const contentLength = Array.isArray(content) ? content.length : typeof content === "string" ? content.length : -1;
+  const cached = message && typeof message === "object" ? projections.get(message) : undefined;
+  if (cached && cached.entryId === row.entryId && cached.group === row.group && cached.role === role &&
+    cached.editable === editable && cached.scope === scope && cached.replacement === replacement &&
+    cached.content === content && cached.contentLength === contentLength && cached.tool === tool && cached.images === images) return cached.entry;
   const entry: TranscriptEntry = {
     id: row.entryId,
     role,
     group: row.group,
-    editable: row.editable && (role === "toolResult" || scope === "full"),
-    text: currentText(row, edits, structuralText),
+    editable,
+    text: replacement ?? (isResult(message) ? textOf(message) : messageParts(message).text),
   };
-  if (role === "toolResult" && typeof row.message.toolName === "string") entry.tool = row.message.toolName;
-  const images = imageCount(row.message);
+  if (tool !== undefined) entry.tool = tool;
   if (images) entry.images = images;
+  if (message && typeof message === "object") {
+    projections.set(message, { entryId: row.entryId, group: row.group, role, editable, scope, replacement, content, contentLength, tool, images, entry });
+  }
+  return entry;
+}
+
+function makeNoteEntry(note: StructuralNote): TranscriptEntry {
+  const key = `${note.id}\u0000${note.text}`;
+  const cached = noteEntries.get(key);
+  if (cached) return cached;
+  const entry: TranscriptEntry = { id: note.id, role: "note", group: "note", editable: true, text: note.text };
+  if (noteEntries.size >= 512) noteEntries.clear();
+  noteEntries.set(key, entry);
   return entry;
 }
 
@@ -1693,8 +1855,157 @@ function transcriptHash(doc: Pick<TranscriptDoc, "version" | "scope" | "instruct
   return docHash(doc);
 }
 
-function buildTranscript(messages: any[], branch: readonly any[], edits: Map<string, string>, structural: StructuralState, scope: TranscriptScope): TranscriptDoc {
+function docPrefix(scope: TranscriptScope, instructions: string): string {
+  return `{"version":1,"scope":${JSON.stringify(scope)},"instructions":${JSON.stringify(instructions)},"entries":[`;
+}
+
+function entrySerialization(entry: TranscriptEntry): EntrySerialization {
+  const cached = serializedEntries.get(entry);
+  if (cached && cached.id === entry.id && cached.role === entry.role && cached.group === entry.group &&
+    cached.editable === entry.editable && cached.text === entry.text && cached.tool === entry.tool && cached.images === entry.images) return cached;
+  const compact = JSON.stringify(entry);
+  const pretty = JSON.stringify(entry, null, 2).split("\n").map(line => `    ${line}`).join("\n");
+  const record: EntrySerialization = { id: entry.id, role: entry.role, group: entry.group, editable: entry.editable, text: entry.text, tool: entry.tool, images: entry.images, compact, pretty };
+  serializedEntries.set(entry, record);
+  return record;
+}
+
+// SHA-256 over exactly the JSON.stringify shape used by docHash(). The hash
+// state is snapshotted after every entry, so an unchanged prefix is hashed
+// once and reused when later turns append entries.
+function hashEntries(scope: TranscriptScope, instructions: string, entries: TranscriptEntry[], compact: string[], cache?: TranscriptBuildCache): { hash: string; states: Hash[] } {
+  const prefix = docPrefix(scope, instructions);
+  let start = 0;
+  let states: Hash[] = [];
+  let h: Hash;
+  if (cache && cache.scope === scope && cache.instructions === instructions && Array.isArray(cache.entries) && cache.entries.length > 0 && Array.isArray(cache.states) && cache.states.length > 0) {
+    const max = Math.min(cache.entries.length, entries.length);
+    while (start < max && cache.entries[start] === entries[start]) start++;
+  }
+  if (start > 0 && cache && Array.isArray(cache.states) && cache.states.length > start) {
+    states = cache.states.slice(0, start + 1);
+    h = states[start]!.copy();
+  } else {
+    start = 0;
+    h = createHash("sha256").update(prefix);
+    states = [h.copy()];
+  }
+  for (let index = start; index < entries.length; index++) {
+    if (index > 0) h.update(",");
+    h.update(compact[index]!);
+    states.push(h.copy());
+  }
+  return { hash: h.copy().update("]}").digest("hex"), states };
+}
+
+function transcriptOutput(doc: TranscriptDoc, hash: string, pretty: string[]): string {
+  const head = `{\n  "version": ${doc.version},\n  "scope": ${JSON.stringify(doc.scope)},\n  "instructions": ${JSON.stringify(doc.instructions)},\n  "entries": [`;
+  const body = pretty.length ? `\n${pretty.join(",\n")}\n  ]` : "]";
+  return `${head}${body},\n  "hash": ${JSON.stringify(hash)}\n}\n`;
+}
+
+type CacheEditInputs = {
+  doc: TranscriptDoc;
+  changes: TranscriptChanges;
+  model: string | null;
+  lastModel: string | null;
+  lastRequestAt: number | undefined;
+  now: number;
+  inputCost?: number | null;
+  cacheReadCost?: number | null;
+};
+type CacheEditDecision = {
+  apply: boolean;
+  breakEvenCalls: number;
+  tailTokens: number;
+  removedTokens: number;
+  suffixTokens: number;
+  cold: boolean;
+  ratio: number;
+  reason: "cold-cache" | "last-8k" | "break-even" | "deferred";
+};
+const CACHE_LAST_TOKENS = 8192;
+const CACHE_BREAK_EVEN_CALLS = 10;
+const CACHE_WARM_MS = 5 * 60 * 1000;
+const tokenCount = (text: string | null | undefined): number => typeof text === "string" && text.length ? Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 4)) : 0;
+
+// Estimate whether applying an adopted edit now pays for the cache break it
+// causes. Formula and thresholds are deliberately simple and local: no
+// provider call, billing claim or tokenizer assumption beyond UTF-8/4.
+function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
+  const entries = input.doc.entries;
+  const indexById = new Map<string, number>();
+  const indexByGroup = new Map<string, number[]>();
+  const entryById = new Map<string, TranscriptEntry>();
+  entries.forEach((entry, index) => {
+    indexById.set(entry.id, index);
+    entryById.set(entry.id, entry);
+    const group = indexByGroup.get(entry.group);
+    if (group) group.push(index); else indexByGroup.set(entry.group, [index]);
+  });
+  const indexes: number[] = [];
+  for (const edit of input.changes.toolEdits) {
+    const index = indexById.get(edit.id);
+    if (index !== undefined) indexes.push(index);
+  }
+  for (const edit of input.changes.textEdits ?? []) {
+    const index = indexById.get(edit.id);
+    if (index !== undefined) indexes.push(index);
+  }
+  for (const group of input.changes.omitGroups) for (const index of indexByGroup.get(group) ?? []) indexes.push(index);
+  // Restored content is not in the previous document; treat it as an early
+  // change so a warm cache is not broken for a speculative restoration.
+  if (input.changes.restoreGroups.length) indexes.push(0);
+  if (input.changes.notesChanged) {
+    for (const entry of entries) if (entry.role === "note") indexes.push(indexById.get(entry.id)!);
+    for (const note of input.changes.notes) {
+      if (!note.id || indexById.has(note.id)) continue;
+      const anchor = note.afterId === null ? -1 : indexById.get(note.afterId);
+      indexes.push(anchor === undefined ? 0 : anchor + 1);
+    }
+  }
+  const earliest = indexes.length ? Math.min(...indexes) : null;
+  let tailTokens = 0;
+  let suffixTokens = 0;
+  if (earliest === null) {
+    for (const entry of entries) suffixTokens += tokenCount(entry.text);
+  } else {
+    for (let index = earliest; index < entries.length; index++) {
+      const tokens = tokenCount(entries[index]!.text);
+      suffixTokens += tokens;
+      if (index > earliest) tailTokens += tokens;
+    }
+  }
+
+  let removedTokens = 0;
+  for (const edit of input.changes.toolEdits) removedTokens += Math.max(0, tokenCount(entryById.get(edit.id)?.text) - tokenCount(edit.replacement));
+  for (const edit of input.changes.textEdits ?? []) removedTokens += Math.max(0, tokenCount(entryById.get(edit.id)?.text) - tokenCount(edit.replacement));
+  for (const group of input.changes.omitGroups) for (const entry of entries) if (entry.group === group) removedTokens += tokenCount(entry.text);
+  if (input.changes.notesChanged) {
+    const current = new Map(input.changes.notes.filter(note => note.id).map(note => [note.id!, note.text]));
+    for (const entry of entries) if (entry.role === "note") {
+      const next = current.get(entry.id);
+      if (next === undefined || next !== entry.text) removedTokens += tokenCount(entry.text);
+    }
+  }
+
+  const inputCost = typeof input.inputCost === "number" && Number.isFinite(input.inputCost) && input.inputCost > 0 ? input.inputCost : null;
+  const cacheReadCost = typeof input.cacheReadCost === "number" && Number.isFinite(input.cacheReadCost) && input.cacheReadCost >= 0 ? input.cacheReadCost : null;
+  let ratio = inputCost !== null && cacheReadCost !== null ? cacheReadCost / inputCost : 0.1;
+  if (!Number.isFinite(ratio) || ratio <= 0) ratio = 0.1;
+  const cold = !input.lastModel || !input.model || input.lastModel !== input.model ||
+    typeof input.lastRequestAt !== "number" || !Number.isFinite(input.lastRequestAt) ||
+    input.now - input.lastRequestAt > CACHE_WARM_MS;
+  const breakEvenCalls = removedTokens > 0 ? ((1 - ratio) * tailTokens) / (ratio * removedTokens) : Infinity;
+  if (cold) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "cold-cache" };
+  if (suffixTokens <= CACHE_LAST_TOKENS) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "last-8k" };
+  if (breakEvenCalls <= CACHE_BREAK_EVEN_CALLS) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "break-even" };
+  return { apply: false, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "deferred" };
+}
+
+function buildTranscript(messages: any[], branch: readonly any[], edits: Map<string, string>, structural: StructuralState, scope: TranscriptScope, options: TranscriptBuildOptions = {}): TranscriptDoc {
   if (scope !== "safe" && scope !== "full") throw new Error("Transcript scope must be safe or full");
+  const cache = options.incremental === false ? undefined : options.cache;
   const state = normalizeStructural(structural);
   const textMap = textEditMap(state);
   const rows = locateMessages(messages, branch);
@@ -1708,22 +2019,24 @@ function buildTranscript(messages: any[], branch: readonly any[], edits: Map<str
   }
   for (const entry of entries) usedNoteIds.add(entry.id);
   const notes = state.notes.map((note, index) => ({ ...note, id: normalizedNoteId(note, note.afterId, note.text, index, usedNoteIds) }));
-  const withNotes = placeNotes(
-    entries,
-    notes,
-    entry => entry.id,
-    note => ({ id: note.id, role: "note" as const, group: "note", editable: true, text: note.text }),
-  );
-  const base: TranscriptDoc = {
-    version: 1,
-    scope,
-    instructions: scope === "safe"
-      ? "Edit text to shorten; set a toolResult text to null to drop it. Delete every entry in a group to omit that group. Add {role:'note', text:'...'} entries to insert notes. User and assistant text is read-only in safe scope. Never change ids, roles or real-message order; invalid edits are rejected whole. Edits that would not make a short result shorter are ignored. The hash field is informational; do not update it."
-      : "Edit text to shorten; set a toolResult text to null to drop it. Delete every entry in a group to omit that group; add its complete entries to restore it. Add {role:'note', text:'...'} entries to insert notes; notes may be moved. User and assistant text may be shortened unless the assistant carries thinking/signature data. Never change ids, roles or real-message order; invalid edits are rejected whole. Edits that would not make a short result shorter are ignored. The hash field is informational; do not update it.",
-    entries: withNotes,
-    hash: "",
-  };
-  base.hash = docHash(base);
+  const withNotes = placeNotes(entries, notes, entry => entry.id, makeNoteEntry);
+  const instructions = scope === "safe"
+    ? "Edit text to shorten; set a toolResult text to null to drop it. Delete every entry in a group to omit that group. Add {role:'note', text:'...'} entries to insert notes. User and assistant text is read-only in safe scope. Never change ids, roles or real-message order; invalid edits are rejected whole. Edits that would not make a short result shorter are ignored. The hash field is informational; do not update it."
+    : "Edit text to shorten; set a toolResult text to null to drop it. Delete every entry in a group to omit that group; add its complete entries to restore it. Add {role:'note', text:'...'} entries to insert notes; notes may be moved. User and assistant text may be shortened unless the assistant carries thinking/signature data. Never change ids, roles or real-message order; invalid edits are rejected whole. Edits that would not make a short result shorter are ignored. The hash field is informational; do not update it.";
+  const compact = withNotes.map(entry => entrySerialization(entry).compact);
+  const pretty = withNotes.map((entry, index) => cache?.entries?.[index] === entry && cache?.pretty?.[index] ? cache.pretty[index] : entrySerialization(entry).pretty);
+  const hashed = hashEntries(scope, instructions, withNotes, compact, cache);
+  const base: TranscriptDoc = { version: 1, scope, instructions, entries: withNotes, hash: hashed.hash };
+  docParts.set(base, { scope, instructions, entries: withNotes, compact, pretty, hash: hashed.hash });
+  if (cache) {
+    cache.scope = scope;
+    cache.instructions = instructions;
+    cache.entries = withNotes;
+    cache.compact = compact;
+    cache.pretty = pretty;
+    cache.states = hashed.states;
+    cache.hash = hashed.hash;
+  }
 
   // Keep the complete branch group manifest (including groups omitted from the
   // visible document) available to the in-memory parent for safe restoration.
@@ -1742,9 +2055,19 @@ function buildTranscript(messages: any[], branch: readonly any[], edits: Map<str
 function writeTranscriptFile(path: string, doc: TranscriptDoc, opts?: { previousHash?: string }): string {
   if (typeof path !== "string" || !path.length) throw new Error("A transcript path is required");
   if (!doc || doc.version !== TRANSCRIPT_VERSION || (doc.scope !== "safe" && doc.scope !== "full") || !Array.isArray(doc.entries)) throw new Error("Invalid transcript document");
-  const hash = docHash(doc);
-  const output = JSON.stringify({ version: TRANSCRIPT_VERSION, scope: doc.scope, instructions: doc.instructions, entries: doc.entries, hash }, null, 2) + "\n";
-  if (byteSize(output) > MAX_TRANSCRIPT_FILE_BYTES) throw new Error("Transcript exceeds the 32 MiB limit");
+  // A built document carries its per-entry serialization. Reuse it only while
+  // the exact entries array, hash and envelope are unchanged.
+  const parts = docParts.get(doc);
+  let hash: string;
+  let pretty: string[];
+  if (parts && doc.hash === parts.hash && parts.scope === doc.scope && parts.instructions === doc.instructions && parts.entries === doc.entries && parts.entries.length === doc.entries.length) {
+    hash = parts.hash;
+    pretty = parts.pretty;
+  } else {
+    const compact = doc.entries.map(entry => entrySerialization(entry).compact);
+    hash = digest(`${docPrefix(doc.scope, doc.instructions)}${compact.join(",")}]}`);
+    pretty = doc.entries.map(entry => entrySerialization(entry).pretty);
+  }
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try { chmodSync(dir, 0o700); } catch { /* best effort */ }
@@ -1760,6 +2083,8 @@ function writeTranscriptFile(path: string, doc: TranscriptDoc, opts?: { previous
   // Skip an unchanged rewrite from the caller's in-memory hash; never re-read
   // and hash the previous file. The lstat check above still refuses symlinks.
   if (exists && opts?.previousHash !== undefined && opts.previousHash === hash) return hash;
+  const output = transcriptOutput(doc, hash, pretty);
+  if (byteSize(output) > MAX_TRANSCRIPT_FILE_BYTES) throw new Error("Transcript exceeds the 32 MiB limit");
   const temp = join(dir, `.transcript-${randomUUID()}.tmp`);
   try {
     writeFileSync(temp, output, { encoding: "utf8", mode: 0o600, flag: "wx" });
@@ -2072,7 +2397,7 @@ function readStructural(branch: readonly any[]): StructuralState {
   for (const entry of branch) {
     if (entry?.type !== "custom" || entry.customType !== TRANSCRIPT_ENTRY || !entry.data || typeof entry.data !== "object") continue;
     const data = entry.data as any;
-    if (Array.isArray(data.omitGroups)) for (const group of data.omitGroups) if (typeof group === "string" && group.length) omitted.add(group);
+    if (Array.isArray(data.omitGroups)) for (const group of data.omitGroups) if (typeof group === "string" && group.length) { omitted.add(group); restored.delete(group); }
     if (Array.isArray(data.restoreGroups)) for (const group of data.restoreGroups) if (typeof group === "string" && group.length) { omitted.delete(group); restored.add(group); }
     if (Array.isArray(data.notes)) {
       for (const raw of data.notes) {
@@ -2266,20 +2591,51 @@ function adoptTranscript(opts: { path: string; lastDoc: TranscriptDoc; scope: Tr
     if (note.afterId !== null && !knownAnchors.has(note.afterId)) return { status: "rejected", reason: `Note anchor ${note.afterId} is not on the current branch.`, journal: [] };
   }
 
-  const journal: { entryType: string; payload: any }[] = [];
+  const journal: TranscriptJournalEntry[] = [];
   if (changes.toolEdits.length) {
     journal.push({ entryType: BATCH_ENTRY, payload: { edits: changes.toolEdits.map(({ id, replacement }): Edit => ({ id, replacement })) } });
   }
-  const payload: any = {};
+  const payload: Record<string, unknown> = {};
   if (changes.omitGroups.length) payload.omitGroups = changes.omitGroups;
   if (changes.restoreGroups.length) payload.restoreGroups = changes.restoreGroups;
   if (changes.notesChanged) {
-    payload.notes = changes.notes.map(note => ({ ...(note.id ? { id: note.id } : {}), afterId: note.afterId, text: note.text }));
-    for (const id of changes.noteDrops ?? []) payload.notes.push({ id, afterId: null, text: null });
+    const notes: Record<string, unknown>[] = changes.notes.map(note => ({ ...(note.id ? { id: note.id } : {}), afterId: note.afterId, text: note.text }));
+    for (const id of changes.noteDrops ?? []) notes.push({ id, afterId: null, text: null });
+    payload.notes = notes;
   }
   if (changes.textEdits?.length) payload.textEdits = changes.textEdits;
   if (Object.keys(payload).length) journal.push({ entryType: TRANSCRIPT_ENTRY, payload });
-  return { status: journal.length ? "changed" : "unchanged", ...skipped, journal };
+  if (!journal.length) return { status: "unchanged", ...skipped, journal };
+
+  // The inverse restores the exact visible state before this adoption. Note
+  // changes drop every current note and re-add the previous ordered set.
+  const revert: TranscriptJournalEntry[] = [];
+  if (changes.toolEdits.length) {
+    const edits: Edit[] = changes.toolEdits.map(({ id }) => {
+      const before = lastById.get(id);
+      const marker = markerFor(id);
+      const replacement = typeof before?.text === "string" && (before.text === marker || before.text.startsWith(`${marker}\n`)) ? before.text : null;
+      return { id, replacement };
+    });
+    revert.push({ entryType: BATCH_ENTRY, payload: { edits } });
+  }
+  const undo: Record<string, unknown> = {};
+  if (changes.omitGroups.length) undo.restoreGroups = changes.omitGroups;
+  if (changes.restoreGroups.length) undo.omitGroups = changes.restoreGroups;
+  if (changes.notesChanged) {
+    const notes: Record<string, unknown>[] = [];
+    for (const note of changes.notes) if (note.id) notes.push({ id: note.id, afterId: null, text: null });
+    for (const note of facts.structural.notes) notes.push({ id: note.id, afterId: note.afterId, text: note.text });
+    undo.notes = notes;
+  }
+  if (changes.textEdits?.length) {
+    undo.textEdits = changes.textEdits.map(edit => {
+      const previous = facts.structural.textEdits.find(item => item.id === edit.id);
+      return { id: edit.id, replacement: previous ? previous.replacement : null };
+    });
+  }
+  if (Object.keys(undo).length) revert.push({ entryType: TRANSCRIPT_ENTRY, payload: undo });
+  return { status: "changed", ...skipped, journal, changes, revert };
 }
 
 // ---- resources.ts ----
@@ -2550,9 +2906,49 @@ function sessionStarted(ctx: MeterContext | null | undefined, s: State): unknown
   } catch { /* fall back to the in-memory start */ }
   return s?.started;
 }
+function commaCount(value:number):string {
+  return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g,",");
+}
+// The latest provider request's input size: the newest assistant usage in the
+// active branch. Missing, zero-filled, or partial usage is unknown, not zero.
+function latestAssistantInput(ctx:any):number|null {
+  try {
+    const branch=ctx?.sessionManager?.getBranch?.();
+    if(!Array.isArray(branch))return null;
+    for(let i=branch.length-1;i>=0;i--){
+      const entry=branch[i];
+      if(entry?.type!=="message"||entry?.message?.role!=="assistant")continue;
+      const {quality,usage}=normalizeUsage(entry.message.usage);
+      if(!usage||quality==="missing"||quality==="zero-or-unreported")return null;
+      if(usage.input===null||usage.cacheRead===null||usage.cacheWrite===null)return null;
+      return usage.input+usage.cacheRead+usage.cacheWrite;
+    }
+  } catch { /* unavailable */ }
+  return null;
+}
+// FreeHand's status_line, with the meter's existing known/unknown handling.
+function freehandMeterLine(ctx:any,s:State,context:any,opts:{turn?:number;transcriptStatus?:string|null}|undefined,status:string):string {
+  const tokens=latestAssistantInput(ctx)??finite(context?.tokens),window=finite(context?.contextWindow);
+  const ledger=resourceLedger(ctx);
+  const recorded="recordedTokens" in ledger?ledger.recordedTokens:null;
+  let input=finite(recorded?.input),cacheRead=finite(recorded?.cacheRead),cacheWrite=finite(recorded?.cacheWrite),out=finite(recorded?.output);
+  let cost="recordedUSD" in ledger?finite(ledger.recordedUSD?.total):null;
+  // Some providers report usage only on a run's final message, so mid-run totals
+  // read as all zeros. Zero recorded tokens after a completed request is unknown, not zero.
+  if((input??0)+(cacheRead??0)+(cacheWrite??0)+(out??0)===0){input=cacheRead=cacheWrite=out=null;if(!cost)cost=null;}
+  const totalIn=input!==null&&cacheRead!==null&&cacheWrite!==null?input+cacheRead+cacheWrite:null;
+  const observed=finite(s?.observedTurns);
+  const turn=finite(opts?.turn)??observed;
+  const started=sessionStarted(ctx,s);
+  const elapsed=typeof started==="number"&&Number.isFinite(started)?Math.max(0,Date.now()-started)/60_000:null;
+  const line=`[harness] turn ${turn===null?"?":Math.floor(turn)} | context ${tokens===null?"?":commaCount(tokens)}${window===null?"":` / ${commaCount(window)}`} tokens | total in ${totalIn===null?"?":commaCount(totalIn)} (cached ${cacheRead===null?"?":commaCount(cacheRead)}) out ${out===null?"?":commaCount(out)}${cost===null?"":` | $${cost.toFixed(2)}`} | ${elapsed===null?"?":elapsed.toFixed(1)} min elapsed`;
+  return status?`${line} | ${status}`:line;
+}
 async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:string|null}):Promise<string> {
   let context:any;
   try { context=await ctx?.getContextUsage?.(); } catch { /* unavailable */ }
+  const status=typeof opts?.transcriptStatus==="string"?opts.transcriptStatus.replace(/\s+/g," ").trim():"";
+  if(s?.meterStyle==="freehand")return freehandMeterLine(ctx,s,context,opts,status);
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
   const reported=finite(context?.percent);
   const pressure=reported!==null?reported:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
@@ -2564,7 +2960,6 @@ async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:s
   const cached=cache===null?"?":`${fixed(cache*100,1)}%`;
   const observed=finite(s?.observedTurns);
   const turn=finite(opts?.turn)??observed;
-  const status=typeof opts?.transcriptStatus==="string"?opts.transcriptStatus.replace(/\s+/g," ").trim():"";
   const line=`[meter] turn ${turn===null?"?":Math.floor(turn)} | ctx ${compactCount(tokens)}/${compactCount(window)} (${pressure===null?"?":`${fixed(pressure,1)}%`}) | tok ${compactCount(total)} cached ${cached} | ${cost} | ${elapsedText(sessionStarted(ctx,s))}`;
   return status?`${line} | ${status}`:line;
 }
@@ -3020,7 +3415,7 @@ function descriptiveText(transcriptPath:string|null,contextAccess:"tool"|"file"|
     out.push(`Your editable context is stored at ${path}. The framework writes it after every turn; its instructions field describes the format. You can ${allowed}. If the file changes, your version is what gets sent on the next request. Originals are retained and can be recovered, so edits are reversible. Invalid edits are ignored${meter?" and reported in the meter line":""}. Good context management reduces overhead and removes irrelevant information so you can stay focused and do better work.`);
   }
   if(contextAccess!=="file")out.push("The freehand_context tool can inspect, shorten, drop, or recall recorded tool results.");
-  if(meter)out.push("After each turn the framework appends one line with the turn number, current context size, token usage including the cached share, cost so far, and elapsed time.");
+  if(meter)out.push("After each turn the framework appends one line with the turn number, current context size, cumulative input and output tokens including the cached share, cost when known, and elapsed time.");
   out.push("When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.");
   return out.join("\n\n");
 }
@@ -3427,6 +3822,10 @@ function readInterventionSettings(scope:unknown,lookup:(id:string)=>any) {
 // layer entry is removed, revealing the persisted/default value underneath.
 
 type RemindersMode = "native" | "off";
+type TtsrMode = "native" | "off";
+type IntentTracingMode = "native" | "off";
+type BashOutputMode = "native" | "raw";
+type AutoPruneMode = "native" | "off";
 
 type PromptTemplateBinding = { pattern: string; path: string };
 
@@ -3436,8 +3835,19 @@ type NativeState = {
   compactionReserve: number;
   skillMode: string;
   reminders: RemindersMode;
+  ttsr?: TtsrMode;
+  intentTracing?: IntentTracingMode;
+  bashOutput?: BashOutputMode;
+  autoPrune?: AutoPruneMode;
   /** Session-only `systemPromptTemplates` entry for descriptive mode. */
   promptTemplate?: PromptTemplateBinding | null;
+};
+type NativeCompactionReport = {
+  mode: "last-resort" | "freehand";
+  window: number | null;
+  thresholdTokens: number | null;
+  fallback: boolean;
+  note?: string;
 };
 
 type NativeSyncReport = {
@@ -3445,6 +3855,7 @@ type NativeSyncReport = {
   reason?: string;
   applied: string[];
   cleared: string[];
+  compaction?: NativeCompactionReport;
 };
 
 type TranscriptLocation = {
@@ -3481,6 +3892,8 @@ type NativeContext = {
     getArtifactsDir?(): string | null;
     getSessionId?(): string | null;
   };
+  model?: { contextWindow?: unknown };
+  getContextBreakdown?(): Promise<{ contextWindow?: unknown } | null | undefined>;
   agent?: { kind?: string; id?: string; name?: string };
 };
 
@@ -3503,6 +3916,14 @@ type HostHandles = {
   compactionThresholdTokens?: AnyHandle;
   compactionModelThresholdsEnabled?: AnyHandle;
   compactionModelThresholds?: AnyHandle;
+  compactionSupersedeReads?: AnyHandle;
+  compactionDropUseless?: AnyHandle;
+  ttsrEnabled?: AnyHandle;
+  intentTracing?: AnyHandle;
+  outputMaxColumns?: AnyHandle;
+  shellMinimizerEnabled?: AnyHandle;
+  todoMidRunNudges?: AnyHandle;
+  cacheWarmingStrategy?: AnyHandle;
   skillful?: AnyHandle;
   todoReminders?: AnyHandle;
   systemPromptTemplates?: AnyHandle;
@@ -3522,6 +3943,10 @@ const TEMPLATE_SETTING = "systemPromptTemplates";
 // is a plain number (default -1). The plugin's 50-99 reserve fits this range.
 const MIN_PERCENT = 1;
 const MAX_PERCENT = 99;
+// FreeHand compacts at contextWindow - 16384 tokens. A known window becomes a
+// fixed token threshold (it outranks percent in OMP); otherwise the adapter
+// keeps last-resort behavior and reports the fallback.
+const FREEHAND_COMPACTION_BUFFER = 16384;
 
 function clampReserve(value: unknown): number {
   const n = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : 95;
@@ -3532,6 +3957,23 @@ function clampReserve(value: unknown): number {
 // which OMP maps to its live modules; without them native overrides are off.
 async function loadHost(): Promise<HostHandles | null> {
   throw new Error("host handles were not provided by the plugin entry");
+}
+const positiveWindow = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0;
+
+// ctx.model.contextWindow first; otherwise the host's context breakdown. Re-read
+// on every sync so a model change recomputes the fixed threshold.
+async function contextWindowOf(ctx: NativeContext): Promise<number | null> {
+  const direct = ctx.model?.contextWindow;
+  if (positiveWindow(direct)) return direct;
+  try {
+    const breakdown = await ctx.getContextBreakdown?.();
+    const window = breakdown && typeof breakdown === "object" ? breakdown.contextWindow : undefined;
+    if (positiveWindow(window)) return window;
+  } catch {
+    /* unknown */
+  }
+  return null;
 }
 
 type OverrideRecord = { handle: AnyHandle; hadPriorRuntime: boolean; priorValue: unknown; isolated?: boolean };
@@ -3748,24 +4190,51 @@ function createNativeAdapter(options: { loadHost?: HostLoader } = {}): NativeAda
     const cleared: string[] = [];
     const desired = new Map<string, { handle: AnyHandle | undefined; value: unknown }>();
 
+    const notes: string[] = [];
+    let compactionReport: NativeCompactionReport | undefined;
+
     if (state.profile !== "off") {
-      if (state.compactionMode === "last-resort") {
-        // Raise OMP's native threshold to the reserve and disable idle compaction.
-        // Manual /compact and overflow recovery stay native: enabled is untouched.
-        desired.set("compaction.thresholdPercent", {
-          handle: h.compactionThresholdPercent,
-          value: clampReserve(state.compactionReserve),
-        });
-        desired.set("compaction.idleEnabled", { handle: h.compactionIdleEnabled, value: false });
-        // A fixed token limit outranks the percentage; neutralize it session-only.
-        try {
-          const tokens = h.compactionThresholdTokens?.get?.(settings);
-          if (typeof tokens === "number" && tokens > 0) {
-            desired.set("compaction.thresholdTokens", { handle: h.compactionThresholdTokens, value: -1 });
+      const mode = state.compactionMode;
+      if (mode === "last-resort" || mode === "freehand") {
+        let window: number | null = null;
+        let thresholdTokens: number | null = null;
+        let fallback = mode === "last-resort";
+        if (mode === "freehand") {
+          window = await contextWindowOf(ctx);
+          if (window !== null && window > FREEHAND_COMPACTION_BUFFER) {
+            thresholdTokens = window - FREEHAND_COMPACTION_BUFFER;
+            // Fixed tokens outrank percent in OMP (agent-core compaction.ts).
+            desired.set("compaction.thresholdTokens", {
+              handle: h.compactionThresholdTokens,
+              value: thresholdTokens,
+            });
+          } else {
+            fallback = true;
+            notes.push(
+              window === null
+                ? "FreeHand compaction: context window unknown; using last-resort percent threshold."
+                : `FreeHand compaction: context window ${window} is too small; using last-resort percent threshold.`,
+            );
           }
-        } catch {
-          /* leave a fixed limit in place if it cannot be read */
         }
+        if (fallback) {
+          // Raise OMP's native threshold to the reserve and disable idle compaction.
+          // Manual /compact and overflow recovery stay native: enabled is untouched.
+          desired.set("compaction.thresholdPercent", {
+            handle: h.compactionThresholdPercent,
+            value: clampReserve(state.compactionReserve),
+          });
+          // A pre-existing fixed token limit outranks the percentage; neutralize it.
+          try {
+            const tokens = h.compactionThresholdTokens?.get?.(settings);
+            if (typeof tokens === "number" && tokens > 0) {
+              desired.set("compaction.thresholdTokens", { handle: h.compactionThresholdTokens, value: -1 });
+            }
+          } catch {
+            /* leave a fixed limit in place if it cannot be read */
+          }
+        }
+        desired.set("compaction.idleEnabled", { handle: h.compactionIdleEnabled, value: false });
         // Per-model entries outrank both fields; disable them for this session
         // only when they exist and are enabled.
         try {
@@ -3782,6 +4251,16 @@ function createNativeAdapter(options: { loadHost?: HostLoader } = {}): NativeAda
         } catch {
           /* leave model entries in place if they cannot be read */
         }
+        // Auto cache warming may compact the history to bridge a long tool call,
+        // bypassing both explicit modes; keepalive never does.
+        desired.set("providers.cacheWarmingStrategy", { handle: h.cacheWarmingStrategy, value: "keepalive" });
+        compactionReport = {
+          window,
+          thresholdTokens,
+          mode: mode as "last-resort" | "freehand",
+          fallback,
+          ...(notes.length ? { note: notes.join(" ") } : {}),
+        };
       }
       if (state.promptTemplate && state.promptTemplate.pattern && state.promptTemplate.path) {
         const value = mergeTemplate(h, settings, key, state.promptTemplate);
@@ -3790,13 +4269,35 @@ function createNativeAdapter(options: { loadHost?: HostLoader } = {}): NativeAda
       // OMP has no catalog mode; only "off" needs a native override. The plugin
       // keeps its own catalog/full prompt handling for the other modes.
       if (state.skillMode === "off") desired.set("skillful", { handle: h.skillful, value: false });
-      if (state.reminders === "off") desired.set("todo.reminders", { handle: h.todoReminders, value: false });
+      if (state.reminders === "off") {
+        desired.set("todo.reminders", { handle: h.todoReminders, value: false });
+        // OMP's own description says reminders=off also disables mid-run nudges,
+        // but the two settings are independent; pin the nudge mode too.
+        desired.set("todo.midRunNudges", { handle: h.todoMidRunNudges, value: "off" });
+      }
+      if (state.ttsr === "off") desired.set("ttsr.enabled", { handle: h.ttsrEnabled, value: false });
+      if (state.intentTracing === "off")
+        desired.set("tools.intentTracing", { handle: h.intentTracing, value: false });
+      if (state.bashOutput === "raw") {
+        // 0 disables the per-line cap; the shell minimizer is a separate stage.
+        desired.set("tools.outputMaxColumns", { handle: h.outputMaxColumns, value: 0 });
+        desired.set("shellMinimizer.enabled", { handle: h.shellMinimizerEnabled, value: false });
+      }
+      if (state.autoPrune === "off") {
+        desired.set("compaction.supersedeReads", { handle: h.compactionSupersedeReads, value: false });
+        desired.set("compaction.dropUseless", { handle: h.compactionDropUseless, value: false });
+      }
     }
-
     for (const id of [...records.keys()]) if (!desired.has(id)) restoreKey(settings, records, id, cleared);
     if (!desired.has(TEMPLATE_SETTING)) templates.delete(key);
     for (const [id, row] of desired) applyKey(settings, records, id, row.handle, row.value, applied);
-    return { available: true, ...(reason ? { reason } : {}), applied, cleared };
+    return {
+      available: true,
+      ...(reason || notes.length ? { reason: [reason, ...notes].filter(Boolean).join(" ") } : {}),
+      applied,
+      cleared,
+      ...(compactionReport ? { compaction: compactionReport } : {}),
+    };
   };
 
   const clear = async (ctx: NativeContext): Promise<string[]> => {
@@ -3956,12 +4457,25 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
   // Per-session runtime for the Freehand transcript file and meter. Not persisted:
   // adopted edits live in the branch journal; this only tracks the last written file.
-  type FileRuntime = {path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; activeTurn?:number; descriptive?:DescriptiveReport};
+  type FileRuntime = {path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingReverts?:TranscriptJournalEntry[][]; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number};
   const runtimes = new WeakMap<State, FileRuntime>();
   const rt = (s: State): FileRuntime => { let r=runtimes.get(s); if(!r){r={};runtimes.set(s,r);} return r; };
+  // Same cadence for tool-result meters and the post-final-reply delivery.
+  const meterDue=(s:State,r:FileRuntime,turn:number):boolean=>{
+    const interval=Math.max(1,s.uiPrefs?.telemetryInterval??1);
+    return r.lastMeterTurnIndex===undefined||r.lastMeterRun!==r.meterRun||turn-r.lastMeterTurnIndex>=interval||turn<r.lastMeterTurnIndex;
+  };
+  // A reply that calls no tool produces no tool_result, so its meter is held
+  // for the next prompt instead of being appended after the turn.
+  const hasToolCalls=(message:unknown):boolean=>{
+    if(!message||typeof message!=="object"||!("content" in message))return false;
+    const content=message.content;
+    return Array.isArray(content)&&content.some((part:any)=>part?.type==="toolCall"||part?.type==="tool_use"||part?.type==="functionCall");
+  };
   function applyMode(s: State, mode: ResolvedModeSettings) {
     s.cues=mode.cues;s.meter=mode.meter;s.contextAccess=mode.contextAccess;s.transcriptScope=mode.transcriptScope;
     s.compactionMode=mode.compactionMode;s.compactionReserve=mode.compactionReserve;s.promptProjectContext=mode.promptProjectContext;s.reminders=mode.reminders;
+    s.ttsr=mode.ttsr;s.intentTracing=mode.intentTracing;s.bashOutput=mode.bashOutput;s.autoPrune=mode.autoPrune;s.meterStyle=mode.meterStyle;s.editTiming=mode.editTiming;
   }
   // Build the descriptive template before any native override write. Its model
   // pattern is the full `provider/id` OMP matches against (formatModelString),
@@ -4006,6 +4520,10 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         compactionReserve: s.compactionReserve ?? 95,
         skillMode: s.skillMode,
         reminders: s.reminders ?? "native",
+        ttsr: s.ttsr ?? "native",
+        intentTracing: s.intentTracing ?? "native",
+        bashOutput: s.bashOutput ?? "native",
+        autoPrune: s.autoPrune ?? "native",
         promptTemplate: prepared.template,
       };
       const report = await native.sync(ctx, state);
@@ -4014,6 +4532,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         ...(report.reason ? { reason: report.reason } : {}),
         applied: report.applied,
         cleared: report.cleared,
+        ...(report.compaction ? { compaction: report.compaction } : {}),
       };
       if(prepared.template&&report.available&&report.applied.includes("systemPromptTemplates")){
         s.promptTemplate=prepared.template;
@@ -4049,6 +4568,29 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     } catch { return null; }
   }
   const reply = (text: string) => ({content: [{type: "text" as const, text}], details: {}});
+
+  // Only request-shape rejections justify undoing the adoption that preceded
+  // the request. Rate limits, 5xx, network failures and aborts do not.
+  function rejectionReason(errorMessage: string): string | null {
+    const text = errorMessage;
+    const status = text.match(/\b(?:http|statusCode|status(?:\s+code)?|response(?:\s+status)?|code|error)\b[^0-9\n]{0,24}\b(400|413|415|422)\b/i)?.[1]
+      ?? text.match(/\b(400|413|415|422)\s*(?:bad request|payload too large|request entity too large|unsupported media type|unprocessable(?: entity)?)\b/i)?.[1]
+      ?? text.match(/(?:^|\n)\s*(400|413|415|422)\b/)?.[1];
+    if (status) return `HTTP ${status}`;
+    const named = text.match(/\b(bad request|payload too large|request entity too large|unsupported media type|unprocessable entity)\b/i)?.[1];
+    if (named) {
+      const code = /bad request/i.test(named) ? 400 : /payload too large|request entity too large/i.test(named) ? 413 : /unsupported media type/i.test(named) ? 415 : 422;
+      return `HTTP ${code}`;
+    }
+    if (/\binvalid[_\s-]?(?:api[_\s-]?)?request\b/i.test(text) || /\brequest (?:is |was )?invalid\b/i.test(text)) return "invalid request";
+    if (/\btool[_ ]?(?:use|result|calls?|messages?)\b[^.\n]{0,200}\b(?:pair|paired|pairing|match|mismatch|missing|without|unmatched|orphan|correspond|must|expect|preced)/i.test(text) ||
+      /\b(?:pair|paired|pairing|match|mismatch|missing|without|unmatched|orphan|preced)[^.\n]{0,200}\btool[_ ]?(?:use|result|calls?|messages?)\b/i.test(text) ||
+      /\brole\s*['"]?tool['"]?[^.\n]{0,200}\btool[_ ]?calls?\b/i.test(text)) return "tool_use/tool_result pairing";
+    if (/\bvalidation\b[^.\n]{0,40}\b(?:error|failed|failure|exception)\b/i.test(text) ||
+      /\b(?:error|failed|failure)\b[^.\n]{0,40}\bvalidation\b/i.test(text) ||
+      /\b(?:failed|unable)\s+to\s+validate\b/i.test(text)) return "validation";
+    return null;
+  }
 
   async function apply(s: State, profile: Profile, requestedCustom?:string[]) {
     // Keep the full pre-filter native selection across all restricted profiles.
@@ -4416,8 +4958,8 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   // The live session configuration as a saved profile (profile save / model binding).
   function sessionSnapshot(s:State,onlyModel:string|null):SavedProfile {
     return {version:1,profile:s.profile,memoryMode:s.memoryMode,promptMode:s.promptMode,skillMode:s.skillMode,autoTelemetry:s.autoTelemetry,effortGrant:s.profile!=="off"?s.effortGrant??null:null,...(onlyModel?{onlyModel}:{}),...(s.customTools?{customTools:s.customTools}:{}),
-      ...(s.cues?{cues:s.cues}:{}),...(typeof s.meter==="boolean"?{meter:s.meter}:{}),...(s.contextAccess?{contextAccess:s.contextAccess}:{}),...(s.transcriptScope?{transcriptScope:s.transcriptScope}:{}),
-      ...(s.compactionMode?{compactionMode:s.compactionMode}:{}),...(typeof s.compactionReserve==="number"?{compactionReserve:s.compactionReserve}:{}),...(typeof s.promptProjectContext==="boolean"?{promptProjectContext:s.promptProjectContext}:{}),...(s.reminders?{reminders:s.reminders}:{})};
+      ...(s.cues?{cues:s.cues}:{}),...(typeof s.meter==="boolean"?{meter:s.meter}:{}),...(s.meterStyle?{meterStyle:s.meterStyle}:{}),...(s.editTiming?{editTiming:s.editTiming}:{}),...(s.contextAccess?{contextAccess:s.contextAccess}:{}),...(s.transcriptScope?{transcriptScope:s.transcriptScope}:{}),
+      ...(s.compactionMode?{compactionMode:s.compactionMode}:{}),...(typeof s.compactionReserve==="number"?{compactionReserve:s.compactionReserve}:{}),...(typeof s.promptProjectContext==="boolean"?{promptProjectContext:s.promptProjectContext}:{}),...(s.reminders?{reminders:s.reminders}:{}),...(s.ttsr?{ttsr:s.ttsr}:{}),...(s.intentTracing?{intentTracing:s.intentTracing}:{}),...(s.bashOutput?{bashOutput:s.bashOutput}:{}),...(s.autoPrune?{autoPrune:s.autoPrune}:{})};
   }
   async function restoreProfile(s:State,ctx:any,saved:SavedProfile|null) {
     const legacy=saved?.onlyModel?scopedRows(saved).find(row=>row.onlyModel===modelKey(ctx)):saved;
@@ -4494,7 +5036,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const perf=s.perf??={promptHits:0,promptMisses:0,promptBypasses:0,contextScans:0,contextMessages:0,branchEntries:0};
     perf.missedOpportunities=(perf.missedOpportunities??0)+1;
   }
-  type HookCtx = { cwd?: string; agent?: { kind?: string }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
+  type HookCtx = { cwd?: string; agent?: { kind?: string }; model?: { provider?: string; id?: string; api?: string; cost?: { input?: number; cacheRead?: number } }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
   function clearTransient(ctx: HookCtx) { const s=get(ctx); if(s) { const prev=runtimes.get(s);runtimes.set(s,{path:prev?.path,pathKind:prev?.pathKind,localUrl:prev?.localUrl});s.interventionCounts=undefined;try{discardTranscript(s);}catch{/* temporary file may need manual cleanup */} s.active=[];s.assistantRows=undefined;s.assistantGrant=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantRecovery=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined; s.samples=[]; s.observedTurns=0; s.telemetryPrepared=0; s.lastFooter=undefined; s.coldCachePending=undefined; s.cleanupOpportunityOpen=false; s.lastAlertKey=undefined; s.catalog=[]; s.promptReport=undefined; s.promptCache=undefined; s.effortGrant=undefined; resetUI(ctx,s); refreshStatus(ctx,s);}else if(isMainAgent(ctx))clearUI(ctx); }
   for(const name of ["ttsr_triggered","todo_reminder","auto_compaction_start","auto_retry_start"] as const) {
     pi.on(name, (event:{reason?:unknown},ctx) => {
@@ -4576,24 +5118,42 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const branch=ctx.sessionManager.getBranch();
     try {
       const res=adoptTranscript({path:r.path,lastDoc:r.lastDoc,scope:s.transcriptScope??"safe",branch,edits:readEdits(branch),writtenStat:r.writtenStat});
-      if(res.status==="rejected"){r.status=`transcript edit rejected: ${res.reason??"invalid edit"}`;}
+      if(res.status==="rejected"){r.deferred=false;r.status=`transcript edit rejected: ${res.reason??"invalid edit"}`;}
       else {
         const note=res.ignored?.length?`kept ${res.ignored.length} result(s) unchanged (edit would not be shorter)`:null;
-        if(res.status==="changed"){for(const j of res.journal)await pi.appendEntry(j.entryType,j.payload);r.status=`transcript edit applied${note?`; ${note}`:""}`;}
-        else if(note)r.status=`transcript edit: ${note}`;
+        if(res.status==="changed"){
+          // cache-aware: defer an edit whose cache break costs more than ten
+          // calls to recoup. The model's file content stays untouched.
+          if(s.editTiming==="cache-aware"&&res.changes){
+            const decision=cacheEditDecision({doc:r.lastDoc,changes:res.changes,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead});
+            if(!decision.apply){
+              r.deferred=true;
+              const calls=Number.isFinite(decision.breakEvenCalls)?Math.ceil(decision.breakEvenCalls):"∞";
+              r.status=`transcript edit deferred (cache, ~${calls} calls to break even)`;
+              return;
+            }
+          }
+          r.deferred=false;
+          for(const j of res.journal)await pi.appendEntry(j.entryType,j.payload);
+          if(res.revert?.length)(r.pendingReverts??=[]).push(res.revert);
+          r.status=`transcript edit applied${note?`; ${note}`:""}`;
+        }
+        else {r.deferred=false;if(note)r.status=`transcript edit: ${note}`;}
       }
       if(stat)r.adoptedStat=stat;
     } catch(e) {r.status=`transcript edit rejected: ${String(e)}`;if(stat)r.adoptedStat=stat;}
   }
-  // Rewrite the file from what the model saw plus this turn. A rejected edit is
   // replaced by the current state; the meter line carries the reason.
   async function writeTranscript(s:State,ctx:HookCtx,messages:unknown[]) {
     const r=rt(s);
     if(s.contextAccess==="tool")return;
+    // A deferred cache-aware edit must keep the model's file content intact;
+    // the next turn that passes the rule rewrites the complete document.
+    if(r.deferred){r.written=messages;return;}
     await ensureTranscriptPath(s,ctx);
     if(!r.path)return;
     const branch=ctx.sessionManager.getBranch();
-    const doc=buildTranscript(messages,branch,readEdits(branch),readStructural(branch),s.transcriptScope??"safe");
+    const doc=buildTranscript(messages,branch,readEdits(branch),readStructural(branch),s.transcriptScope??"safe",{cache:r.buildCache});
     const current=fileStat(r.path);
     const unchangedSinceWrite=!!current&&!!r.writtenStat&&current.size===r.writtenStat.size&&Math.abs(current.mtimeMs-r.writtenStat.mtimeMs)<1;
     // Compare against the in-memory last hash; never re-read and hash the file.
@@ -4610,7 +5170,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   pi.on("turn_start", (event,ctx) => {
     const s=get(ctx);
     if(!s) return;
-    if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))rt(s).activeTurn=event.turnIndex;
+    const r=rt(s);
+    if(event.turnIndex===0){r.meterRun=(r.meterRun??0)+1;r.meterCache=undefined;}
+    if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))r.activeTurn=event.turnIndex;
   });
   pi.on("turn_end", async (event,ctx) => {
     const s=get(ctx);
@@ -4628,15 +5190,40 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     if (s.samples.length>32) s.samples.shift();
     const fr=rt(s);
     const turnResults:unknown[]=Array.isArray(event.toolResults)?event.toolResults:[];
-    if(s.contextAccess&&s.contextAccess!=="tool"){
+    const rejection=failed?.role==="assistant"&&failed.stopReason==="error"&&typeof failed.errorMessage==="string"?rejectionReason(failed.errorMessage):null;
+    let reverted=false;
+    if(rejection&&fr.pendingReverts?.length){
+      const batches=fr.pendingReverts;
+      fr.pendingReverts=undefined;
+      try {
+        // Reverse order: the last adoption is undone first, so each inverse
+        // sees the state its own adoption produced.
+        for(const batch of [...batches].reverse())for(const entry of batch)await pi.appendEntry(entry.entryType,entry.payload);
+        fr.deferred=false;
+        reverted=true;
+      } catch(e) {fr.status=`transcript edit revert failed: ${String(e)}`;}
+    }
+    if(!reverted)fr.pendingReverts=undefined;
+    if(reverted){
+      const seen=fr.raw??fr.written??ctx.sessionManager.getBranch().filter((e:{type?:string;message?:unknown})=>e?.type==="message").map(e=>e.message);
+      try {
+        await writeTranscript(s,ctx,[...seen,...turnResults.filter(m=>m&&!seen.includes(m))]);
+        fr.status=`transcript edit reverted: provider rejected the request (${rejection})`;
+      } catch(e) {fr.status=`transcript edit reverted; transcript write failed: ${String(e)}`;}
+    }
+    if(s.contextAccess&&s.contextAccess!=="tool"&&!reverted){
       // Adopt the model's edits from this turn first, then rewrite the file so it
       // reflects them plus the new turn.
       await adoptPending(s,ctx);
-      const seen=fr.raw??[];
+      const seen=fr.raw??fr.written??ctx.sessionManager.getBranch().filter((e:{type?:string;message?:unknown})=>e?.type==="message").map(e=>e.message);
       try {await writeTranscript(s,ctx,[...seen,...[event.message,...turnResults].filter(m=>m&&!seen.includes(m))]);}
       catch(e) {fr.status=`transcript write failed: ${String(e)}`;}
     }
     if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))fr.activeTurn=event.turnIndex;
+    if(s.meter&&event.message?.role==="assistant"&&turnResults.length===0&&!hasToolCalls(event.message)){
+      const turn=typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex)?event.turnIndex:fr.activeTurn??Math.max(0,s.observedTurns-1);
+      fr.pendingMeter=fr.lastMeterObservedTurn!==s.observedTurns&&meterDue(s,fr,turn);
+    }
     s.perf ??= { promptHits: 0, promptMisses: 0, promptBypasses: 0, contextScans: 0, contextMessages: 0, branchEntries: 0 };
     const rec = reclaimableSummary(s);
     s.perf.peakReclaimableChars = Math.max(s.perf.peakReclaimableChars ?? 0, rec.reclaimableChars);
@@ -4652,6 +5239,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   pi.on("tool_result", async (event,ctx) => {
     const s=get(ctx);
     if (!s || s.profile === "off" || event.toolName === TOOL || event.parentToolCallId) return;
+    // A tool result proves the request that followed the adoption was
+    // accepted, so a later failure must not revert that adoption.
+    rt(s).pendingReverts=undefined;
     // telemetry=meter: one neutral line per interval, delivered as passive
     // context and memoized so every tool_result of a turn returns the same
     // string; the host deduplicates identical values to one developer message.
@@ -4659,13 +5249,12 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       const r=rt(s);
       const turn=typeof r.activeTurn==="number"&&Number.isFinite(r.activeTurn)?r.activeTurn:s.observedTurns;
       if(r.meterCache&&r.meterCache.turn===turn)return r.meterCache.text?{additionalContext:r.meterCache.text}:undefined;
-      const interval=Math.max(1,s.uiPrefs?.telemetryInterval??1);
-      const due=r.lastMeterTurnIndex===undefined||turn-r.lastMeterTurnIndex>=interval||turn<r.lastMeterTurnIndex;
-      if(!due){r.meterCache={turn,text:null};return;}
+      if(!meterDue(s,r,turn)){r.meterCache={turn,text:null};return;}
       // Adopt transcript edits made earlier in this turn before reporting status.
       await adoptPending(s,ctx);
-      const text=await meterLine(ctx,s,{turn,transcriptStatus:r.status});
-      r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;s.telemetryPrepared++;
+      // Shown turn is cumulative and 1-based like FreeHand; host turnIndex restarts every run.
+      const text=await meterLine(ctx,s,{turn:s.observedTurns+1,transcriptStatus:r.status});
+      r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;r.lastMeterObservedTurn=s.observedTurns+1;r.lastMeterRun=r.meterRun;s.telemetryPrepared++;
       return {additionalContext:text};
     }
     try {
@@ -4849,7 +5438,26 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       try {await writeTranscript(s,ctx,fr.written??ctx.sessionManager.getBranch().filter((e:{type?:string;message?:unknown})=>e?.type==="message").map(e=>e.message));}
       catch(e) {fr.status=`transcript write failed: ${String(e)}`;}
     }
-    if (!event.systemPrompt) return;
+    // Remember the request boundary for cache-aware edit timing. Adoption
+    // above still sees the previous request's model and timestamp.
+    fr.lastRequestModel=currentModel;
+    fr.lastRequestAt=Date.now();
+    // A final reply with no tool call had no tool_result to carry its meter.
+    // Deliver that line with the next prompt; the host places this message
+    // right after the user message. Never repeat a turn already metered.
+    let meterMessage:{customType:string;content:string;display:false}|undefined;
+    if(!s.meter){
+      fr.pendingMeter=false;
+    } else if(fr.pendingMeter){
+      fr.pendingMeter=false;
+      const turn=typeof fr.activeTurn==="number"&&Number.isFinite(fr.activeTurn)?fr.activeTurn:Math.max(0,s.observedTurns-1);
+      if(fr.lastMeterObservedTurn!==s.observedTurns&&meterDue(s,fr,turn)){
+        const text=await meterLine(ctx,s,{turn:s.observedTurns,transcriptStatus:fr.status});
+        fr.status=null;fr.meterCache=undefined;fr.lastMeterTurnIndex=turn;fr.lastMeterObservedTurn=s.observedTurns;fr.lastMeterRun=fr.meterRun;s.telemetryPrepared++;
+        meterMessage={customType:"freehand-meter",content:text,display:false};
+      }
+    }
+    if (!event.systemPrompt) return meterMessage?{message:meterMessage}:undefined;
     const base=Array.isArray(event.systemPrompt)?event.systemPrompt:[event.systemPrompt];
     const toolVisible=s.contextAccess!=="file";
     const effortHint=toolVisible&&effort.enabled&&effort.allowed.length ? ` Optional: freehand_context action=effort level=<${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.` : "";
@@ -4859,7 +5467,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       const d=buildDescriptivePrompt(base,{transcriptPath:s.contextAccess==="tool"?null:(fr.localUrl??fr.path??null),contextAccess:s.contextAccess??"tool",meter:!!s.meter,projectContext:s.promptProjectContext!==false,skills:s.skillMode,skillBlocks:skillRegistryRows(ctx.skills),transcriptScope:s.transcriptScope});
       s.catalog=[];s.promptReport=undefined;fr.descriptive=d.report;
       refreshStatus(ctx,s);
-      return {systemPrompt:[...d.blocks,...guidance]};
+      return {systemPrompt:[...d.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
     }
     fr.descriptive=undefined;
     const {prepared,tactics,report}=prepareCached(s,base,ctx.skills,()=>{
@@ -4871,9 +5479,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     });
     s.catalog=prepared.rows;s.promptReport=report;
     refreshStatus(ctx,s);
-    return {systemPrompt:[...tactics.blocks,...guidance]};
+    return {systemPrompt:[...tactics.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
   });
-  const commandDescription="Freehand v40: menu | agents [main|all|names] | preset | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | compaction | compaction native/last-resort | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
+  const commandDescription="Freehand v40: menu | agents [main|all|names] | preset | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
   async function reloadPluginSettings(ctx:{cwd:string},s:State,path:string|null,saved:readonly NativeSettingChange[]=[],failure?:string) {
     const next=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
     const outcome=(saved.length?`Saved ${saved.map(({key,value})=>`${key} = ${value}`).join(", ")}. `:"")+(failure?`${failure} `:"");
@@ -4919,9 +5527,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       if(cmd==="agents"||cmd.startsWith("agents "))return handleAgentScopeCommand(rawArgs,ctx,s);
       const profileLocation=s.profileLocation??{path:null,source:"not-initialized"};
       if(cmd==="menu")return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
-      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; agents=${agentScopeLabel(effectiveAgentScope(s))}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
+      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; agents=${agentScopeLabel(effectiveAgentScope(s))}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
       if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
-      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",agents:agentScopeLabel(effectiveAgentScope(s)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
+      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",agents:agentScopeLabel(effectiveAgentScope(s)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
       if(cmd==="perf") {
         const totalCalls=Object.values(s.perf?.actions??{}).reduce((a,b)=>a+b,0);
         return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,cleanupOpportunityOpen:!!s.cleanupOpportunityOpen,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
@@ -4962,9 +5570,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         try{discardTranscript(s);applyMode(s,resolveModeSettings({},p));s.memoryMode=p.memoryMode;s.promptMode=p.promptMode;s.skillMode=p.skillMode;s.autoTelemetry=p.autoTelemetry&&!s.meter;rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;await syncNative(s,ctx,p.profile);await apply(s,p.profile);s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:false,adaptiveTelemetry:false,...(s.meter&&typeof s.nativeSettings?.preferences?.telemetryInterval!=="number"?{telemetryInterval:1}:{})};s.lastFooter=undefined;s.lastAlertKey=undefined;s.catalog=[];s.promptCache=undefined;s.promptReport=undefined;if(p.profile==="off")s.effortGrant=undefined;return notifyUI(ctx,`Preset ${name} applied for this session. No effort grant created; /freehand effort for current grant.`,"info");}catch(e){return notifyUI(ctx,`Preset failed: ${String(e)}`,"warning");}
       }
       if(cmd==="configure"){
-        const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Cues","Reminders","Compaction","Effort grant","Context editing","Status indicator"]);
+        const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Meter style","Edit timing","Cues","Reminders","TTSR","Intent tracing","Bash output","Auto-prune","Compaction","Effort grant","Context editing","Status indicator"]);
         if(!category)return;
-        const choices:Record<string,{prefix:string;values:string[]}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"]},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"]},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"]},"Context access":{prefix:"access",values:["tool","file","both"]},"Transcript scope":{prefix:"transcript",values:["safe","full"]},"Skill exposure":{prefix:"skills",values:["catalog","full","off"]},"Memory exposure":{prefix:"memory",values:["native","lean"]},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"]},"Cues":{prefix:"cues",values:["on","off"]},"Reminders":{prefix:"reminders",values:["native","off"]},"Compaction":{prefix:"compaction",values:["native","last-resort"]},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"]},"Status indicator":{prefix:"statusbar",values:["on","off"]}};
+        const choices:Record<string,{prefix:string;values:string[]}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"]},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"]},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"]},"Context access":{prefix:"access",values:["tool","file","both"]},"Transcript scope":{prefix:"transcript",values:["safe","full"]},"Skill exposure":{prefix:"skills",values:["catalog","full","off"]},"Memory exposure":{prefix:"memory",values:["native","lean"]},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"]},"Meter style":{prefix:"meterStyle",values:["freehand","percent"]},"Edit timing":{prefix:"editTiming",values:["immediate","cache-aware"]},"Cues":{prefix:"cues",values:["on","off"]},"Reminders":{prefix:"reminders",values:["native","off"]},"TTSR":{prefix:"ttsr",values:["native","off"]},"Intent tracing":{prefix:"intentTracing",values:["native","off"]},"Bash output":{prefix:"bashOutput",values:["native","raw"]},"Auto-prune":{prefix:"autoPrune",values:["native","off"]},"Compaction":{prefix:"compaction",values:["native","last-resort","freehand"]},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"]},"Status indicator":{prefix:"statusbar",values:["on","off"]}};
         const row=choices[category],value=await choose(ctx,category,row.values);if(!value)return;
         if(category==="Effort grant"&&value!=="off"&&!await confirmUI(ctx,"Grant reasoning control",`Allow this exact model (${modelKey(ctx)??"unknown"}) to change session effort up to ${value}? This is not a spending limit.`))return;
         if(category==="Tool profile"&&!await confirmUI(ctx,"Change tool profile",`Apply ${value} to the current native selection? OMP permissions still apply.`))return;
@@ -5035,8 +5643,14 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
           nativeControls:{advisor:"/advisor status; /advisor on; /advisor off",subagentAdvisor:"/agents (per-agent advisor)",other:"/settings"},
           note:"Read-only effective settings, not proof of runtime activity. Advisor roster and per-rule overrides may differ; mid-run nudges and hidden capture calls are not fully covered by events. Ratchet is a callable feature, not automatic intervention. Parent overrides may be inherited by children; Freehand writes only the session-only overrides listed in /freehand doctor nativeOverrides and does not suppress events."},null,2),"info");
       }
-      if(cmd==="compaction"||cmd==="compaction status") return notifyUI(ctx,JSON.stringify({freehand:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,note:"last-resort applies session-only compaction.thresholdPercent=reserve and compaction.idleEnabled=false. Manual /compact and overflow recovery stay native; compaction.enabled is untouched."},nativeOverrides:s.nativeStatus??null,nativeContext:nativeContextStatus(s,ctx)},null,2),"info");
-      if(cmd==="compaction native"||cmd==="compaction last-resort"){s.compactionMode=cmd.endsWith("native")?"native":"last-resort";await syncNative(s,ctx);return notifyUI(ctx,`Freehand compaction: ${s.compactionMode}${s.compactionMode==="last-resort"?` (native threshold ${s.compactionReserve??95}%, idle compaction off)`:""}. Session only.`,"info");}
+      if(cmd==="compaction"||cmd==="compaction status") return notifyUI(ctx,JSON.stringify({freehand:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null,note:"last-resort applies session-only compaction.thresholdPercent=reserve; freehand applies a fixed compaction.thresholdTokens=contextWindow-16384. Both disable idle compaction and pin providers.cacheWarmingStrategy=keepalive. Manual /compact and overflow recovery stay native; compaction.enabled is untouched."},nativeOverrides:s.nativeStatus??null,nativeContext:nativeContextStatus(s,ctx)},null,2),"info");
+      if(cmd==="compaction native"||cmd==="compaction last-resort"||cmd==="compaction freehand"){
+        s.compactionMode=cmd.endsWith("native")?"native":cmd.endsWith("freehand")?"freehand":"last-resort";
+        await syncNative(s,ctx);
+        const last=s.nativeStatus?.compaction;
+        const detail=s.compactionMode==="last-resort"?` (native threshold ${s.compactionReserve??95}%, idle compaction off)`:s.compactionMode==="freehand"?last?.fallback?` (context window unknown; last-resort reserve ${s.compactionReserve??95}% used)`:` (fixed threshold ${last?.thresholdTokens??"unknown"} tokens, idle compaction off)`:"";
+        return notifyUI(ctx,`Freehand compaction: ${s.compactionMode}${detail}. Session only.`,"info");
+      }
       if(cmd.startsWith("compaction reserve ")){const n=Number(cmd.slice("compaction reserve ".length));if(!Number.isInteger(n)||n<50||n>99)return notifyUI(ctx,"Choose an integer 50–99.","warning");s.compactionReserve=n;await syncNative(s,ctx);return notifyUI(ctx,`Freehand compaction reserve: ${n}%. Session only.`,"info");}
       if(cmd==="discovery"||cmd==="discovery status")return notifyUI(ctx,JSON.stringify({requestedLoadMode:registeredLoadMode,selected:pi.getActiveTools().includes(TOOL),nativeMode:"not-inspected",note:"Startup setting or OMP_FREEHAND_DISCOVERABLE=1/0. Native OMP determines presentation and approval; selection does not prove direct schema exposure. Restart required."},null,2),"info");
       if(cmd==="pulse")return notifyUI(ctx,await footer(ctx,s),"info");
@@ -5183,11 +5797,45 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         const nativeNote=s.skillMode==="off"?" Native prompt skill listing is disabled for this session (skill:// stays available); it takes effect at the next base-prompt rebuild, and the descriptive prompt omits skills immediately.":" Native prompt skill listing is left to OMP; a stale base prompt updates at the next rebuild.";
         return notifyUI(ctx,`Freehand skills: ${s.skillMode}. Applies at next user prompt.${nativeNote}`,"info");
       }
-      if (cmd === "reminders" || cmd === "reminders status") return notifyUI(ctx,`Freehand reminders: ${s.reminders??"native"}. native leaves OMP todo reminders on; off disables them for this session via a native override.`,"info");
+      if (cmd === "reminders" || cmd === "reminders status") return notifyUI(ctx,`Freehand reminders: ${s.reminders??"native"}. native leaves OMP todo reminders and mid-run nudges on; off disables both for this session via native overrides.`,"info");
       if (cmd === "reminders native" || cmd === "reminders off") {
         s.reminders=cmd.endsWith("off")?"off":"native";
         await syncNative(s,ctx);
-        return notifyUI(ctx,`Freehand reminders: ${s.reminders}. ${s.reminders==="off"?"Native todo reminders disabled for this session.":"Native todo reminders left on."}`,"info");
+        return notifyUI(ctx,`Freehand reminders: ${s.reminders}. ${s.reminders==="off"?"Native todo reminders and mid-run nudges disabled for this session.":"Native todo reminders left on."}`,"info");
+      }
+      if (cmd === "ttsr" || cmd === "ttsr status") return notifyUI(ctx,`Freehand TTSR: ${s.ttsr??"native"}. native leaves OMP stream rules on; off sets ttsr.enabled=false for this session.`,"info");
+      if (cmd === "ttsr native" || cmd === "ttsr off") {
+        s.ttsr=cmd.endsWith("off")?"off":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand TTSR: ${s.ttsr}. ${s.ttsr==="off"?"Native stream rules disabled for this session.":"Native stream rules left on."}`,"info");
+      }
+      if (cmd === "intenttracing" || cmd === "intenttracing status") return notifyUI(ctx,`Freehand intent tracing: ${s.intentTracing??"native"}. native keeps OMP's per-call intent prompt; off sets tools.intentTracing=false for this session.`,"info");
+      if (cmd === "intenttracing native" || cmd === "intenttracing off") {
+        s.intentTracing=cmd.endsWith("off")?"off":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand intent tracing: ${s.intentTracing}. ${s.intentTracing==="off"?"Native intent-tracing prompts disabled for this session.":"Native intent-tracing prompts left on."}`,"info");
+      }
+      if (cmd === "bashoutput" || cmd === "bashoutput status") return notifyUI(ctx,`Freehand bash output: ${s.bashOutput??"native"}. native keeps the shell minimizer and column cap; raw disables both for this session.`,"info");
+      if (cmd === "bashoutput native" || cmd === "bashoutput raw") {
+        s.bashOutput=cmd.endsWith("raw")?"raw":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand bash output: ${s.bashOutput}. ${s.bashOutput==="raw"?"Shell minimizer and per-line column cap disabled for this session.":"Native shell output handling left on."}`,"info");
+      }
+      if (cmd === "autoprune" || cmd === "autoprune status") return notifyUI(ctx,`Freehand auto-prune: ${s.autoPrune??"native"}. native keeps OMP's cache-aware stale-read and useless-result pruning; off disables both for this session (only the model prunes).`,"info");
+      if (cmd === "autoprune native" || cmd === "autoprune off") {
+        s.autoPrune=cmd.endsWith("off")?"off":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand auto-prune: ${s.autoPrune}. ${s.autoPrune==="off"?"OMP read-supersede and useless-result pruning disabled for this session.":"Native cache-aware pruning left on."}`,"info");
+      }
+      if (cmd === "meterstyle" || cmd === "meterstyle status") return notifyUI(ctx,`Freehand meter style: ${s.meterStyle??"percent"}. freehand selects the FreeHand-style meter; percent keeps the compact percent format.`,"info");
+      if (cmd === "meterstyle freehand" || cmd === "meterstyle percent") {
+        s.meterStyle=cmd.endsWith("freehand")?"freehand":"percent";
+        return notifyUI(ctx,`Freehand meter style: ${s.meterStyle}. Applies to subsequent meter lines.`,"info");
+      }
+      if (cmd === "edittiming" || cmd === "edittiming status") return notifyUI(ctx,`Freehand edit timing: ${s.editTiming??"immediate"}. immediate applies saved edits before the next request; cache-aware defers them to a cache-safe boundary.`,"info");
+      if (cmd === "edittiming immediate" || cmd === "edittiming cache-aware") {
+        s.editTiming=cmd.endsWith("cache-aware")?"cache-aware":"immediate";
+        return notifyUI(ctx,`Freehand edit timing: ${s.editTiming}. Applies to subsequent requests.`,"info");
       }
       if (cmd === "prompt") return notifyUI(ctx,JSON.stringify(rt(s).descriptive??s.promptReport??{mode:s.skillMode,promptMode:s.promptMode,status:"not-prepared-yet"},null,2),"info");
       if (cmd === "prompt context on" || cmd === "prompt context off") {
@@ -5209,7 +5857,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         s.editedIds=undefined;
         return notifyUI(ctx,`Cleared ${edits.size} branch edits.`,"info");
       }
-      notifyUI(ctx,"Usage: /freehand agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset","warning");
+      notifyUI(ctx,"Usage: /freehand agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset","warning");
   }
   pi.registerCommand("freehand",{description:commandDescription,async handler(args,ctx){
     const s=get(ctx);
@@ -5228,14 +5876,27 @@ import { findScopedSettings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { getPluginSettings, PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
 import {
+  cfgCompactionDropUseless,
   cfgCompactionIdleEnabled,
   cfgCompactionModelThresholds,
   cfgCompactionModelThresholdsEnabled,
+  cfgCompactionSupersedeReads,
   cfgCompactionThresholdPercent,
   cfgCompactionThresholdTokens,
 } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { cfgSkillful, cfgSystemPromptTemplates } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { cfgTodoReminders } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import {
+  cfgProvidersCacheWarmingStrategy,
+  cfgSkillful,
+  cfgSystemPromptTemplates,
+} from "@oh-my-pi/pi-coding-agent/session/settings";
+import {
+  cfgTodoMidRunNudges,
+  cfgTodoReminders,
+  cfgToolsIntentTracing,
+  cfgToolsOutputMaxColumns,
+} from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { cfgTtsrEnabled } from "@oh-my-pi/pi-coding-agent/export/ttsr-settings";
+import { cfgShellMinimizerEnabled } from "@oh-my-pi/pi-coding-agent/exec/settings";
 import { resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls/local-root";
 // Structural handles verified against OMP 19.4.10; the host's generic handle
 // types do not unify with the adapter's minimal structural view.
@@ -5246,6 +5907,14 @@ const handles = {
   compactionThresholdTokens: cfgCompactionThresholdTokens,
   compactionModelThresholdsEnabled: cfgCompactionModelThresholdsEnabled,
   compactionModelThresholds: cfgCompactionModelThresholds,
+  compactionSupersedeReads: cfgCompactionSupersedeReads,
+  compactionDropUseless: cfgCompactionDropUseless,
+  ttsrEnabled: cfgTtsrEnabled,
+  intentTracing: cfgToolsIntentTracing,
+  outputMaxColumns: cfgToolsOutputMaxColumns,
+  shellMinimizerEnabled: cfgShellMinimizerEnabled,
+  todoMidRunNudges: cfgTodoMidRunNudges,
+  cacheWarmingStrategy: cfgProvidersCacheWarmingStrategy,
   skillful: cfgSkillful,
   todoReminders: cfgTodoReminders,
   systemPromptTemplates: cfgSystemPromptTemplates,

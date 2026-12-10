@@ -149,11 +149,65 @@ export const NATIVE_SETTING_DISPLAY={
   },
   reminders:{
     label:"Todo reminders",
-    help:"Off disables OMP todo reminders for this session; native leaves them on.",
+    help:"Off disables OMP todo reminders and mid-run nudges for this session; native leaves them on.",
     choices:{
       inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
       native:{name:"Native",description:"Leave OMP todo reminders on"},
-      off:{name:"Off",description:"Disable OMP todo reminders this session"},
+      off:{name:"Off",description:"Disable todo reminders and mid-run nudges this session"},
+    },
+  },
+  ttsr:{
+    label:"TTSR",
+    help:"Off sets ttsr.enabled=false for this session; native leaves stream rules on.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      native:{name:"Native",description:"Leave Time-Traveling Stream Rules on"},
+      off:{name:"Off",description:"Disable native TTSR interruptions this session"},
+    },
+  },
+  intentTracing:{
+    label:"Intent tracing",
+    help:"Off sets tools.intentTracing=false for this session.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      native:{name:"Native",description:"Keep OMP's per-call intent prompt"},
+      off:{name:"Off",description:"Disable per-call intent tracing this session"},
+    },
+  },
+  bashOutput:{
+    label:"Bash output",
+    help:"Raw disables the shell minimizer and the per-line column cap for this session.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      native:{name:"Native",description:"Keep OMP's minimizer and column cap"},
+      raw:{name:"Raw",description:"Return raw shell output; no minimizer or column cap"},
+    },
+  },
+  autoPrune:{
+    label:"Auto-prune",
+    help:"Native keeps OMP's cache-aware stale-read and useless-result pruning; off leaves pruning to the model.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      native:{name:"Native",description:"Keep OMP's cache-aware pruning"},
+      off:{name:"Off",description:"Disable read-supersede and useless-result pruning"},
+    },
+  },
+  meterStyle:{
+    label:"Meter style",
+    help:"Freehand selects the FreeHand-style meter; percent keeps the compact percent format.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      freehand:{name:"Freehand",description:"Use the FreeHand-style meter"},
+      percent:{name:"Percent",description:"Keep the compact percent meter format"},
+    },
+  },
+  editTiming:{
+    label:"Edit timing",
+    help:"Immediate applies saved edits before the next request; cache-aware defers them to a cache-safe boundary.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
+      immediate:{name:"Immediate",description:"Apply saved edits before the next request"},
+      "cache-aware":{name:"Cache-aware",description:"Apply saved edits at a cache-safe boundary"},
     },
   },
   contextAccess:{
@@ -177,11 +231,12 @@ export const NATIVE_SETTING_DISPLAY={
   },
   compaction:{
     label:"Compaction",
-    help:"Native leaves compaction policy untouched; last-resort acts only at the reserve and never changes the native threshold.",
+    help:"Native leaves compaction policy untouched; freehand uses window-16384; last-resort uses the reserve.",
     choices:{
       inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
       native:{name:"Native",description:"No forced early compaction"},
-      "last-resort":{name:"Last resort",description:"Allow explicit early compaction at/above the reserve"},
+      "last-resort":{name:"Last resort",description:"Early compaction at/above the reserve"},
+      freehand:{name:"FreeHand",description:"Fixed threshold at contextWindow-16384"},
     },
   },
   compactionReserve:{

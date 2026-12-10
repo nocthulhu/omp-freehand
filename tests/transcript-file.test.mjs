@@ -5,12 +5,13 @@ import os from "node:os";
 import path from "node:path";
 
 import { BATCH_ENTRY } from "../src/common.ts";
-import { markerFor } from "../src/context.ts";
+import { markerFor, readEdits } from "../src/context.ts";
 import {
   TRANSCRIPT_ENTRY,
   adoptTranscript,
   applyStructural,
   buildTranscript,
+  cacheEditDecision,
   emptyStructural,
   readStructural,
   readTranscriptChanges,
@@ -417,4 +418,109 @@ test("adoptTranscript skips read+parse+hash when the recorded post-write stat ma
   fs.writeFileSync(target, JSON.stringify(data));
   const changed = adoptTranscript({ path: target, lastDoc: doc, scope: "safe", branch, edits: new Map(), writtenStat });
   assert.notEqual(changed.status, "unchanged");
+});
+
+test("incremental build and serialized file match a full rebuild across edits, omissions and notes", t => {
+  const dir = temporary(t);
+  const { branch, messages } = fixture();
+  const cache = {};
+  const edits = new Map();
+  const structural = { ...emptyStructural() };
+  let currentBranch = branch.slice();
+  let currentMessages = messages.slice();
+  let counter = 0;
+  const compare = (scope = "safe") => {
+    const incremental = buildTranscript(currentMessages, currentBranch, edits, structural, scope, { cache });
+    const full = buildTranscript(currentMessages, currentBranch, edits, structural, scope, { incremental: false });
+    assert.deepEqual(incremental.entries, full.entries);
+    assert.equal(incremental.hash, full.hash);
+    const a = path.join(dir, `incremental-${counter}.json`);
+    const b = path.join(dir, `full-${counter}.json`);
+    assert.equal(writeTranscriptFile(a, incremental), writeTranscriptFile(b, full));
+    assert.equal(fs.readFileSync(a, "utf8"), fs.readFileSync(b, "utf8"));
+    const expected = JSON.stringify({ version: 1, scope, instructions: incremental.instructions, entries: incremental.entries, hash: incremental.hash }, null, 2) + "\n";
+    assert.equal(fs.readFileSync(a, "utf8"), expected);
+    counter++;
+    return incremental;
+  };
+
+  const first = compare();
+  edits.set("t1", `${markerFor("t1")}\nshort read`);
+  compare();
+  const group = entry(first, "a1").group;
+  structural.omitGroups = [group];
+  compare();
+  structural.notes = [{ id: "note:incremental", afterId: "u2", text: "remember the incremental path" }];
+  compare();
+  const extraUser = msg("u3", "user", "One more turn.");
+  const extraAssistant = assistant("a4", [text("Done again.")], { timestamp: 9, stopReason: "stop" });
+  currentBranch = [...currentBranch, extraUser, extraAssistant];
+  currentMessages = currentBranch.map(row => row.message);
+  compare();
+  structural.omitGroups = [];
+  structural.restoreGroups = [group];
+  compare();
+  structural.textEdits = [{ id: "u1", replacement: "Inspect." }];
+  compare("full");
+});
+
+test("adoption carries an exact inverse journal that restores the previous document", t => {
+  const dir = temporary(t);
+  const { branch, messages } = fixture();
+  const base = buildTranscript(messages, branch, new Map(), emptyStructural(), "full");
+  const edited = copy(base);
+  entry(edited, "t1").text = "short read";
+  entry(edited, "u1").text = "Inspect.";
+  const group = entry(base, "a1").group;
+  edited.entries = edited.entries.filter(row => row.group !== group);
+  const noteIndex = edited.entries.findIndex(row => row.id === "u2") + 1;
+  edited.entries.splice(noteIndex, 0, { id: "note:revert", role: "note", group: "note", editable: true, text: "undo me" });
+  const adopted = adoptTranscript({ path: writeEdited(dir, edited), lastDoc: base, scope: "full", branch, edits: new Map() });
+  assert.equal(adopted.status, "changed");
+  assert.ok(adopted.revert?.length, "changed adoption exposes an inverse");
+  const replayed = [
+    ...branch,
+    ...adopted.journal.map(item => ({ type: "custom", customType: item.entryType, data: item.payload })),
+    ...adopted.revert.map(item => ({ type: "custom", customType: item.entryType, data: item.payload })),
+  ];
+  const restored = buildTranscript(messages, replayed, readEdits(replayed), readStructural(replayed), "full");
+  assert.deepEqual(restored.entries, base.entries);
+  assert.equal(restored.hash, base.hash);
+
+  // A later omission entry overrides an earlier restoration, so a rollback can
+  // re-omit a group that an earlier adoption restored.
+  const replay = readStructural([
+    ...branch,
+    { type: "custom", customType: TRANSCRIPT_ENTRY, data: { restoreGroups: [group] } },
+    { type: "custom", customType: TRANSCRIPT_ENTRY, data: { omitGroups: [group] } },
+  ]);
+  assert.deepEqual(replay.omitGroups, [group]);
+  assert.deepEqual(replay.restoreGroups, []);
+});
+
+test("cache-aware edit timing defers large warm-cache breaks and applies on cold or small suffixes", () => {
+  const row = (id, body) => ({ id, role: "toolResult", group: `g:${id}`, editable: true, tool: "read", text: body });
+  const doc = entries => ({ version: 1, scope: "safe", instructions: "x", entries, hash: "" });
+  const changes = extra => ({ status: "changed", toolEdits: [], omitGroups: [], restoreGroups: [], notes: [], textEdits: [], notesChanged: false, noteDrops: [], ...extra });
+  const warm = { model: "test/model", lastModel: "test/model", lastRequestAt: 1_000, now: 2_000, inputCost: 1, cacheReadCost: 0.1 };
+  const edited = { toolEdits: [{ id: "t1", replacement: "[FH t1; recall]\nshort" }] };
+  const longTail = [row("t1", "x".repeat(400))];
+  for (let index = 0; index < 10; index++) longTail.push(row(`e${index}`, "y".repeat(20_000)));
+  const deferred = cacheEditDecision({ doc: doc(longTail), changes: changes(edited), ...warm });
+  assert.equal(deferred.apply, false);
+  assert.equal(deferred.reason, "deferred");
+  assert.ok(deferred.breakEvenCalls > 10);
+  assert.ok(deferred.tailTokens > 8_192);
+  assert.equal(cacheEditDecision({ doc: doc(longTail), changes: changes(edited), ...warm, lastModel: "other/model" }).reason, "cold-cache");
+  assert.equal(cacheEditDecision({ doc: doc(longTail), changes: changes(edited), ...warm, lastRequestAt: 0, now: 6 * 60 * 1000 }).apply, true);
+  const shortSuffix = [row("t1", "x".repeat(400)), row("e0", "y".repeat(20_000))];
+  assert.equal(cacheEditDecision({ doc: doc(shortSuffix), changes: changes(edited), ...warm }).reason, "last-8k");
+  const cheapBreak = [row("t1", "x".repeat(40_000)), row("e0", "y".repeat(400))];
+  assert.equal(cacheEditDecision({ doc: doc(cheapBreak), changes: changes(edited), ...warm }).reason, "break-even");
+  const priced = cacheEditDecision({ doc: doc(longTail), changes: changes(edited), ...warm, inputCost: 2, cacheReadCost: 0.5 });
+  assert.equal(priced.ratio, 0.25);
+  assert.equal(priced.apply, false);
+  const restored = cacheEditDecision({ doc: doc(longTail), changes: changes({ restoreGroups: ["g:t1"] }), ...warm });
+  assert.equal(restored.apply, false);
+  assert.equal(restored.breakEvenCalls, Infinity);
 });

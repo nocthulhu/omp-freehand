@@ -7,14 +7,27 @@ import { findScopedSettings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { getPluginSettings, PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
 import {
+  cfgCompactionDropUseless,
   cfgCompactionIdleEnabled,
   cfgCompactionModelThresholds,
   cfgCompactionModelThresholdsEnabled,
+  cfgCompactionSupersedeReads,
   cfgCompactionThresholdPercent,
   cfgCompactionThresholdTokens,
 } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { cfgSkillful, cfgSystemPromptTemplates } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { cfgTodoReminders } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import {
+  cfgProvidersCacheWarmingStrategy,
+  cfgSkillful,
+  cfgSystemPromptTemplates,
+} from "@oh-my-pi/pi-coding-agent/session/settings";
+import {
+  cfgTodoMidRunNudges,
+  cfgTodoReminders,
+  cfgToolsIntentTracing,
+  cfgToolsOutputMaxColumns,
+} from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { cfgTtsrEnabled } from "@oh-my-pi/pi-coding-agent/export/ttsr-settings";
+import { cfgShellMinimizerEnabled } from "@oh-my-pi/pi-coding-agent/exec/settings";
 import { resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls/local-root";
 import freehand, { type FreehandHost } from "./core.ts";
 import { createNativeAdapter, type HostHandles } from "./native.ts";
@@ -28,6 +41,14 @@ const handles = {
   compactionThresholdTokens: cfgCompactionThresholdTokens,
   compactionModelThresholdsEnabled: cfgCompactionModelThresholdsEnabled,
   compactionModelThresholds: cfgCompactionModelThresholds,
+  compactionSupersedeReads: cfgCompactionSupersedeReads,
+  compactionDropUseless: cfgCompactionDropUseless,
+  ttsrEnabled: cfgTtsrEnabled,
+  intentTracing: cfgToolsIntentTracing,
+  outputMaxColumns: cfgToolsOutputMaxColumns,
+  shellMinimizerEnabled: cfgShellMinimizerEnabled,
+  todoMidRunNudges: cfgTodoMidRunNudges,
+  cacheWarmingStrategy: cfgProvidersCacheWarmingStrategy,
   skillful: cfgSkillful,
   todoReminders: cfgTodoReminders,
   systemPromptTemplates: cfgSystemPromptTemplates,

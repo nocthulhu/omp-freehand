@@ -381,7 +381,7 @@ function descriptiveText(transcriptPath:string|null,contextAccess:"tool"|"file"|
     out.push(`Your editable context is stored at ${path}. The framework writes it after every turn; its instructions field describes the format. You can ${allowed}. If the file changes, your version is what gets sent on the next request. Originals are retained and can be recovered, so edits are reversible. Invalid edits are ignored${meter?" and reported in the meter line":""}. Good context management reduces overhead and removes irrelevant information so you can stay focused and do better work.`);
   }
   if(contextAccess!=="file")out.push("The freehand_context tool can inspect, shorten, drop, or recall recorded tool results.");
-  if(meter)out.push("After each turn the framework appends one line with the turn number, current context size, token usage including the cached share, cost so far, and elapsed time.");
+  if(meter)out.push("After each turn the framework appends one line with the turn number, current context size, cumulative input and output tokens including the cached share, cost when known, and elapsed time.");
   out.push("When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.");
   return out.join("\n\n");
 }

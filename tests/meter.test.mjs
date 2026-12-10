@@ -16,6 +16,14 @@ function frozen(t,now=NOW){
   t.after(()=>t.mock.timers.reset());
 }
 const state=(patch={})=>({observedTurns:12,started:NOW-372000,...patch});
+const FREE_STATS={input:290000,output:44120,cacheRead:710000,cacheWrite:0,totalTokens:1044120,cost:0.84,subagentCost:0};
+const assistantUsage=(input=84000,cacheRead=0,cacheWrite=0)=>({input,output:1,cacheRead,cacheWrite,cost:{total:0}});
+function freehandCtx({context={},stats=FREE_STATS,branch=[{type:'message',message:{role:'assistant',usage:assistantUsage()}}],header={timestamp:NOW-372000}}={}){
+  return {
+    getContextUsage:async()=>({tokens:84000,contextWindow:1000000,percent:8.4,...context}),
+    sessionManager:{getUsageStatistics:()=>({...stats}),getBranch:()=>branch,getHeader:()=>header},
+  };
+}
 
 test('known values render the neutral meter line',async t=>{
   frozen(t);
@@ -97,4 +105,37 @@ test('the line contains no hints, tool names, or candidate IDs',async t=>{
     const low=line.toLowerCase();
     for(const word of ['freehand_context','drop','shorten','no action'])assert.ok(!low.includes(word),`${line} should not include ${word}`);
   }
+});
+
+test('freehand style renders the FreeHand status_line with window and known cost',async t=>{
+  frozen(t);
+  const line=await meterLine(freehandCtx(),state({meterStyle:'freehand'}),{turn:12});
+  assert.equal(line,'[harness] turn 12 | context 84,000 / 1,000,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | $0.84 | 6.2 min elapsed');
+});
+
+test('freehand style omits an unknown window and an unknown cost',async t=>{
+  frozen(t);
+  const noWindow=await meterLine(freehandCtx({context:{contextWindow:undefined}}),state({meterStyle:'freehand'}),{turn:12});
+  assert.equal(noWindow,'[harness] turn 12 | context 84,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | $0.84 | 6.2 min elapsed');
+  const noCost=await meterLine(freehandCtx({stats:{...FREE_STATS,cost:undefined}}),state({meterStyle:'freehand'}),{turn:12});
+  assert.equal(noCost,'[harness] turn 12 | context 84,000 / 1,000,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | 6.2 min elapsed');
+  // Providers that report usage only on the final message: mid-run totals are unknown, not zero.
+  const unreported=await meterLine(freehandCtx({stats:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:0,subagentCost:0}}),state({meterStyle:'freehand'}),{turn:12});
+  assert.equal(unreported,'[harness] turn 12 | context 84,000 / 1,000,000 tokens | total in ? (cached ?) out ? | 6.2 min elapsed');
+});
+
+test('freehand context uses the latest assistant input and falls back to host usage',async t=>{
+  frozen(t);
+  const latest=await meterLine(freehandCtx({branch:[{type:'message',message:{role:'assistant',usage:assistantUsage(94000,2000,0)}}]}),state({meterStyle:'freehand'}),{turn:12});
+  assert.ok(latest.includes(' | context 96,000 / 1,000,000 tokens | '),latest);
+  const fallback=await meterLine(freehandCtx({context:{tokens:88000},branch:[]}),state({meterStyle:'freehand'}),{turn:12});
+  assert.ok(fallback.startsWith('[harness] turn 12 | context 88,000 / 1,000,000 tokens | '),fallback);
+});
+
+test('freehand style keeps transcript status appended and percent style unchanged',async t=>{
+  frozen(t);
+  const status=await meterLine(freehandCtx(),state({meterStyle:'freehand'}),{turn:12,transcriptStatus:'transcript edit rejected: stale fingerprint'});
+  assert.ok(status.endsWith(' | 6.2 min elapsed | transcript edit rejected: stale fingerprint'),status);
+  const percent=await meterLine(meterCtx(),state({meterStyle:'percent'}),{turn:12});
+  assert.equal(percent,'[meter] turn 12 | ctx 84k/1M (8.4%) | tok 1.2M cached 71% | $0.84 | 6m12s');
 });

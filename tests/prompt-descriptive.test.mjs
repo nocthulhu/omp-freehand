@@ -30,7 +30,7 @@ test('description is present, runtime-only, and about 200 words',()=>{
   assert.match(blocks[0],/F:\/tmp\/freehand-transcript\.md/);
   assert.match(blocks[0],/edits are reversible/);
   assert.match(blocks[0],/freehand_context tool can inspect, shorten, drop, or recall/);
-  assert.match(blocks[0],/turn number, current context size, token usage including the cached share, cost so far, and elapsed time/);
+  assert.match(blocks[0],/turn number, current context size, cumulative input and output tokens including the cached share, cost when known, and elapsed time/);
   assert.match(blocks[0],/reply without calling a tool/);
   assert.equal(report.originalChars,base.join('\n').length);
   assert.equal(report.preparedChars,all(blocks).length);

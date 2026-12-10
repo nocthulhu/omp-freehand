@@ -16,8 +16,8 @@ import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextB
 import { usageFrom, resourceLedger, treeResources, footer, reclaimableSummary, shouldAlertPulse, meterLine } from "./resources.ts";
 import { operationHelp, modelDiscovery } from "./capabilities.ts";
 import { prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt, writeDescriptiveTemplate, DESCRIPTIVE_TEMPLATE_FILENAME } from "./prompt.ts";
-import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript } from "./transcript.ts";
-import type { TranscriptDoc } from "./transcript.ts";
+import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision } from "./transcript.ts";
+import type { TranscriptBuildCache, TranscriptDoc, TranscriptJournalEntry } from "./transcript.ts";
 import type { DescriptiveReport } from "./prompt.ts";
 import { readInterventionSettings } from "./interventions.ts";
 import { createNativeAdapter, sessionFileName } from "./native.ts";
@@ -73,12 +73,25 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
   // Per-session runtime for the Freehand transcript file and meter. Not persisted:
   // adopted edits live in the branch journal; this only tracks the last written file.
-  type FileRuntime = {path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; activeTurn?:number; descriptive?:DescriptiveReport};
+  type FileRuntime = {path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingReverts?:TranscriptJournalEntry[][]; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number};
   const runtimes = new WeakMap<State, FileRuntime>();
   const rt = (s: State): FileRuntime => { let r=runtimes.get(s); if(!r){r={};runtimes.set(s,r);} return r; };
+  // Same cadence for tool-result meters and the post-final-reply delivery.
+  const meterDue=(s:State,r:FileRuntime,turn:number):boolean=>{
+    const interval=Math.max(1,s.uiPrefs?.telemetryInterval??1);
+    return r.lastMeterTurnIndex===undefined||r.lastMeterRun!==r.meterRun||turn-r.lastMeterTurnIndex>=interval||turn<r.lastMeterTurnIndex;
+  };
+  // A reply that calls no tool produces no tool_result, so its meter is held
+  // for the next prompt instead of being appended after the turn.
+  const hasToolCalls=(message:unknown):boolean=>{
+    if(!message||typeof message!=="object"||!("content" in message))return false;
+    const content=message.content;
+    return Array.isArray(content)&&content.some((part:any)=>part?.type==="toolCall"||part?.type==="tool_use"||part?.type==="functionCall");
+  };
   function applyMode(s: State, mode: ResolvedModeSettings) {
     s.cues=mode.cues;s.meter=mode.meter;s.contextAccess=mode.contextAccess;s.transcriptScope=mode.transcriptScope;
     s.compactionMode=mode.compactionMode;s.compactionReserve=mode.compactionReserve;s.promptProjectContext=mode.promptProjectContext;s.reminders=mode.reminders;
+    s.ttsr=mode.ttsr;s.intentTracing=mode.intentTracing;s.bashOutput=mode.bashOutput;s.autoPrune=mode.autoPrune;s.meterStyle=mode.meterStyle;s.editTiming=mode.editTiming;
   }
   // Build the descriptive template before any native override write. Its model
   // pattern is the full `provider/id` OMP matches against (formatModelString),
@@ -123,6 +136,10 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         compactionReserve: s.compactionReserve ?? 95,
         skillMode: s.skillMode,
         reminders: s.reminders ?? "native",
+        ttsr: s.ttsr ?? "native",
+        intentTracing: s.intentTracing ?? "native",
+        bashOutput: s.bashOutput ?? "native",
+        autoPrune: s.autoPrune ?? "native",
         promptTemplate: prepared.template,
       };
       const report = await native.sync(ctx, state);
@@ -131,6 +148,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         ...(report.reason ? { reason: report.reason } : {}),
         applied: report.applied,
         cleared: report.cleared,
+        ...(report.compaction ? { compaction: report.compaction } : {}),
       };
       if(prepared.template&&report.available&&report.applied.includes("systemPromptTemplates")){
         s.promptTemplate=prepared.template;
@@ -166,6 +184,29 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     } catch { return null; }
   }
   const reply = (text: string) => ({content: [{type: "text" as const, text}], details: {}});
+
+  // Only request-shape rejections justify undoing the adoption that preceded
+  // the request. Rate limits, 5xx, network failures and aborts do not.
+  function rejectionReason(errorMessage: string): string | null {
+    const text = errorMessage;
+    const status = text.match(/\b(?:http|statusCode|status(?:\s+code)?|response(?:\s+status)?|code|error)\b[^0-9\n]{0,24}\b(400|413|415|422)\b/i)?.[1]
+      ?? text.match(/\b(400|413|415|422)\s*(?:bad request|payload too large|request entity too large|unsupported media type|unprocessable(?: entity)?)\b/i)?.[1]
+      ?? text.match(/(?:^|\n)\s*(400|413|415|422)\b/)?.[1];
+    if (status) return `HTTP ${status}`;
+    const named = text.match(/\b(bad request|payload too large|request entity too large|unsupported media type|unprocessable entity)\b/i)?.[1];
+    if (named) {
+      const code = /bad request/i.test(named) ? 400 : /payload too large|request entity too large/i.test(named) ? 413 : /unsupported media type/i.test(named) ? 415 : 422;
+      return `HTTP ${code}`;
+    }
+    if (/\binvalid[_\s-]?(?:api[_\s-]?)?request\b/i.test(text) || /\brequest (?:is |was )?invalid\b/i.test(text)) return "invalid request";
+    if (/\btool[_ ]?(?:use|result|calls?|messages?)\b[^.\n]{0,200}\b(?:pair|paired|pairing|match|mismatch|missing|without|unmatched|orphan|correspond|must|expect|preced)/i.test(text) ||
+      /\b(?:pair|paired|pairing|match|mismatch|missing|without|unmatched|orphan|preced)[^.\n]{0,200}\btool[_ ]?(?:use|result|calls?|messages?)\b/i.test(text) ||
+      /\brole\s*['"]?tool['"]?[^.\n]{0,200}\btool[_ ]?calls?\b/i.test(text)) return "tool_use/tool_result pairing";
+    if (/\bvalidation\b[^.\n]{0,40}\b(?:error|failed|failure|exception)\b/i.test(text) ||
+      /\b(?:error|failed|failure)\b[^.\n]{0,40}\bvalidation\b/i.test(text) ||
+      /\b(?:failed|unable)\s+to\s+validate\b/i.test(text)) return "validation";
+    return null;
+  }
 
   async function apply(s: State, profile: Profile, requestedCustom?:string[]) {
     // Keep the full pre-filter native selection across all restricted profiles.
@@ -533,8 +574,8 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   // The live session configuration as a saved profile (profile save / model binding).
   function sessionSnapshot(s:State,onlyModel:string|null):SavedProfile {
     return {version:1,profile:s.profile,memoryMode:s.memoryMode,promptMode:s.promptMode,skillMode:s.skillMode,autoTelemetry:s.autoTelemetry,effortGrant:s.profile!=="off"?s.effortGrant??null:null,...(onlyModel?{onlyModel}:{}),...(s.customTools?{customTools:s.customTools}:{}),
-      ...(s.cues?{cues:s.cues}:{}),...(typeof s.meter==="boolean"?{meter:s.meter}:{}),...(s.contextAccess?{contextAccess:s.contextAccess}:{}),...(s.transcriptScope?{transcriptScope:s.transcriptScope}:{}),
-      ...(s.compactionMode?{compactionMode:s.compactionMode}:{}),...(typeof s.compactionReserve==="number"?{compactionReserve:s.compactionReserve}:{}),...(typeof s.promptProjectContext==="boolean"?{promptProjectContext:s.promptProjectContext}:{}),...(s.reminders?{reminders:s.reminders}:{})};
+      ...(s.cues?{cues:s.cues}:{}),...(typeof s.meter==="boolean"?{meter:s.meter}:{}),...(s.meterStyle?{meterStyle:s.meterStyle}:{}),...(s.editTiming?{editTiming:s.editTiming}:{}),...(s.contextAccess?{contextAccess:s.contextAccess}:{}),...(s.transcriptScope?{transcriptScope:s.transcriptScope}:{}),
+      ...(s.compactionMode?{compactionMode:s.compactionMode}:{}),...(typeof s.compactionReserve==="number"?{compactionReserve:s.compactionReserve}:{}),...(typeof s.promptProjectContext==="boolean"?{promptProjectContext:s.promptProjectContext}:{}),...(s.reminders?{reminders:s.reminders}:{}),...(s.ttsr?{ttsr:s.ttsr}:{}),...(s.intentTracing?{intentTracing:s.intentTracing}:{}),...(s.bashOutput?{bashOutput:s.bashOutput}:{}),...(s.autoPrune?{autoPrune:s.autoPrune}:{})};
   }
   async function restoreProfile(s:State,ctx:any,saved:SavedProfile|null) {
     const legacy=saved?.onlyModel?scopedRows(saved).find(row=>row.onlyModel===modelKey(ctx)):saved;
@@ -611,7 +652,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const perf=s.perf??={promptHits:0,promptMisses:0,promptBypasses:0,contextScans:0,contextMessages:0,branchEntries:0};
     perf.missedOpportunities=(perf.missedOpportunities??0)+1;
   }
-  type HookCtx = { cwd?: string; agent?: { kind?: string }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
+  type HookCtx = { cwd?: string; agent?: { kind?: string }; model?: { provider?: string; id?: string; api?: string; cost?: { input?: number; cacheRead?: number } }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
   function clearTransient(ctx: HookCtx) { const s=get(ctx); if(s) { const prev=runtimes.get(s);runtimes.set(s,{path:prev?.path,pathKind:prev?.pathKind,localUrl:prev?.localUrl});s.interventionCounts=undefined;try{discardTranscript(s);}catch{/* temporary file may need manual cleanup */} s.active=[];s.assistantRows=undefined;s.assistantGrant=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantRecovery=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined; s.samples=[]; s.observedTurns=0; s.telemetryPrepared=0; s.lastFooter=undefined; s.coldCachePending=undefined; s.cleanupOpportunityOpen=false; s.lastAlertKey=undefined; s.catalog=[]; s.promptReport=undefined; s.promptCache=undefined; s.effortGrant=undefined; resetUI(ctx,s); refreshStatus(ctx,s);}else if(isMainAgent(ctx))clearUI(ctx); }
   for(const name of ["ttsr_triggered","todo_reminder","auto_compaction_start","auto_retry_start"] as const) {
     pi.on(name, (event:{reason?:unknown},ctx) => {
@@ -693,24 +734,42 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const branch=ctx.sessionManager.getBranch();
     try {
       const res=adoptTranscript({path:r.path,lastDoc:r.lastDoc,scope:s.transcriptScope??"safe",branch,edits:readEdits(branch),writtenStat:r.writtenStat});
-      if(res.status==="rejected"){r.status=`transcript edit rejected: ${res.reason??"invalid edit"}`;}
+      if(res.status==="rejected"){r.deferred=false;r.status=`transcript edit rejected: ${res.reason??"invalid edit"}`;}
       else {
         const note=res.ignored?.length?`kept ${res.ignored.length} result(s) unchanged (edit would not be shorter)`:null;
-        if(res.status==="changed"){for(const j of res.journal)await pi.appendEntry(j.entryType,j.payload);r.status=`transcript edit applied${note?`; ${note}`:""}`;}
-        else if(note)r.status=`transcript edit: ${note}`;
+        if(res.status==="changed"){
+          // cache-aware: defer an edit whose cache break costs more than ten
+          // calls to recoup. The model's file content stays untouched.
+          if(s.editTiming==="cache-aware"&&res.changes){
+            const decision=cacheEditDecision({doc:r.lastDoc,changes:res.changes,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead});
+            if(!decision.apply){
+              r.deferred=true;
+              const calls=Number.isFinite(decision.breakEvenCalls)?Math.ceil(decision.breakEvenCalls):"∞";
+              r.status=`transcript edit deferred (cache, ~${calls} calls to break even)`;
+              return;
+            }
+          }
+          r.deferred=false;
+          for(const j of res.journal)await pi.appendEntry(j.entryType,j.payload);
+          if(res.revert?.length)(r.pendingReverts??=[]).push(res.revert);
+          r.status=`transcript edit applied${note?`; ${note}`:""}`;
+        }
+        else {r.deferred=false;if(note)r.status=`transcript edit: ${note}`;}
       }
       if(stat)r.adoptedStat=stat;
     } catch(e) {r.status=`transcript edit rejected: ${String(e)}`;if(stat)r.adoptedStat=stat;}
   }
-  // Rewrite the file from what the model saw plus this turn. A rejected edit is
   // replaced by the current state; the meter line carries the reason.
   async function writeTranscript(s:State,ctx:HookCtx,messages:unknown[]) {
     const r=rt(s);
     if(s.contextAccess==="tool")return;
+    // A deferred cache-aware edit must keep the model's file content intact;
+    // the next turn that passes the rule rewrites the complete document.
+    if(r.deferred){r.written=messages;return;}
     await ensureTranscriptPath(s,ctx);
     if(!r.path)return;
     const branch=ctx.sessionManager.getBranch();
-    const doc=buildTranscript(messages,branch,readEdits(branch),readStructural(branch),s.transcriptScope??"safe");
+    const doc=buildTranscript(messages,branch,readEdits(branch),readStructural(branch),s.transcriptScope??"safe",{cache:r.buildCache});
     const current=fileStat(r.path);
     const unchangedSinceWrite=!!current&&!!r.writtenStat&&current.size===r.writtenStat.size&&Math.abs(current.mtimeMs-r.writtenStat.mtimeMs)<1;
     // Compare against the in-memory last hash; never re-read and hash the file.
@@ -727,7 +786,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   pi.on("turn_start", (event,ctx) => {
     const s=get(ctx);
     if(!s) return;
-    if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))rt(s).activeTurn=event.turnIndex;
+    const r=rt(s);
+    if(event.turnIndex===0){r.meterRun=(r.meterRun??0)+1;r.meterCache=undefined;}
+    if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))r.activeTurn=event.turnIndex;
   });
   pi.on("turn_end", async (event,ctx) => {
     const s=get(ctx);
@@ -745,15 +806,40 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     if (s.samples.length>32) s.samples.shift();
     const fr=rt(s);
     const turnResults:unknown[]=Array.isArray(event.toolResults)?event.toolResults:[];
-    if(s.contextAccess&&s.contextAccess!=="tool"){
+    const rejection=failed?.role==="assistant"&&failed.stopReason==="error"&&typeof failed.errorMessage==="string"?rejectionReason(failed.errorMessage):null;
+    let reverted=false;
+    if(rejection&&fr.pendingReverts?.length){
+      const batches=fr.pendingReverts;
+      fr.pendingReverts=undefined;
+      try {
+        // Reverse order: the last adoption is undone first, so each inverse
+        // sees the state its own adoption produced.
+        for(const batch of [...batches].reverse())for(const entry of batch)await pi.appendEntry(entry.entryType,entry.payload);
+        fr.deferred=false;
+        reverted=true;
+      } catch(e) {fr.status=`transcript edit revert failed: ${String(e)}`;}
+    }
+    if(!reverted)fr.pendingReverts=undefined;
+    if(reverted){
+      const seen=fr.raw??fr.written??ctx.sessionManager.getBranch().filter((e:{type?:string;message?:unknown})=>e?.type==="message").map(e=>e.message);
+      try {
+        await writeTranscript(s,ctx,[...seen,...turnResults.filter(m=>m&&!seen.includes(m))]);
+        fr.status=`transcript edit reverted: provider rejected the request (${rejection})`;
+      } catch(e) {fr.status=`transcript edit reverted; transcript write failed: ${String(e)}`;}
+    }
+    if(s.contextAccess&&s.contextAccess!=="tool"&&!reverted){
       // Adopt the model's edits from this turn first, then rewrite the file so it
       // reflects them plus the new turn.
       await adoptPending(s,ctx);
-      const seen=fr.raw??[];
+      const seen=fr.raw??fr.written??ctx.sessionManager.getBranch().filter((e:{type?:string;message?:unknown})=>e?.type==="message").map(e=>e.message);
       try {await writeTranscript(s,ctx,[...seen,...[event.message,...turnResults].filter(m=>m&&!seen.includes(m))]);}
       catch(e) {fr.status=`transcript write failed: ${String(e)}`;}
     }
     if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))fr.activeTurn=event.turnIndex;
+    if(s.meter&&event.message?.role==="assistant"&&turnResults.length===0&&!hasToolCalls(event.message)){
+      const turn=typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex)?event.turnIndex:fr.activeTurn??Math.max(0,s.observedTurns-1);
+      fr.pendingMeter=fr.lastMeterObservedTurn!==s.observedTurns&&meterDue(s,fr,turn);
+    }
     s.perf ??= { promptHits: 0, promptMisses: 0, promptBypasses: 0, contextScans: 0, contextMessages: 0, branchEntries: 0 };
     const rec = reclaimableSummary(s);
     s.perf.peakReclaimableChars = Math.max(s.perf.peakReclaimableChars ?? 0, rec.reclaimableChars);
@@ -769,6 +855,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   pi.on("tool_result", async (event,ctx) => {
     const s=get(ctx);
     if (!s || s.profile === "off" || event.toolName === TOOL || event.parentToolCallId) return;
+    // A tool result proves the request that followed the adoption was
+    // accepted, so a later failure must not revert that adoption.
+    rt(s).pendingReverts=undefined;
     // telemetry=meter: one neutral line per interval, delivered as passive
     // context and memoized so every tool_result of a turn returns the same
     // string; the host deduplicates identical values to one developer message.
@@ -776,13 +865,12 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       const r=rt(s);
       const turn=typeof r.activeTurn==="number"&&Number.isFinite(r.activeTurn)?r.activeTurn:s.observedTurns;
       if(r.meterCache&&r.meterCache.turn===turn)return r.meterCache.text?{additionalContext:r.meterCache.text}:undefined;
-      const interval=Math.max(1,s.uiPrefs?.telemetryInterval??1);
-      const due=r.lastMeterTurnIndex===undefined||turn-r.lastMeterTurnIndex>=interval||turn<r.lastMeterTurnIndex;
-      if(!due){r.meterCache={turn,text:null};return;}
+      if(!meterDue(s,r,turn)){r.meterCache={turn,text:null};return;}
       // Adopt transcript edits made earlier in this turn before reporting status.
       await adoptPending(s,ctx);
-      const text=await meterLine(ctx,s,{turn,transcriptStatus:r.status});
-      r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;s.telemetryPrepared++;
+      // Shown turn is cumulative and 1-based like FreeHand; host turnIndex restarts every run.
+      const text=await meterLine(ctx,s,{turn:s.observedTurns+1,transcriptStatus:r.status});
+      r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;r.lastMeterObservedTurn=s.observedTurns+1;r.lastMeterRun=r.meterRun;s.telemetryPrepared++;
       return {additionalContext:text};
     }
     try {
@@ -966,7 +1054,26 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       try {await writeTranscript(s,ctx,fr.written??ctx.sessionManager.getBranch().filter((e:{type?:string;message?:unknown})=>e?.type==="message").map(e=>e.message));}
       catch(e) {fr.status=`transcript write failed: ${String(e)}`;}
     }
-    if (!event.systemPrompt) return;
+    // Remember the request boundary for cache-aware edit timing. Adoption
+    // above still sees the previous request's model and timestamp.
+    fr.lastRequestModel=currentModel;
+    fr.lastRequestAt=Date.now();
+    // A final reply with no tool call had no tool_result to carry its meter.
+    // Deliver that line with the next prompt; the host places this message
+    // right after the user message. Never repeat a turn already metered.
+    let meterMessage:{customType:string;content:string;display:false}|undefined;
+    if(!s.meter){
+      fr.pendingMeter=false;
+    } else if(fr.pendingMeter){
+      fr.pendingMeter=false;
+      const turn=typeof fr.activeTurn==="number"&&Number.isFinite(fr.activeTurn)?fr.activeTurn:Math.max(0,s.observedTurns-1);
+      if(fr.lastMeterObservedTurn!==s.observedTurns&&meterDue(s,fr,turn)){
+        const text=await meterLine(ctx,s,{turn:s.observedTurns,transcriptStatus:fr.status});
+        fr.status=null;fr.meterCache=undefined;fr.lastMeterTurnIndex=turn;fr.lastMeterObservedTurn=s.observedTurns;fr.lastMeterRun=fr.meterRun;s.telemetryPrepared++;
+        meterMessage={customType:"freehand-meter",content:text,display:false};
+      }
+    }
+    if (!event.systemPrompt) return meterMessage?{message:meterMessage}:undefined;
     const base=Array.isArray(event.systemPrompt)?event.systemPrompt:[event.systemPrompt];
     const toolVisible=s.contextAccess!=="file";
     const effortHint=toolVisible&&effort.enabled&&effort.allowed.length ? ` Optional: freehand_context action=effort level=<${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.` : "";
@@ -976,7 +1083,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       const d=buildDescriptivePrompt(base,{transcriptPath:s.contextAccess==="tool"?null:(fr.localUrl??fr.path??null),contextAccess:s.contextAccess??"tool",meter:!!s.meter,projectContext:s.promptProjectContext!==false,skills:s.skillMode,skillBlocks:skillRegistryRows(ctx.skills),transcriptScope:s.transcriptScope});
       s.catalog=[];s.promptReport=undefined;fr.descriptive=d.report;
       refreshStatus(ctx,s);
-      return {systemPrompt:[...d.blocks,...guidance]};
+      return {systemPrompt:[...d.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
     }
     fr.descriptive=undefined;
     const {prepared,tactics,report}=prepareCached(s,base,ctx.skills,()=>{
@@ -988,9 +1095,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     });
     s.catalog=prepared.rows;s.promptReport=report;
     refreshStatus(ctx,s);
-    return {systemPrompt:[...tactics.blocks,...guidance]};
+    return {systemPrompt:[...tactics.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
   });
-  const commandDescription="Freehand v40: menu | agents [main|all|names] | preset | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | compaction | compaction native/last-resort | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
+  const commandDescription="Freehand v40: menu | agents [main|all|names] | preset | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
   async function reloadPluginSettings(ctx:{cwd:string},s:State,path:string|null,saved:readonly NativeSettingChange[]=[],failure?:string) {
     const next=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
     const outcome=(saved.length?`Saved ${saved.map(({key,value})=>`${key} = ${value}`).join(", ")}. `:"")+(failure?`${failure} `:"");
@@ -1036,9 +1143,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       if(cmd==="agents"||cmd.startsWith("agents "))return handleAgentScopeCommand(rawArgs,ctx,s);
       const profileLocation=s.profileLocation??{path:null,source:"not-initialized"};
       if(cmd==="menu")return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
-      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; agents=${agentScopeLabel(effectiveAgentScope(s))}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
+      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; agents=${agentScopeLabel(effectiveAgentScope(s))}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
       if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
-      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",agents:agentScopeLabel(effectiveAgentScope(s)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
+      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",agents:agentScopeLabel(effectiveAgentScope(s)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
       if(cmd==="perf") {
         const totalCalls=Object.values(s.perf?.actions??{}).reduce((a,b)=>a+b,0);
         return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,cleanupOpportunityOpen:!!s.cleanupOpportunityOpen,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
@@ -1079,9 +1186,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         try{discardTranscript(s);applyMode(s,resolveModeSettings({},p));s.memoryMode=p.memoryMode;s.promptMode=p.promptMode;s.skillMode=p.skillMode;s.autoTelemetry=p.autoTelemetry&&!s.meter;rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;await syncNative(s,ctx,p.profile);await apply(s,p.profile);s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:false,adaptiveTelemetry:false,...(s.meter&&typeof s.nativeSettings?.preferences?.telemetryInterval!=="number"?{telemetryInterval:1}:{})};s.lastFooter=undefined;s.lastAlertKey=undefined;s.catalog=[];s.promptCache=undefined;s.promptReport=undefined;if(p.profile==="off")s.effortGrant=undefined;return notifyUI(ctx,`Preset ${name} applied for this session. No effort grant created; /freehand effort for current grant.`,"info");}catch(e){return notifyUI(ctx,`Preset failed: ${String(e)}`,"warning");}
       }
       if(cmd==="configure"){
-        const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Cues","Reminders","Compaction","Effort grant","Context editing","Status indicator"]);
+        const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Meter style","Edit timing","Cues","Reminders","TTSR","Intent tracing","Bash output","Auto-prune","Compaction","Effort grant","Context editing","Status indicator"]);
         if(!category)return;
-        const choices:Record<string,{prefix:string;values:string[]}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"]},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"]},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"]},"Context access":{prefix:"access",values:["tool","file","both"]},"Transcript scope":{prefix:"transcript",values:["safe","full"]},"Skill exposure":{prefix:"skills",values:["catalog","full","off"]},"Memory exposure":{prefix:"memory",values:["native","lean"]},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"]},"Cues":{prefix:"cues",values:["on","off"]},"Reminders":{prefix:"reminders",values:["native","off"]},"Compaction":{prefix:"compaction",values:["native","last-resort"]},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"]},"Status indicator":{prefix:"statusbar",values:["on","off"]}};
+        const choices:Record<string,{prefix:string;values:string[]}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"]},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"]},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"]},"Context access":{prefix:"access",values:["tool","file","both"]},"Transcript scope":{prefix:"transcript",values:["safe","full"]},"Skill exposure":{prefix:"skills",values:["catalog","full","off"]},"Memory exposure":{prefix:"memory",values:["native","lean"]},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"]},"Meter style":{prefix:"meterStyle",values:["freehand","percent"]},"Edit timing":{prefix:"editTiming",values:["immediate","cache-aware"]},"Cues":{prefix:"cues",values:["on","off"]},"Reminders":{prefix:"reminders",values:["native","off"]},"TTSR":{prefix:"ttsr",values:["native","off"]},"Intent tracing":{prefix:"intentTracing",values:["native","off"]},"Bash output":{prefix:"bashOutput",values:["native","raw"]},"Auto-prune":{prefix:"autoPrune",values:["native","off"]},"Compaction":{prefix:"compaction",values:["native","last-resort","freehand"]},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"]},"Status indicator":{prefix:"statusbar",values:["on","off"]}};
         const row=choices[category],value=await choose(ctx,category,row.values);if(!value)return;
         if(category==="Effort grant"&&value!=="off"&&!await confirmUI(ctx,"Grant reasoning control",`Allow this exact model (${modelKey(ctx)??"unknown"}) to change session effort up to ${value}? This is not a spending limit.`))return;
         if(category==="Tool profile"&&!await confirmUI(ctx,"Change tool profile",`Apply ${value} to the current native selection? OMP permissions still apply.`))return;
@@ -1152,8 +1259,14 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
           nativeControls:{advisor:"/advisor status; /advisor on; /advisor off",subagentAdvisor:"/agents (per-agent advisor)",other:"/settings"},
           note:"Read-only effective settings, not proof of runtime activity. Advisor roster and per-rule overrides may differ; mid-run nudges and hidden capture calls are not fully covered by events. Ratchet is a callable feature, not automatic intervention. Parent overrides may be inherited by children; Freehand writes only the session-only overrides listed in /freehand doctor nativeOverrides and does not suppress events."},null,2),"info");
       }
-      if(cmd==="compaction"||cmd==="compaction status") return notifyUI(ctx,JSON.stringify({freehand:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,note:"last-resort applies session-only compaction.thresholdPercent=reserve and compaction.idleEnabled=false. Manual /compact and overflow recovery stay native; compaction.enabled is untouched."},nativeOverrides:s.nativeStatus??null,nativeContext:nativeContextStatus(s,ctx)},null,2),"info");
-      if(cmd==="compaction native"||cmd==="compaction last-resort"){s.compactionMode=cmd.endsWith("native")?"native":"last-resort";await syncNative(s,ctx);return notifyUI(ctx,`Freehand compaction: ${s.compactionMode}${s.compactionMode==="last-resort"?` (native threshold ${s.compactionReserve??95}%, idle compaction off)`:""}. Session only.`,"info");}
+      if(cmd==="compaction"||cmd==="compaction status") return notifyUI(ctx,JSON.stringify({freehand:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null,note:"last-resort applies session-only compaction.thresholdPercent=reserve; freehand applies a fixed compaction.thresholdTokens=contextWindow-16384. Both disable idle compaction and pin providers.cacheWarmingStrategy=keepalive. Manual /compact and overflow recovery stay native; compaction.enabled is untouched."},nativeOverrides:s.nativeStatus??null,nativeContext:nativeContextStatus(s,ctx)},null,2),"info");
+      if(cmd==="compaction native"||cmd==="compaction last-resort"||cmd==="compaction freehand"){
+        s.compactionMode=cmd.endsWith("native")?"native":cmd.endsWith("freehand")?"freehand":"last-resort";
+        await syncNative(s,ctx);
+        const last=s.nativeStatus?.compaction;
+        const detail=s.compactionMode==="last-resort"?` (native threshold ${s.compactionReserve??95}%, idle compaction off)`:s.compactionMode==="freehand"?last?.fallback?` (context window unknown; last-resort reserve ${s.compactionReserve??95}% used)`:` (fixed threshold ${last?.thresholdTokens??"unknown"} tokens, idle compaction off)`:"";
+        return notifyUI(ctx,`Freehand compaction: ${s.compactionMode}${detail}. Session only.`,"info");
+      }
       if(cmd.startsWith("compaction reserve ")){const n=Number(cmd.slice("compaction reserve ".length));if(!Number.isInteger(n)||n<50||n>99)return notifyUI(ctx,"Choose an integer 50–99.","warning");s.compactionReserve=n;await syncNative(s,ctx);return notifyUI(ctx,`Freehand compaction reserve: ${n}%. Session only.`,"info");}
       if(cmd==="discovery"||cmd==="discovery status")return notifyUI(ctx,JSON.stringify({requestedLoadMode:registeredLoadMode,selected:pi.getActiveTools().includes(TOOL),nativeMode:"not-inspected",note:"Startup setting or OMP_FREEHAND_DISCOVERABLE=1/0. Native OMP determines presentation and approval; selection does not prove direct schema exposure. Restart required."},null,2),"info");
       if(cmd==="pulse")return notifyUI(ctx,await footer(ctx,s),"info");
@@ -1300,11 +1413,45 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         const nativeNote=s.skillMode==="off"?" Native prompt skill listing is disabled for this session (skill:// stays available); it takes effect at the next base-prompt rebuild, and the descriptive prompt omits skills immediately.":" Native prompt skill listing is left to OMP; a stale base prompt updates at the next rebuild.";
         return notifyUI(ctx,`Freehand skills: ${s.skillMode}. Applies at next user prompt.${nativeNote}`,"info");
       }
-      if (cmd === "reminders" || cmd === "reminders status") return notifyUI(ctx,`Freehand reminders: ${s.reminders??"native"}. native leaves OMP todo reminders on; off disables them for this session via a native override.`,"info");
+      if (cmd === "reminders" || cmd === "reminders status") return notifyUI(ctx,`Freehand reminders: ${s.reminders??"native"}. native leaves OMP todo reminders and mid-run nudges on; off disables both for this session via native overrides.`,"info");
       if (cmd === "reminders native" || cmd === "reminders off") {
         s.reminders=cmd.endsWith("off")?"off":"native";
         await syncNative(s,ctx);
-        return notifyUI(ctx,`Freehand reminders: ${s.reminders}. ${s.reminders==="off"?"Native todo reminders disabled for this session.":"Native todo reminders left on."}`,"info");
+        return notifyUI(ctx,`Freehand reminders: ${s.reminders}. ${s.reminders==="off"?"Native todo reminders and mid-run nudges disabled for this session.":"Native todo reminders left on."}`,"info");
+      }
+      if (cmd === "ttsr" || cmd === "ttsr status") return notifyUI(ctx,`Freehand TTSR: ${s.ttsr??"native"}. native leaves OMP stream rules on; off sets ttsr.enabled=false for this session.`,"info");
+      if (cmd === "ttsr native" || cmd === "ttsr off") {
+        s.ttsr=cmd.endsWith("off")?"off":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand TTSR: ${s.ttsr}. ${s.ttsr==="off"?"Native stream rules disabled for this session.":"Native stream rules left on."}`,"info");
+      }
+      if (cmd === "intenttracing" || cmd === "intenttracing status") return notifyUI(ctx,`Freehand intent tracing: ${s.intentTracing??"native"}. native keeps OMP's per-call intent prompt; off sets tools.intentTracing=false for this session.`,"info");
+      if (cmd === "intenttracing native" || cmd === "intenttracing off") {
+        s.intentTracing=cmd.endsWith("off")?"off":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand intent tracing: ${s.intentTracing}. ${s.intentTracing==="off"?"Native intent-tracing prompts disabled for this session.":"Native intent-tracing prompts left on."}`,"info");
+      }
+      if (cmd === "bashoutput" || cmd === "bashoutput status") return notifyUI(ctx,`Freehand bash output: ${s.bashOutput??"native"}. native keeps the shell minimizer and column cap; raw disables both for this session.`,"info");
+      if (cmd === "bashoutput native" || cmd === "bashoutput raw") {
+        s.bashOutput=cmd.endsWith("raw")?"raw":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand bash output: ${s.bashOutput}. ${s.bashOutput==="raw"?"Shell minimizer and per-line column cap disabled for this session.":"Native shell output handling left on."}`,"info");
+      }
+      if (cmd === "autoprune" || cmd === "autoprune status") return notifyUI(ctx,`Freehand auto-prune: ${s.autoPrune??"native"}. native keeps OMP's cache-aware stale-read and useless-result pruning; off disables both for this session (only the model prunes).`,"info");
+      if (cmd === "autoprune native" || cmd === "autoprune off") {
+        s.autoPrune=cmd.endsWith("off")?"off":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand auto-prune: ${s.autoPrune}. ${s.autoPrune==="off"?"OMP read-supersede and useless-result pruning disabled for this session.":"Native cache-aware pruning left on."}`,"info");
+      }
+      if (cmd === "meterstyle" || cmd === "meterstyle status") return notifyUI(ctx,`Freehand meter style: ${s.meterStyle??"percent"}. freehand selects the FreeHand-style meter; percent keeps the compact percent format.`,"info");
+      if (cmd === "meterstyle freehand" || cmd === "meterstyle percent") {
+        s.meterStyle=cmd.endsWith("freehand")?"freehand":"percent";
+        return notifyUI(ctx,`Freehand meter style: ${s.meterStyle}. Applies to subsequent meter lines.`,"info");
+      }
+      if (cmd === "edittiming" || cmd === "edittiming status") return notifyUI(ctx,`Freehand edit timing: ${s.editTiming??"immediate"}. immediate applies saved edits before the next request; cache-aware defers them to a cache-safe boundary.`,"info");
+      if (cmd === "edittiming immediate" || cmd === "edittiming cache-aware") {
+        s.editTiming=cmd.endsWith("cache-aware")?"cache-aware":"immediate";
+        return notifyUI(ctx,`Freehand edit timing: ${s.editTiming}. Applies to subsequent requests.`,"info");
       }
       if (cmd === "prompt") return notifyUI(ctx,JSON.stringify(rt(s).descriptive??s.promptReport??{mode:s.skillMode,promptMode:s.promptMode,status:"not-prepared-yet"},null,2),"info");
       if (cmd === "prompt context on" || cmd === "prompt context off") {
@@ -1326,7 +1473,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         s.editedIds=undefined;
         return notifyUI(ctx,`Cleared ${edits.size} branch edits.`,"info");
       }
-      notifyUI(ctx,"Usage: /freehand agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset","warning");
+      notifyUI(ctx,"Usage: /freehand agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset","warning");
   }
   pi.registerCommand("freehand",{description:commandDescription,async handler(args,ctx){
     const s=get(ctx);

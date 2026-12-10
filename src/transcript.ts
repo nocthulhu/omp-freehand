@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { Hash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -36,6 +37,41 @@ export type TranscriptDoc = {
   hash: string;
 };
 
+// Per-session incremental state. It is intentionally not persisted: the file
+// and branch journal remain the source of truth.
+export type TranscriptBuildCache = {
+  scope: TranscriptScope;
+  instructions: string;
+  entries: TranscriptEntry[];
+  compact: string[];
+  pretty: string[];
+  states: Hash[];
+};
+export type TranscriptBuildOptions = { cache?: TranscriptBuildCache; incremental?: boolean };
+
+// Entry projections are keyed by the message object (history is append-only)
+// plus every input that can change the visible entry: location, group,
+// editability, scope and the active replacement string.
+type Projection = {
+  entryId: string;
+  group: string;
+  role: TranscriptRole;
+  editable: boolean;
+  scope: TranscriptScope;
+  replacement: string | undefined;
+  content: unknown;
+  contentLength: number;
+  tool: string | undefined;
+  images: number | undefined;
+  entry: TranscriptEntry;
+};
+const projections = new WeakMap<object, Projection>();
+const noteEntries = new Map<string, TranscriptEntry>();
+type EntrySerialization = { id: string; role: TranscriptRole; group: string; editable: boolean; text: string | null; tool: string | undefined; images: number | undefined; compact: string; pretty: string };
+const serializedEntries = new WeakMap<TranscriptEntry, EntrySerialization>();
+type DocParts = { scope: TranscriptScope; instructions: string; entries: TranscriptEntry[]; compact: string[]; pretty: string[]; hash: string };
+const docParts = new WeakMap<TranscriptDoc, DocParts>();
+
 export type StructuralNote = { id: string; afterId: string | null; text: string };
 export type StructuralTextEdit = { id: string; replacement: string };
 export type StructuralState = {
@@ -66,14 +102,17 @@ export type TranscriptChanges = {
   ignored?: string[];
 };
 
+export type TranscriptJournalEntry = { entryType: string; payload: Record<string, unknown> };
 export type AdoptResult = {
   status: "unchanged" | "changed" | "rejected";
   reason?: string;
   ignored?: string[];
-  journal: { entryType: string; payload: any }[];
+  journal: TranscriptJournalEntry[];
+  // Exact inverse of a changed adoption, ready to append when the provider
+  // rejects the very next request.
+  revert?: TranscriptJournalEntry[];
+  changes?: TranscriptChanges;
 };
-
-type BranchEntry = { id: string; message: any; index: number; key: string | null };
 type Located = {
   index: number;
   message: any;
@@ -181,8 +220,18 @@ function protectedAssistant(message: any): boolean {
   return false;
 }
 
-function entryKey(message: any): string | null {
+function entryKey(message: unknown): string | null {
   try { return JSON.stringify(message); } catch { return null; }
+}
+const messageKeyCache = new WeakMap<object, { role: unknown; content: unknown; stopReason: unknown; key: string | null }>();
+function cachedEntryKey(message: unknown): string | null {
+  if (!message || typeof message !== "object") return entryKey(message);
+  const record = message as { role?: unknown; content?: unknown; stopReason?: unknown };
+  const cached = messageKeyCache.get(message);
+  if (cached && cached.role === record.role && cached.content === record.content && cached.stopReason === record.stopReason) return cached.key;
+  const key = entryKey(message);
+  messageKeyCache.set(message, { role: record.role, content: record.content, stopReason: record.stopReason, key });
+  return key;
 }
 
 function branchEntries(branch: readonly any[]): { entries: BranchEntry[]; counts: Map<string, number> } {
@@ -192,7 +241,7 @@ function branchEntries(branch: readonly any[]): { entries: BranchEntry[]; counts
     if (entry?.type !== "message" || !entry.message || typeof entry.message !== "object") return;
     if (typeof entry.id !== "string" || !entry.id.length) return;
     counts.set(entry.id, (counts.get(entry.id) ?? 0) + 1);
-    entries.push({ id: entry.id, message: entry.message, index, key: entryKey(entry.message) });
+    entries.push({ id: entry.id, message: entry.message, index, key: null });
   });
   return { entries, counts };
 }
@@ -204,15 +253,24 @@ function branchMessageList(branch: readonly any[]): any[] {
 function locateMessages(messages: readonly any[], branch: readonly any[]): Located[] {
   const { entries, counts } = branchEntries(branch);
   const byObject = new Map<any, BranchEntry[]>();
-  const byKey = new Map<string, BranchEntry[]>();
   for (const entry of entries) {
     const list = byObject.get(entry.message);
     if (list) list.push(entry); else byObject.set(entry.message, [entry]);
-    if (entry.key) {
-      const keyed = byKey.get(entry.key);
-      if (keyed) keyed.push(entry); else byKey.set(entry.key, [entry]);
-    }
   }
+  // Key matching is only needed for cloned messages. Build it on the first
+  // miss so a normal append-only request never re-serializes history.
+  let byKey: Map<string, BranchEntry[]> | null = null;
+  const keyIndex = (): Map<string, BranchEntry[]> => {
+    if (byKey) return byKey;
+    byKey = new Map();
+    for (const entry of entries) {
+      const key = entry.key ??= cachedEntryKey(entry.message);
+      if (!key) continue;
+      const list = byKey.get(key);
+      if (list) list.push(entry); else byKey.set(key, [entry]);
+    }
+    return byKey;
+  };
   const used = new Set<BranchEntry>();
   const rows: Located[] = [];
   for (let index = 0; index < messages.length; index++) {
@@ -222,8 +280,8 @@ function locateMessages(messages: readonly any[], branch: readonly any[]): Locat
     if (message && typeof message === "object") {
       for (const entry of byObject.get(message) ?? []) candidates.push(entry);
       if (!candidates.length) {
-        const key = entryKey(message);
-        if (key) for (const entry of byKey.get(key) ?? []) candidates.push(entry);
+        const key = cachedEntryKey(message);
+        if (key) for (const entry of keyIndex().get(key) ?? []) candidates.push(entry);
       }
     }
     const unused = candidates.filter(entry => !used.has(entry) && counts.get(entry.id) === 1);
@@ -298,18 +356,41 @@ function currentText(row: Located, edits: Map<string, string>, structuralText: M
 }
 
 function makeEntry(row: Located, scope: TranscriptScope, edits: Map<string, string>, structuralText: Map<string, string>): TranscriptEntry | null {
-  const role = roleFor(row.message);
+  const message = row.message;
+  const role = roleFor(message);
   if (!role) return null;
+  const replacement = isResult(message) ? edits.get(message.toolCallId) : structuralText.get(row.entryId);
+  const editable = row.editable && (role === "toolResult" || scope === "full");
+  const tool = role === "toolResult" && typeof message.toolName === "string" ? message.toolName : undefined;
+  const images = imageCount(message) || undefined;
+  const content = message?.content;
+  const contentLength = Array.isArray(content) ? content.length : typeof content === "string" ? content.length : -1;
+  const cached = message && typeof message === "object" ? projections.get(message) : undefined;
+  if (cached && cached.entryId === row.entryId && cached.group === row.group && cached.role === role &&
+    cached.editable === editable && cached.scope === scope && cached.replacement === replacement &&
+    cached.content === content && cached.contentLength === contentLength && cached.tool === tool && cached.images === images) return cached.entry;
   const entry: TranscriptEntry = {
     id: row.entryId,
     role,
     group: row.group,
-    editable: row.editable && (role === "toolResult" || scope === "full"),
-    text: currentText(row, edits, structuralText),
+    editable,
+    text: replacement ?? (isResult(message) ? textOf(message) : messageParts(message).text),
   };
-  if (role === "toolResult" && typeof row.message.toolName === "string") entry.tool = row.message.toolName;
-  const images = imageCount(row.message);
+  if (tool !== undefined) entry.tool = tool;
   if (images) entry.images = images;
+  if (message && typeof message === "object") {
+    projections.set(message, { entryId: row.entryId, group: row.group, role, editable, scope, replacement, content, contentLength, tool, images, entry });
+  }
+  return entry;
+}
+
+function makeNoteEntry(note: StructuralNote): TranscriptEntry {
+  const key = `${note.id}\u0000${note.text}`;
+  const cached = noteEntries.get(key);
+  if (cached) return cached;
+  const entry: TranscriptEntry = { id: note.id, role: "note", group: "note", editable: true, text: note.text };
+  if (noteEntries.size >= 512) noteEntries.clear();
+  noteEntries.set(key, entry);
   return entry;
 }
 
@@ -363,8 +444,157 @@ export function transcriptHash(doc: Pick<TranscriptDoc, "version" | "scope" | "i
   return docHash(doc);
 }
 
-export function buildTranscript(messages: any[], branch: readonly any[], edits: Map<string, string>, structural: StructuralState, scope: TranscriptScope): TranscriptDoc {
+function docPrefix(scope: TranscriptScope, instructions: string): string {
+  return `{"version":1,"scope":${JSON.stringify(scope)},"instructions":${JSON.stringify(instructions)},"entries":[`;
+}
+
+function entrySerialization(entry: TranscriptEntry): EntrySerialization {
+  const cached = serializedEntries.get(entry);
+  if (cached && cached.id === entry.id && cached.role === entry.role && cached.group === entry.group &&
+    cached.editable === entry.editable && cached.text === entry.text && cached.tool === entry.tool && cached.images === entry.images) return cached;
+  const compact = JSON.stringify(entry);
+  const pretty = JSON.stringify(entry, null, 2).split("\n").map(line => `    ${line}`).join("\n");
+  const record: EntrySerialization = { id: entry.id, role: entry.role, group: entry.group, editable: entry.editable, text: entry.text, tool: entry.tool, images: entry.images, compact, pretty };
+  serializedEntries.set(entry, record);
+  return record;
+}
+
+// SHA-256 over exactly the JSON.stringify shape used by docHash(). The hash
+// state is snapshotted after every entry, so an unchanged prefix is hashed
+// once and reused when later turns append entries.
+function hashEntries(scope: TranscriptScope, instructions: string, entries: TranscriptEntry[], compact: string[], cache?: TranscriptBuildCache): { hash: string; states: Hash[] } {
+  const prefix = docPrefix(scope, instructions);
+  let start = 0;
+  let states: Hash[] = [];
+  let h: Hash;
+  if (cache && cache.scope === scope && cache.instructions === instructions && Array.isArray(cache.entries) && cache.entries.length > 0 && Array.isArray(cache.states) && cache.states.length > 0) {
+    const max = Math.min(cache.entries.length, entries.length);
+    while (start < max && cache.entries[start] === entries[start]) start++;
+  }
+  if (start > 0 && cache && Array.isArray(cache.states) && cache.states.length > start) {
+    states = cache.states.slice(0, start + 1);
+    h = states[start]!.copy();
+  } else {
+    start = 0;
+    h = createHash("sha256").update(prefix);
+    states = [h.copy()];
+  }
+  for (let index = start; index < entries.length; index++) {
+    if (index > 0) h.update(",");
+    h.update(compact[index]!);
+    states.push(h.copy());
+  }
+  return { hash: h.copy().update("]}").digest("hex"), states };
+}
+
+function transcriptOutput(doc: TranscriptDoc, hash: string, pretty: string[]): string {
+  const head = `{\n  "version": ${doc.version},\n  "scope": ${JSON.stringify(doc.scope)},\n  "instructions": ${JSON.stringify(doc.instructions)},\n  "entries": [`;
+  const body = pretty.length ? `\n${pretty.join(",\n")}\n  ]` : "]";
+  return `${head}${body},\n  "hash": ${JSON.stringify(hash)}\n}\n`;
+}
+
+export type CacheEditInputs = {
+  doc: TranscriptDoc;
+  changes: TranscriptChanges;
+  model: string | null;
+  lastModel: string | null;
+  lastRequestAt: number | undefined;
+  now: number;
+  inputCost?: number | null;
+  cacheReadCost?: number | null;
+};
+export type CacheEditDecision = {
+  apply: boolean;
+  breakEvenCalls: number;
+  tailTokens: number;
+  removedTokens: number;
+  suffixTokens: number;
+  cold: boolean;
+  ratio: number;
+  reason: "cold-cache" | "last-8k" | "break-even" | "deferred";
+};
+const CACHE_LAST_TOKENS = 8192;
+const CACHE_BREAK_EVEN_CALLS = 10;
+const CACHE_WARM_MS = 5 * 60 * 1000;
+const tokenCount = (text: string | null | undefined): number => typeof text === "string" && text.length ? Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 4)) : 0;
+
+// Estimate whether applying an adopted edit now pays for the cache break it
+// causes. Formula and thresholds are deliberately simple and local: no
+// provider call, billing claim or tokenizer assumption beyond UTF-8/4.
+export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
+  const entries = input.doc.entries;
+  const indexById = new Map<string, number>();
+  const indexByGroup = new Map<string, number[]>();
+  const entryById = new Map<string, TranscriptEntry>();
+  entries.forEach((entry, index) => {
+    indexById.set(entry.id, index);
+    entryById.set(entry.id, entry);
+    const group = indexByGroup.get(entry.group);
+    if (group) group.push(index); else indexByGroup.set(entry.group, [index]);
+  });
+  const indexes: number[] = [];
+  for (const edit of input.changes.toolEdits) {
+    const index = indexById.get(edit.id);
+    if (index !== undefined) indexes.push(index);
+  }
+  for (const edit of input.changes.textEdits ?? []) {
+    const index = indexById.get(edit.id);
+    if (index !== undefined) indexes.push(index);
+  }
+  for (const group of input.changes.omitGroups) for (const index of indexByGroup.get(group) ?? []) indexes.push(index);
+  // Restored content is not in the previous document; treat it as an early
+  // change so a warm cache is not broken for a speculative restoration.
+  if (input.changes.restoreGroups.length) indexes.push(0);
+  if (input.changes.notesChanged) {
+    for (const entry of entries) if (entry.role === "note") indexes.push(indexById.get(entry.id)!);
+    for (const note of input.changes.notes) {
+      if (!note.id || indexById.has(note.id)) continue;
+      const anchor = note.afterId === null ? -1 : indexById.get(note.afterId);
+      indexes.push(anchor === undefined ? 0 : anchor + 1);
+    }
+  }
+  const earliest = indexes.length ? Math.min(...indexes) : null;
+  let tailTokens = 0;
+  let suffixTokens = 0;
+  if (earliest === null) {
+    for (const entry of entries) suffixTokens += tokenCount(entry.text);
+  } else {
+    for (let index = earliest; index < entries.length; index++) {
+      const tokens = tokenCount(entries[index]!.text);
+      suffixTokens += tokens;
+      if (index > earliest) tailTokens += tokens;
+    }
+  }
+
+  let removedTokens = 0;
+  for (const edit of input.changes.toolEdits) removedTokens += Math.max(0, tokenCount(entryById.get(edit.id)?.text) - tokenCount(edit.replacement));
+  for (const edit of input.changes.textEdits ?? []) removedTokens += Math.max(0, tokenCount(entryById.get(edit.id)?.text) - tokenCount(edit.replacement));
+  for (const group of input.changes.omitGroups) for (const entry of entries) if (entry.group === group) removedTokens += tokenCount(entry.text);
+  if (input.changes.notesChanged) {
+    const current = new Map(input.changes.notes.filter(note => note.id).map(note => [note.id!, note.text]));
+    for (const entry of entries) if (entry.role === "note") {
+      const next = current.get(entry.id);
+      if (next === undefined || next !== entry.text) removedTokens += tokenCount(entry.text);
+    }
+  }
+
+  const inputCost = typeof input.inputCost === "number" && Number.isFinite(input.inputCost) && input.inputCost > 0 ? input.inputCost : null;
+  const cacheReadCost = typeof input.cacheReadCost === "number" && Number.isFinite(input.cacheReadCost) && input.cacheReadCost >= 0 ? input.cacheReadCost : null;
+  let ratio = inputCost !== null && cacheReadCost !== null ? cacheReadCost / inputCost : 0.1;
+  if (!Number.isFinite(ratio) || ratio <= 0) ratio = 0.1;
+  const cold = !input.lastModel || !input.model || input.lastModel !== input.model ||
+    typeof input.lastRequestAt !== "number" || !Number.isFinite(input.lastRequestAt) ||
+    input.now - input.lastRequestAt > CACHE_WARM_MS;
+  const breakEvenCalls = removedTokens > 0 ? ((1 - ratio) * tailTokens) / (ratio * removedTokens) : Infinity;
+  if (cold) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "cold-cache" };
+  if (suffixTokens <= CACHE_LAST_TOKENS) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "last-8k" };
+  if (breakEvenCalls <= CACHE_BREAK_EVEN_CALLS) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "break-even" };
+  return { apply: false, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "deferred" };
+}
+
+export function buildTranscript(messages: any[], branch: readonly any[], edits: Map<string, string>, structural: StructuralState, scope: TranscriptScope, options: TranscriptBuildOptions = {}): TranscriptDoc {
   if (scope !== "safe" && scope !== "full") throw new Error("Transcript scope must be safe or full");
+  const cache = options.incremental === false ? undefined : options.cache;
   const state = normalizeStructural(structural);
   const textMap = textEditMap(state);
   const rows = locateMessages(messages, branch);
@@ -378,22 +608,24 @@ export function buildTranscript(messages: any[], branch: readonly any[], edits: 
   }
   for (const entry of entries) usedNoteIds.add(entry.id);
   const notes = state.notes.map((note, index) => ({ ...note, id: normalizedNoteId(note, note.afterId, note.text, index, usedNoteIds) }));
-  const withNotes = placeNotes(
-    entries,
-    notes,
-    entry => entry.id,
-    note => ({ id: note.id, role: "note" as const, group: "note", editable: true, text: note.text }),
-  );
-  const base: TranscriptDoc = {
-    version: 1,
-    scope,
-    instructions: scope === "safe"
-      ? "Edit text to shorten; set a toolResult text to null to drop it. Delete every entry in a group to omit that group. Add {role:'note', text:'...'} entries to insert notes. User and assistant text is read-only in safe scope. Never change ids, roles or real-message order; invalid edits are rejected whole. Edits that would not make a short result shorter are ignored. The hash field is informational; do not update it."
-      : "Edit text to shorten; set a toolResult text to null to drop it. Delete every entry in a group to omit that group; add its complete entries to restore it. Add {role:'note', text:'...'} entries to insert notes; notes may be moved. User and assistant text may be shortened unless the assistant carries thinking/signature data. Never change ids, roles or real-message order; invalid edits are rejected whole. Edits that would not make a short result shorter are ignored. The hash field is informational; do not update it.",
-    entries: withNotes,
-    hash: "",
-  };
-  base.hash = docHash(base);
+  const withNotes = placeNotes(entries, notes, entry => entry.id, makeNoteEntry);
+  const instructions = scope === "safe"
+    ? "Edit text to shorten; set a toolResult text to null to drop it. Delete every entry in a group to omit that group. Add {role:'note', text:'...'} entries to insert notes. User and assistant text is read-only in safe scope. Never change ids, roles or real-message order; invalid edits are rejected whole. Edits that would not make a short result shorter are ignored. The hash field is informational; do not update it."
+    : "Edit text to shorten; set a toolResult text to null to drop it. Delete every entry in a group to omit that group; add its complete entries to restore it. Add {role:'note', text:'...'} entries to insert notes; notes may be moved. User and assistant text may be shortened unless the assistant carries thinking/signature data. Never change ids, roles or real-message order; invalid edits are rejected whole. Edits that would not make a short result shorter are ignored. The hash field is informational; do not update it.";
+  const compact = withNotes.map(entry => entrySerialization(entry).compact);
+  const pretty = withNotes.map((entry, index) => cache?.entries?.[index] === entry && cache?.pretty?.[index] ? cache.pretty[index] : entrySerialization(entry).pretty);
+  const hashed = hashEntries(scope, instructions, withNotes, compact, cache);
+  const base: TranscriptDoc = { version: 1, scope, instructions, entries: withNotes, hash: hashed.hash };
+  docParts.set(base, { scope, instructions, entries: withNotes, compact, pretty, hash: hashed.hash });
+  if (cache) {
+    cache.scope = scope;
+    cache.instructions = instructions;
+    cache.entries = withNotes;
+    cache.compact = compact;
+    cache.pretty = pretty;
+    cache.states = hashed.states;
+    cache.hash = hashed.hash;
+  }
 
   // Keep the complete branch group manifest (including groups omitted from the
   // visible document) available to the in-memory parent for safe restoration.
@@ -412,9 +644,19 @@ export function buildTranscript(messages: any[], branch: readonly any[], edits: 
 export function writeTranscriptFile(path: string, doc: TranscriptDoc, opts?: { previousHash?: string }): string {
   if (typeof path !== "string" || !path.length) throw new Error("A transcript path is required");
   if (!doc || doc.version !== TRANSCRIPT_VERSION || (doc.scope !== "safe" && doc.scope !== "full") || !Array.isArray(doc.entries)) throw new Error("Invalid transcript document");
-  const hash = docHash(doc);
-  const output = JSON.stringify({ version: TRANSCRIPT_VERSION, scope: doc.scope, instructions: doc.instructions, entries: doc.entries, hash }, null, 2) + "\n";
-  if (byteSize(output) > MAX_TRANSCRIPT_FILE_BYTES) throw new Error("Transcript exceeds the 32 MiB limit");
+  // A built document carries its per-entry serialization. Reuse it only while
+  // the exact entries array, hash and envelope are unchanged.
+  const parts = docParts.get(doc);
+  let hash: string;
+  let pretty: string[];
+  if (parts && doc.hash === parts.hash && parts.scope === doc.scope && parts.instructions === doc.instructions && parts.entries === doc.entries && parts.entries.length === doc.entries.length) {
+    hash = parts.hash;
+    pretty = parts.pretty;
+  } else {
+    const compact = doc.entries.map(entry => entrySerialization(entry).compact);
+    hash = digest(`${docPrefix(doc.scope, doc.instructions)}${compact.join(",")}]}`);
+    pretty = doc.entries.map(entry => entrySerialization(entry).pretty);
+  }
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try { chmodSync(dir, 0o700); } catch { /* best effort */ }
@@ -430,6 +672,8 @@ export function writeTranscriptFile(path: string, doc: TranscriptDoc, opts?: { p
   // Skip an unchanged rewrite from the caller's in-memory hash; never re-read
   // and hash the previous file. The lstat check above still refuses symlinks.
   if (exists && opts?.previousHash !== undefined && opts.previousHash === hash) return hash;
+  const output = transcriptOutput(doc, hash, pretty);
+  if (byteSize(output) > MAX_TRANSCRIPT_FILE_BYTES) throw new Error("Transcript exceeds the 32 MiB limit");
   const temp = join(dir, `.transcript-${randomUUID()}.tmp`);
   try {
     writeFileSync(temp, output, { encoding: "utf8", mode: 0o600, flag: "wx" });
@@ -742,7 +986,7 @@ export function readStructural(branch: readonly any[]): StructuralState {
   for (const entry of branch) {
     if (entry?.type !== "custom" || entry.customType !== TRANSCRIPT_ENTRY || !entry.data || typeof entry.data !== "object") continue;
     const data = entry.data as any;
-    if (Array.isArray(data.omitGroups)) for (const group of data.omitGroups) if (typeof group === "string" && group.length) omitted.add(group);
+    if (Array.isArray(data.omitGroups)) for (const group of data.omitGroups) if (typeof group === "string" && group.length) { omitted.add(group); restored.delete(group); }
     if (Array.isArray(data.restoreGroups)) for (const group of data.restoreGroups) if (typeof group === "string" && group.length) { omitted.delete(group); restored.add(group); }
     if (Array.isArray(data.notes)) {
       for (const raw of data.notes) {
@@ -936,18 +1180,49 @@ export function adoptTranscript(opts: { path: string; lastDoc: TranscriptDoc; sc
     if (note.afterId !== null && !knownAnchors.has(note.afterId)) return { status: "rejected", reason: `Note anchor ${note.afterId} is not on the current branch.`, journal: [] };
   }
 
-  const journal: { entryType: string; payload: any }[] = [];
+  const journal: TranscriptJournalEntry[] = [];
   if (changes.toolEdits.length) {
     journal.push({ entryType: BATCH_ENTRY, payload: { edits: changes.toolEdits.map(({ id, replacement }): Edit => ({ id, replacement })) } });
   }
-  const payload: any = {};
+  const payload: Record<string, unknown> = {};
   if (changes.omitGroups.length) payload.omitGroups = changes.omitGroups;
   if (changes.restoreGroups.length) payload.restoreGroups = changes.restoreGroups;
   if (changes.notesChanged) {
-    payload.notes = changes.notes.map(note => ({ ...(note.id ? { id: note.id } : {}), afterId: note.afterId, text: note.text }));
-    for (const id of changes.noteDrops ?? []) payload.notes.push({ id, afterId: null, text: null });
+    const notes: Record<string, unknown>[] = changes.notes.map(note => ({ ...(note.id ? { id: note.id } : {}), afterId: note.afterId, text: note.text }));
+    for (const id of changes.noteDrops ?? []) notes.push({ id, afterId: null, text: null });
+    payload.notes = notes;
   }
   if (changes.textEdits?.length) payload.textEdits = changes.textEdits;
   if (Object.keys(payload).length) journal.push({ entryType: TRANSCRIPT_ENTRY, payload });
-  return { status: journal.length ? "changed" : "unchanged", ...skipped, journal };
+  if (!journal.length) return { status: "unchanged", ...skipped, journal };
+
+  // The inverse restores the exact visible state before this adoption. Note
+  // changes drop every current note and re-add the previous ordered set.
+  const revert: TranscriptJournalEntry[] = [];
+  if (changes.toolEdits.length) {
+    const edits: Edit[] = changes.toolEdits.map(({ id }) => {
+      const before = lastById.get(id);
+      const marker = markerFor(id);
+      const replacement = typeof before?.text === "string" && (before.text === marker || before.text.startsWith(`${marker}\n`)) ? before.text : null;
+      return { id, replacement };
+    });
+    revert.push({ entryType: BATCH_ENTRY, payload: { edits } });
+  }
+  const undo: Record<string, unknown> = {};
+  if (changes.omitGroups.length) undo.restoreGroups = changes.omitGroups;
+  if (changes.restoreGroups.length) undo.omitGroups = changes.restoreGroups;
+  if (changes.notesChanged) {
+    const notes: Record<string, unknown>[] = [];
+    for (const note of changes.notes) if (note.id) notes.push({ id: note.id, afterId: null, text: null });
+    for (const note of facts.structural.notes) notes.push({ id: note.id, afterId: note.afterId, text: note.text });
+    undo.notes = notes;
+  }
+  if (changes.textEdits?.length) {
+    undo.textEdits = changes.textEdits.map(edit => {
+      const previous = facts.structural.textEdits.find(item => item.id === edit.id);
+      return { id: edit.id, replacement: previous ? previous.replacement : null };
+    });
+  }
+  if (Object.keys(undo).length) revert.push({ entryType: TRANSCRIPT_ENTRY, payload: undo });
+  return { status: "changed", ...skipped, journal, changes, revert };
 }

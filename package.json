@@ -112,7 +112,67 @@
           "off"
         ],
         "default": "inherit",
-        "description": "off disables OMP todo reminders for this session; native leaves them on."
+        "description": "off disables OMP todo reminders and mid-run todo nudges for this session; native leaves them on."
+      },
+      "ttsr": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "off"
+        ],
+        "default": "inherit",
+        "description": "off sets ttsr.enabled=false for this session (no Time-Traveling Stream Rules); native leaves OMP rules on."
+      },
+      "intentTracing": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "off"
+        ],
+        "default": "inherit",
+        "description": "off disables OMP's per-call intent-tracing prompts (tools.intentTracing=false) for this session."
+      },
+      "bashOutput": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "raw"
+        ],
+        "default": "inherit",
+        "description": "raw disables the shell output minimizer and the per-line column cap for this session; native leaves both OMP settings on."
+      },
+      "autoPrune": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "off"
+        ],
+        "default": "inherit",
+        "description": "off disables OMP's cache-aware stale-read supersede and useless-result pruning for this session; only the model prunes. Presets keep native."
+      },
+      "meterStyle": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "freehand",
+          "percent"
+        ],
+        "default": "inherit",
+        "description": "Meter presentation: freehand selects the FreeHand-style meter; percent keeps the compact percent format."
+      },
+      "editTiming": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "immediate",
+          "cache-aware"
+        ],
+        "default": "inherit",
+        "description": "When saved context edits apply: immediate before the next request, or cache-aware at a cache-safe boundary."
       },
       "contextAccess": {
         "type": "enum",
@@ -140,10 +200,11 @@
         "values": [
           "inherit",
           "native",
-          "last-resort"
+          "last-resort",
+          "freehand"
         ],
         "default": "inherit",
-        "description": "native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve and disables idle compaction. Manual /compact and overflow recovery stay native."
+        "description": "native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve; freehand sets a fixed threshold at contextWindow-16384 (falling back to last-resort when the window is unknown) and disables idle compaction. Manual /compact and overflow recovery stay native."
       },
       "compactionReserve": {
         "type": "number",

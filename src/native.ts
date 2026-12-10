@@ -15,6 +15,10 @@ import { transcriptPathFor } from "./transcript.ts";
 // layer entry is removed, revealing the persisted/default value underneath.
 
 export type RemindersMode = "native" | "off";
+export type TtsrMode = "native" | "off";
+export type IntentTracingMode = "native" | "off";
+export type BashOutputMode = "native" | "raw";
+export type AutoPruneMode = "native" | "off";
 
 export type PromptTemplateBinding = { pattern: string; path: string };
 
@@ -24,8 +28,19 @@ export type NativeState = {
   compactionReserve: number;
   skillMode: string;
   reminders: RemindersMode;
+  ttsr?: TtsrMode;
+  intentTracing?: IntentTracingMode;
+  bashOutput?: BashOutputMode;
+  autoPrune?: AutoPruneMode;
   /** Session-only `systemPromptTemplates` entry for descriptive mode. */
   promptTemplate?: PromptTemplateBinding | null;
+};
+export type NativeCompactionReport = {
+  mode: "last-resort" | "freehand";
+  window: number | null;
+  thresholdTokens: number | null;
+  fallback: boolean;
+  note?: string;
 };
 
 export type NativeSyncReport = {
@@ -33,6 +48,7 @@ export type NativeSyncReport = {
   reason?: string;
   applied: string[];
   cleared: string[];
+  compaction?: NativeCompactionReport;
 };
 
 export type TranscriptLocation = {
@@ -69,6 +85,8 @@ export type NativeContext = {
     getArtifactsDir?(): string | null;
     getSessionId?(): string | null;
   };
+  model?: { contextWindow?: unknown };
+  getContextBreakdown?(): Promise<{ contextWindow?: unknown } | null | undefined>;
   agent?: { kind?: string; id?: string; name?: string };
 };
 
@@ -91,6 +109,14 @@ export type HostHandles = {
   compactionThresholdTokens?: AnyHandle;
   compactionModelThresholdsEnabled?: AnyHandle;
   compactionModelThresholds?: AnyHandle;
+  compactionSupersedeReads?: AnyHandle;
+  compactionDropUseless?: AnyHandle;
+  ttsrEnabled?: AnyHandle;
+  intentTracing?: AnyHandle;
+  outputMaxColumns?: AnyHandle;
+  shellMinimizerEnabled?: AnyHandle;
+  todoMidRunNudges?: AnyHandle;
+  cacheWarmingStrategy?: AnyHandle;
   skillful?: AnyHandle;
   todoReminders?: AnyHandle;
   systemPromptTemplates?: AnyHandle;
@@ -110,6 +136,10 @@ const TEMPLATE_SETTING = "systemPromptTemplates";
 // is a plain number (default -1). The plugin's 50-99 reserve fits this range.
 const MIN_PERCENT = 1;
 const MAX_PERCENT = 99;
+// FreeHand compacts at contextWindow - 16384 tokens. A known window becomes a
+// fixed token threshold (it outranks percent in OMP); otherwise the adapter
+// keeps last-resort behavior and reports the fallback.
+const FREEHAND_COMPACTION_BUFFER = 16384;
 
 function clampReserve(value: unknown): number {
   const n = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : 95;
@@ -120,6 +150,23 @@ function clampReserve(value: unknown): number {
 // which OMP maps to its live modules; without them native overrides are off.
 async function loadHost(): Promise<HostHandles | null> {
   throw new Error("host handles were not provided by the plugin entry");
+}
+const positiveWindow = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0;
+
+// ctx.model.contextWindow first; otherwise the host's context breakdown. Re-read
+// on every sync so a model change recomputes the fixed threshold.
+async function contextWindowOf(ctx: NativeContext): Promise<number | null> {
+  const direct = ctx.model?.contextWindow;
+  if (positiveWindow(direct)) return direct;
+  try {
+    const breakdown = await ctx.getContextBreakdown?.();
+    const window = breakdown && typeof breakdown === "object" ? breakdown.contextWindow : undefined;
+    if (positiveWindow(window)) return window;
+  } catch {
+    /* unknown */
+  }
+  return null;
 }
 
 type OverrideRecord = { handle: AnyHandle; hadPriorRuntime: boolean; priorValue: unknown; isolated?: boolean };
@@ -336,24 +383,51 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
     const cleared: string[] = [];
     const desired = new Map<string, { handle: AnyHandle | undefined; value: unknown }>();
 
+    const notes: string[] = [];
+    let compactionReport: NativeCompactionReport | undefined;
+
     if (state.profile !== "off") {
-      if (state.compactionMode === "last-resort") {
-        // Raise OMP's native threshold to the reserve and disable idle compaction.
-        // Manual /compact and overflow recovery stay native: enabled is untouched.
-        desired.set("compaction.thresholdPercent", {
-          handle: h.compactionThresholdPercent,
-          value: clampReserve(state.compactionReserve),
-        });
-        desired.set("compaction.idleEnabled", { handle: h.compactionIdleEnabled, value: false });
-        // A fixed token limit outranks the percentage; neutralize it session-only.
-        try {
-          const tokens = h.compactionThresholdTokens?.get?.(settings);
-          if (typeof tokens === "number" && tokens > 0) {
-            desired.set("compaction.thresholdTokens", { handle: h.compactionThresholdTokens, value: -1 });
+      const mode = state.compactionMode;
+      if (mode === "last-resort" || mode === "freehand") {
+        let window: number | null = null;
+        let thresholdTokens: number | null = null;
+        let fallback = mode === "last-resort";
+        if (mode === "freehand") {
+          window = await contextWindowOf(ctx);
+          if (window !== null && window > FREEHAND_COMPACTION_BUFFER) {
+            thresholdTokens = window - FREEHAND_COMPACTION_BUFFER;
+            // Fixed tokens outrank percent in OMP (agent-core compaction.ts).
+            desired.set("compaction.thresholdTokens", {
+              handle: h.compactionThresholdTokens,
+              value: thresholdTokens,
+            });
+          } else {
+            fallback = true;
+            notes.push(
+              window === null
+                ? "FreeHand compaction: context window unknown; using last-resort percent threshold."
+                : `FreeHand compaction: context window ${window} is too small; using last-resort percent threshold.`,
+            );
           }
-        } catch {
-          /* leave a fixed limit in place if it cannot be read */
         }
+        if (fallback) {
+          // Raise OMP's native threshold to the reserve and disable idle compaction.
+          // Manual /compact and overflow recovery stay native: enabled is untouched.
+          desired.set("compaction.thresholdPercent", {
+            handle: h.compactionThresholdPercent,
+            value: clampReserve(state.compactionReserve),
+          });
+          // A pre-existing fixed token limit outranks the percentage; neutralize it.
+          try {
+            const tokens = h.compactionThresholdTokens?.get?.(settings);
+            if (typeof tokens === "number" && tokens > 0) {
+              desired.set("compaction.thresholdTokens", { handle: h.compactionThresholdTokens, value: -1 });
+            }
+          } catch {
+            /* leave a fixed limit in place if it cannot be read */
+          }
+        }
+        desired.set("compaction.idleEnabled", { handle: h.compactionIdleEnabled, value: false });
         // Per-model entries outrank both fields; disable them for this session
         // only when they exist and are enabled.
         try {
@@ -370,6 +444,16 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
         } catch {
           /* leave model entries in place if they cannot be read */
         }
+        // Auto cache warming may compact the history to bridge a long tool call,
+        // bypassing both explicit modes; keepalive never does.
+        desired.set("providers.cacheWarmingStrategy", { handle: h.cacheWarmingStrategy, value: "keepalive" });
+        compactionReport = {
+          window,
+          thresholdTokens,
+          mode: mode as "last-resort" | "freehand",
+          fallback,
+          ...(notes.length ? { note: notes.join(" ") } : {}),
+        };
       }
       if (state.promptTemplate && state.promptTemplate.pattern && state.promptTemplate.path) {
         const value = mergeTemplate(h, settings, key, state.promptTemplate);
@@ -378,13 +462,35 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
       // OMP has no catalog mode; only "off" needs a native override. The plugin
       // keeps its own catalog/full prompt handling for the other modes.
       if (state.skillMode === "off") desired.set("skillful", { handle: h.skillful, value: false });
-      if (state.reminders === "off") desired.set("todo.reminders", { handle: h.todoReminders, value: false });
+      if (state.reminders === "off") {
+        desired.set("todo.reminders", { handle: h.todoReminders, value: false });
+        // OMP's own description says reminders=off also disables mid-run nudges,
+        // but the two settings are independent; pin the nudge mode too.
+        desired.set("todo.midRunNudges", { handle: h.todoMidRunNudges, value: "off" });
+      }
+      if (state.ttsr === "off") desired.set("ttsr.enabled", { handle: h.ttsrEnabled, value: false });
+      if (state.intentTracing === "off")
+        desired.set("tools.intentTracing", { handle: h.intentTracing, value: false });
+      if (state.bashOutput === "raw") {
+        // 0 disables the per-line cap; the shell minimizer is a separate stage.
+        desired.set("tools.outputMaxColumns", { handle: h.outputMaxColumns, value: 0 });
+        desired.set("shellMinimizer.enabled", { handle: h.shellMinimizerEnabled, value: false });
+      }
+      if (state.autoPrune === "off") {
+        desired.set("compaction.supersedeReads", { handle: h.compactionSupersedeReads, value: false });
+        desired.set("compaction.dropUseless", { handle: h.compactionDropUseless, value: false });
+      }
     }
-
     for (const id of [...records.keys()]) if (!desired.has(id)) restoreKey(settings, records, id, cleared);
     if (!desired.has(TEMPLATE_SETTING)) templates.delete(key);
     for (const [id, row] of desired) applyKey(settings, records, id, row.handle, row.value, applied);
-    return { available: true, ...(reason ? { reason } : {}), applied, cleared };
+    return {
+      available: true,
+      ...(reason || notes.length ? { reason: [reason, ...notes].filter(Boolean).join(" ") } : {}),
+      applied,
+      cleared,
+      ...(compactionReport ? { compaction: compactionReport } : {}),
+    };
   };
 
   const clear = async (ctx: NativeContext): Promise<string[]> => {

@@ -6,9 +6,8 @@ import path from 'node:path';
 import {SETTINGS_SCHEMA,DEFAULT_UI,PRESETS,validateNativePreferences,effectiveUi,mergePreferences,resolveModeSettings} from '../src/settings.ts';
 import {validateProfile,readProfile,saveProfile} from '../src/common.ts';
 import {nativeSettingsForm,modelBindingSection,modelBindingSummary,applyModelBinding,editModelBinding} from '../src/ui.ts';
-
 const legacy={version:1,profile:'context',memoryMode:'native',promptMode:'minimal',skillMode:'catalog',autoTelemetry:false,effortGrant:null};
-const extended={...legacy,onlyModel:'test/model',promptMode:'descriptive',skillMode:'off',cues:'off',meter:true,contextAccess:'file',transcriptScope:'safe',compactionMode:'last-resort',compactionReserve:80,promptProjectContext:false,reminders:'off'};
+const extended={...legacy,onlyModel:'test/model',promptMode:'descriptive',skillMode:'off',cues:'off',meter:true,meterStyle:'freehand',editTiming:'cache-aware',contextAccess:'file',transcriptScope:'safe',compactionMode:'freehand',compactionReserve:80,promptProjectContext:false,reminders:'off',ttsr:'off',intentTracing:'off',bashOutput:'raw',autoPrune:'off'};
 const temp=t=>{const d=fs.mkdtempSync(path.join(os.tmpdir(),'fh41-test-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));return d;};
 const defaults=()=>Object.fromEntries(Object.entries(SETTINGS_SCHEMA).map(([key,field])=>[key,field.default]));
 const selectValues=(html,name)=>{
@@ -23,13 +22,13 @@ const numberInput=(html,name)=>{
 };
 
 test('schema accepts every new value and rejects malformed values',()=>{
-  const valid={promptMode:'descriptive',promptProjectContext:false,skillMode:'off',cues:'off',telemetry:'meter',contextAccess:'both',transcriptScope:'full',compaction:'last-resort',compactionReserve:99,reminders:'off'};
+  const valid={promptMode:'descriptive',promptProjectContext:false,skillMode:'off',cues:'off',telemetry:'meter',contextAccess:'both',transcriptScope:'full',compaction:'freehand',compactionReserve:99,reminders:'off',ttsr:'off',intentTracing:'off',bashOutput:'raw',autoPrune:'off',meterStyle:'freehand',editTiming:'cache-aware'};
   const accepted=validateNativePreferences(valid);
   assert.equal(accepted.status,'native');
   assert.deepEqual(accepted.preferences,valid);
   assert.deepEqual(accepted.ignored,[]);
   assert.equal(validateNativePreferences({compactionReserve:50}).preferences.compactionReserve,50);
-  const rejected={promptMode:'descriptive-ish',promptProjectContext:'yes',skillMode:'some',cues:'maybe',telemetry:'metered',contextAccess:'all',transcriptScope:'unsafe',compaction:'early',compactionReserve:100,reminders:'maybe'};
+  const rejected={promptMode:'descriptive-ish',promptProjectContext:'yes',skillMode:'some',cues:'maybe',telemetry:'metered',contextAccess:'all',transcriptScope:'unsafe',compaction:'early',compactionReserve:100,reminders:'maybe',ttsr:'auto',intentTracing:'sometimes',bashOutput:'minified',autoPrune:'always',meterStyle:'bars',editTiming:'later'};
   const result=validateNativePreferences(rejected);
   assert.equal(result.status,'native');
   assert.deepEqual(result.ignored.sort(),Object.keys(rejected).sort());
@@ -38,26 +37,35 @@ test('schema accepts every new value and rejects malformed values',()=>{
   assert.deepEqual(validateNativePreferences({compactionReserve:2.5}).ignored,['compactionReserve']);
   for(const value of ['inherit','on','off'])assert.deepEqual(validateNativePreferences({cues:value}).preferences,{cues:value});
 });
-
 test('presets freehand and hybrid map to the documented runtime shape',()=>{
   assert.equal(PRESETS.freehand.profile,'bash');
   assert.equal(PRESETS.freehand.promptMode,'descriptive');
   assert.equal(PRESETS.freehand.skillMode,'catalog');
-  assert.equal(PRESETS.freehand.telemetry,'meter');
+  assert.equal(PRESETS.freehand.compactionMode,'freehand');
+  assert.equal(PRESETS.freehand.ttsr,'off');
+  assert.equal(PRESETS.freehand.intentTracing,'off');
+  assert.equal(PRESETS.freehand.bashOutput,'raw');
+  assert.equal(PRESETS.freehand.autoPrune,'native');
+  assert.equal(PRESETS.freehand.meterStyle,'freehand');
+  assert.equal(PRESETS.freehand.editTiming,'immediate');
   assert.equal(PRESETS.freehand.cues,'off');
   assert.equal(PRESETS.freehand.contextAccess,'file');
   assert.equal(PRESETS.freehand.transcriptScope,'safe');
-  assert.equal(PRESETS.freehand.compactionMode,'last-resort');
   assert.equal(PRESETS.hybrid.profile,'hybrid');
   assert.equal(PRESETS.hybrid.contextAccess,'both');
   const freehand=mergePreferences(legacy,false,{preset:'freehand'});
-  assert.equal(freehand.profile,'bash');
+  assert.equal(freehand.compactionMode,'freehand');
+  assert.equal(freehand.ttsr,'off');
+  assert.equal(freehand.intentTracing,'off');
+  assert.equal(freehand.bashOutput,'raw');
+  assert.equal(freehand.autoPrune,'native');
+  assert.equal(freehand.meterStyle,'freehand');
+  assert.equal(freehand.editTiming,'immediate');
   assert.equal(freehand.promptMode,'descriptive');
   assert.equal(freehand.meter,true);
   assert.equal(freehand.cues,'off');
   assert.equal(freehand.contextAccess,'file');
   assert.equal(freehand.transcriptScope,'safe');
-  assert.equal(freehand.compactionMode,'last-resort');
   assert.equal(freehand.effortGrant,null);
   const hybrid=mergePreferences(legacy,false,{preset:'hybrid'});
   assert.equal(hybrid.profile,'hybrid');
@@ -67,16 +75,16 @@ test('presets freehand and hybrid map to the documented runtime shape',()=>{
 });
 
 test('resolveModeSettings has documented defaults, explicit values and inherited base',()=>{
-  assert.deepEqual(resolveModeSettings({}),{cues:'on',meter:false,contextAccess:'tool',transcriptScope:'safe',compactionMode:'native',compactionReserve:95,promptProjectContext:true,reminders:'native'});
-  assert.deepEqual(resolveModeSettings({cues:'off',telemetry:'meter',contextAccess:'file',transcriptScope:'full',compaction:'last-resort',compactionReserve:50,promptProjectContext:false}),{cues:'off',meter:true,contextAccess:'file',transcriptScope:'full',compactionMode:'last-resort',compactionReserve:50,promptProjectContext:false,reminders:'native'});
-  const base={cues:'off',meter:true,contextAccess:'both',transcriptScope:'full',compactionMode:'last-resort',compactionReserve:70,promptProjectContext:false,reminders:'off'};
+  assert.deepEqual(resolveModeSettings({}),{cues:'on',meter:false,meterStyle:'percent',editTiming:'immediate',contextAccess:'tool',transcriptScope:'safe',compactionMode:'native',compactionReserve:95,promptProjectContext:true,reminders:'native',ttsr:'native',intentTracing:'native',bashOutput:'native',autoPrune:'native'});
+  assert.deepEqual(resolveModeSettings({cues:'off',telemetry:'meter',contextAccess:'file',transcriptScope:'full',compaction:'last-resort',compactionReserve:50,promptProjectContext:false}),{cues:'off',meter:true,meterStyle:'percent',editTiming:'immediate',contextAccess:'file',transcriptScope:'full',compactionMode:'last-resort',compactionReserve:50,promptProjectContext:false,reminders:'native',ttsr:'native',intentTracing:'native',bashOutput:'native',autoPrune:'native'});
+  const base={cues:'off',meter:true,meterStyle:'percent',editTiming:'immediate',contextAccess:'both',transcriptScope:'full',compactionMode:'last-resort',compactionReserve:70,promptProjectContext:false,reminders:'off',ttsr:'native',intentTracing:'native',bashOutput:'native',autoPrune:'native'};
   assert.deepEqual(resolveModeSettings({cues:'inherit',telemetry:'inherit',contextAccess:'inherit',transcriptScope:'inherit',compaction:'inherit',promptProjectContext:undefined},base),base);
   assert.deepEqual(resolveModeSettings({contextAccess:'tool'},base).contextAccess,'tool');
-  assert.equal(resolveModeSettings({},PRESETS.freehand).compactionMode,'last-resort');
+  assert.equal(resolveModeSettings({},PRESETS.freehand).compactionMode,'freehand');
   assert.equal(resolveModeSettings({},PRESETS.freehand).meter,true);
   assert.equal(resolveModeSettings({},PRESETS.freehand).reminders,'off');
   assert.equal(resolveModeSettings({},PRESETS.freehand).cues,'off');
-  assert.equal(resolveModeSettings({},PRESETS.freehand).compactionMode,'last-resort');
+  assert.equal(resolveModeSettings({},PRESETS.freehand).compactionMode,'freehand');
   assert.equal(resolveModeSettings({preset:'freehand'}).cues,'off');
   assert.equal(resolveModeSettings({preset:'freehand'}).contextAccess,'file');
   assert.equal(resolveModeSettings({preset:'freehand'}).meter,true);
@@ -110,9 +118,14 @@ test('settings form renders every new field with clickable choices and exact bou
   assert.deepEqual(selectValues(html,'cues'),['inherit','on','off']);
   assert.deepEqual(selectValues(html,'contextAccess'),['inherit','tool','file','both']);
   assert.deepEqual(selectValues(html,'transcriptScope'),['inherit','safe','full']);
-  assert.deepEqual(selectValues(html,'compaction'),['inherit','native','last-resort']);
   assert.deepEqual(selectValues(html,'reminders'),['inherit','native','off']);
-  assert.deepEqual(selectValues(html,'promptProjectContext'),['true','false']);
+  assert.deepEqual(selectValues(html,'compaction'),['inherit','native','last-resort','freehand']);
+  assert.deepEqual(selectValues(html,'ttsr'),['inherit','native','off']);
+  assert.deepEqual(selectValues(html,'intentTracing'),['inherit','native','off']);
+  assert.deepEqual(selectValues(html,'bashOutput'),['inherit','native','raw']);
+  assert.deepEqual(selectValues(html,'autoPrune'),['inherit','native','off']);
+  assert.deepEqual(selectValues(html,'meterStyle'),['inherit','freehand','percent']);
+  assert.deepEqual(selectValues(html,'editTiming'),['inherit','immediate','cache-aware']);
   assert(selectValues(html,'telemetry').includes('meter'));
   const reserve=numberInput(html,'compactionReserve');
   assert.equal(reserve.type,'number');

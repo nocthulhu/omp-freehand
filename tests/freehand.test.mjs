@@ -594,8 +594,45 @@ test('native settings form reports a project override after saving and reloading
 });
 test('freehand preset: exact-model binding gives bash-only file access; other models stay stock',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'},saved:{...legacy,onlyModel:'test/model'}});assert.deepEqual(h.selection,['bash']);const prompt=await h.prep();assert(!prompt.systemPrompt.some(b=>/Freehand is optional/.test(b)));h.ctx.model={...model,id:'other'};assert.equal(await h.prep(),undefined);assert(h.selection.includes('read'));assert(!h.selection.includes('freehand_context'));});
 test('transcript file: shorten and group omission are adopted, journaled and projected',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'}});await h.prep();const status=JSON.parse(await h.run('transcript'));assert(status.path&&fs.existsSync(status.path));const doc=JSON.parse(fs.readFileSync(status.path,'utf8'));const a=doc.entries.find(e=>e.id==='a');a.text='summary of A';const cGroup=doc.entries.find(e=>e.id==='c').group;doc.entries=doc.entries.filter(e=>e.group!==cGroup);fs.writeFileSync(status.path,JSON.stringify(doc));await h.turn();const msgs=h.observe().messages;const ra=msgs.find(m=>m.toolCallId==='a');assert.match(ra.content[0].text,/summary of A/);assert(!msgs.some(m=>m.toolCallId==='c'));assert(!msgs.some(m=>m.role==='assistant'&&m.content.some(b=>b.type==='toolCall'&&b.id==='c')));assert(msgs.some(m=>m.toolCallId==='b'));const again=JSON.parse(fs.readFileSync(status.path,'utf8'));assert(!again.entries.some(e=>e.id==='c'));});
-test('transcript file: invalid edit is rejected whole and reported by the meter',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'}});await h.prep();const {path:p}=JSON.parse(await h.run('transcript'));const doc=JSON.parse(fs.readFileSync(p,'utf8'));doc.entries.find(e=>e.id==='a').id='fabricated';fs.writeFileSync(p,JSON.stringify(doc));const before=h.branch.length;h.events.turn_start({turnIndex:9},h.ctx);const r=await h.toolResult({toolName:'write'});assert.ok(r&&/^\[meter\] .*transcript edit rejected/.test(r.additionalContext));assert.equal(h.branch.length,before);await h.events.turn_end({turnIndex:9,message:{role:'assistant',usage:usage()},toolResults:[h.branch.find(e=>e.id==='r3').message]},h.ctx);assert.equal(h.branch.length,before);assert.equal(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='fabricated'),undefined);});
-test('meter: one neutral line per turn via tool_result additionalContext; cues off removes policy',async t=>{const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:3}});assert(h.selection.includes('freehand_context'));const p=await h.prep();assert(!p.systemPrompt.some(b=>/Freehand is optional/.test(b)));h.events.turn_start({turnIndex:1},h.ctx);const r1=await h.toolResult();const r2=await h.toolResult({toolName:'bash'});assert.ok(r1&&r1.additionalContext);assert.match(r1.additionalContext,/^\[meter\] turn 1 \| ctx /);assert.doesNotMatch(r1.additionalContext,/freehand_context|drop|shorten|no action/);assert.equal(r2.additionalContext,r1.additionalContext);h.events.turn_start({turnIndex:2},h.ctx);assert.equal(await h.toolResult(),undefined);h.events.turn_start({turnIndex:3},h.ctx);assert.equal(await h.toolResult(),undefined);h.events.turn_start({turnIndex:4},h.ctx);const r4=await h.toolResult();assert.match(r4.additionalContext,/^\[meter\] turn 4 \| ctx /);});
+test('transcript file: invalid edit is rejected whole and reported by the meter',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'}});await h.prep();const {path:p}=JSON.parse(await h.run('transcript'));const doc=JSON.parse(fs.readFileSync(p,'utf8'));doc.entries.find(e=>e.id==='a').id='fabricated';fs.writeFileSync(p,JSON.stringify(doc));const before=h.branch.length;h.events.turn_start({turnIndex:9},h.ctx);const r=await h.toolResult({toolName:'write'});assert.ok(r&&/^\[harness\] .*transcript edit rejected/.test(r.additionalContext));assert.equal(h.branch.length,before);await h.events.turn_end({turnIndex:9,message:{role:'assistant',usage:usage()},toolResults:[h.branch.find(e=>e.id==='r3').message]},h.ctx);assert.equal(h.branch.length,before);assert.equal(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='fabricated'),undefined);});
+test('meter: one neutral line per turn via tool_result additionalContext; cues off removes policy',async t=>{const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:3}});assert(h.selection.includes('freehand_context'));const p=await h.prep();assert(!p.systemPrompt.some(b=>/Freehand is optional/.test(b)));const end=i=>h.events.turn_end({turnIndex:i,message:{role:'assistant',content:[{type:'toolCall',id:'c'+i,name:'bash',arguments:{}}],usage:usage()},toolResults:[]},h.ctx);h.events.turn_start({turnIndex:1},h.ctx);const r1=await h.toolResult();const r2=await h.toolResult({toolName:'bash'});assert.ok(r1&&r1.additionalContext);assert.match(r1.additionalContext,/^\[harness\] turn 1 \| context /);assert.doesNotMatch(r1.additionalContext,/freehand_context|drop|shorten|no action/);assert.equal(r2.additionalContext,r1.additionalContext);await end(1);h.events.turn_start({turnIndex:2},h.ctx);assert.equal(await h.toolResult(),undefined);await end(2);h.events.turn_start({turnIndex:3},h.ctx);assert.equal(await h.toolResult(),undefined);await end(3);h.events.turn_start({turnIndex:4},h.ctx);const r4=await h.toolResult();assert.match(r4.additionalContext,/^\[harness\] turn 4 \| context /);});
+test('meter: a final reply without tools delivers one meter at the next prompt',async t=>{
+  const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:1}});
+  const first=await h.prep(['base']);
+  assert.equal(first.message,undefined);
+  h.events.turn_start({turnIndex:0},h.ctx);
+  await h.events.turn_end({turnIndex:0,message:{role:'assistant',content:[text('done')],usage:usage()},toolResults:[]},h.ctx);
+  const next=await h.prep(['next']);
+  assert.ok(next.message);
+  assert.equal(next.message.customType,'freehand-meter');
+  assert.equal(next.message.display,false);
+  assert.match(next.message.content,/^\[harness\] turn 1 \| context /);
+  const again=await h.prep(['next']);
+  assert.equal(again.message,undefined);
+});
+test('meter: a tool turn that already carried the meter is not repeated',async t=>{
+  const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:1}});
+  await h.prep(['base']);
+  h.events.turn_start({turnIndex:0},h.ctx);
+  const r=await h.toolResult();
+  assert.ok(r&&r.additionalContext.startsWith('[harness] '));
+  await h.events.turn_end({turnIndex:0,message:{role:'assistant',content:[call('a','read')],usage:usage()},toolResults:[h.branch.find(e=>e.id==='r1').message]},h.ctx);
+  const next=await h.prep(['next']);
+  assert.equal(next.message,undefined);
+});
+test('meter: a prompt-delivered meter does not mask the next run first tool meter',async t=>{
+  const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:1}});
+  await h.prep(['base']);
+  h.events.turn_start({turnIndex:0},h.ctx);
+  await h.events.turn_end({turnIndex:0,message:{role:'assistant',content:[text('done')],usage:usage()},toolResults:[]},h.ctx);
+  assert.ok((await h.prep(['next'])).message);
+  const reads=h.ledgerReads;
+  h.events.turn_start({turnIndex:0},h.ctx);
+  const r=await h.toolResult();
+  // Turns are cumulative across runs and 1-based, like FreeHand: this is the session's second turn.
+  assert.ok(r&&r.additionalContext.startsWith('[harness] turn 2 | '),r?.additionalContext);
+  assert.ok(h.ledgerReads>reads);
+});
 test('descriptive prompt accepts host Skill objects in ctx.skills and still strips the stock footer',async t=>{
   const adapter=()=>({
     async sync(_ctx,state){return {available:true,applied:state.promptTemplate?['systemPromptTemplates']:[],cleared:[]};},
@@ -639,8 +676,8 @@ test('descriptive template registers one exact pattern, follows model changes, a
   assert.match(await h.run('status'),/per-turn replacement \(promptMode=normal\)/);
 });
 
-test('compaction last-resort maps to session-only native overrides; native clears them',async t=>{const syncs=[];const adapter=()=>({async sync(_ctx,state){syncs.push(state);return {available:true,applied:[],cleared:[]};},async clear(){return [];},async resolveTranscript(){return {path:'unused',location:'temp',address:'unused',root:null};}});const h=await host(t,{native:true,config:{preset:'freehand'},nativeAdapter:adapter});const last=syncs.at(-1);assert.equal(last.compactionMode,'last-resort');assert.equal(last.compactionReserve,95);assert.equal(last.reminders,'off');assert.equal(last.skillMode,'catalog');assert.equal(last.profile,'bash');assert.equal(h.events.session_before_compact,undefined);await h.run('compaction native');assert.equal(syncs.at(-1).compactionMode,'native');await h.run('compaction last-resort');await h.run('compaction reserve 90');assert.equal(syncs.at(-1).compactionReserve,90);await h.events.session_shutdown({},h.ctx);});
-test('session commands change every mode field and profile save model persists them',async t=>{const h=await host(t,{});for(const c of ['prompt descriptive','prompt context off','skills off','cues off','reminders off','access both','transcript full','telemetry meter','compaction last-resort','compaction reserve 90'])await h.run(c);await h.run('profile save model');const saved=readProfile(h.profilePath);assert.equal(saved.onlyModel,'test/model');assert.equal(saved.promptMode,'descriptive');assert.equal(saved.promptProjectContext,false);assert.equal(saved.skillMode,'off');assert.equal(saved.cues,'off');assert.equal(saved.reminders,'off');assert.equal(saved.contextAccess,'both');assert.equal(saved.transcriptScope,'full');assert.equal(saved.meter,true);assert.equal(saved.compactionMode,'last-resort');assert.equal(saved.compactionReserve,90);await h.run('access file');assert(!h.selection.includes('freehand_context'));await h.run('access tool');assert(h.selection.includes('freehand_context'));});
+test('compaction freehand/last-resort map to session-only native overrides; native clears them',async t=>{const syncs=[];const adapter=()=>({async sync(_ctx,state){syncs.push(state);return {available:true,applied:[],cleared:[]};},async clear(){return [];},async resolveTranscript(){return {path:'unused',location:'temp',address:'unused',root:null};}});const h=await host(t,{native:true,config:{preset:'freehand'},nativeAdapter:adapter});const last=syncs.at(-1);assert.equal(last.compactionMode,'freehand');assert.equal(last.compactionReserve,95);assert.equal(last.reminders,'off');assert.equal(last.ttsr,'off');assert.equal(last.intentTracing,'off');assert.equal(last.bashOutput,'raw');assert.equal(last.autoPrune,'native');assert.equal(last.skillMode,'catalog');assert.equal(last.profile,'bash');assert.equal(h.events.session_before_compact,undefined);await h.run('compaction native');assert.equal(syncs.at(-1).compactionMode,'native');await h.run('compaction last-resort');assert.equal(syncs.at(-1).compactionMode,'last-resort');await h.run('compaction freehand');assert.equal(syncs.at(-1).compactionMode,'freehand');await h.run('compaction reserve 90');assert.equal(syncs.at(-1).compactionReserve,90);await h.events.session_shutdown({},h.ctx);});
+test('session commands change every mode field and profile save model persists them',async t=>{const h=await host(t,{});for(const c of ['prompt descriptive','prompt context off','skills off','cues off','reminders off','ttsr off','intentTracing off','bashOutput raw','autoPrune off','meterStyle freehand','editTiming cache-aware','access both','transcript full','telemetry meter','compaction last-resort','compaction reserve 90'])await h.run(c);await h.run('profile save model');const saved=readProfile(h.profilePath);assert.equal(saved.onlyModel,'test/model');assert.equal(saved.promptMode,'descriptive');assert.equal(saved.promptProjectContext,false);assert.equal(saved.skillMode,'off');assert.equal(saved.cues,'off');assert.equal(saved.reminders,'off');assert.equal(saved.ttsr,'off');assert.equal(saved.intentTracing,'off');assert.equal(saved.bashOutput,'raw');assert.equal(saved.autoPrune,'off');assert.equal(saved.meterStyle,'freehand');assert.equal(saved.editTiming,'cache-aware');assert.equal(saved.contextAccess,'both');assert.equal(saved.transcriptScope,'full');assert.equal(saved.meter,true);assert.equal(saved.compactionMode,'last-resort');assert.equal(saved.compactionReserve,90);assert.match(await h.run('status'),/ttsr=off; tracing=off; bashOutput=raw; autoPrune=off; meterStyle=freehand; editTiming=cache-aware/);await h.run('access file');assert(!h.selection.includes('freehand_context'));await h.run('access tool');assert(h.selection.includes('freehand_context'));});
 
 test('transcript location: a native adapter root is named as local:// and persists across shutdown',async t=>{
   const calls=[];
@@ -679,4 +716,92 @@ test('reminders command toggles a native todo.reminders override',async t=>{
   assert.match(await h.run('status'),/reminders=off/);
   assert.match(await h.run('reminders native'),/left on/);
   assert.equal(syncs.at(-1).reminders,'native');
+});
+
+test('transcript file: a rejection-like provider error reverts the adoption exactly',async t=>{
+  const h=await host(t,{native:true,config:{preset:'freehand'}});
+  await h.prep();
+  const {path:p}=JSON.parse(await h.run('transcript'));
+  const doc=JSON.parse(fs.readFileSync(p,'utf8'));
+  const target=doc.entries.find(e=>e.id==='a');
+  const original=target.text;
+  target.text='summary of A';
+  fs.writeFileSync(p,JSON.stringify(doc));
+  await h.prep();
+  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,1,'adoption journaled');
+  assert.match(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text,/summary of A/);
+  await h.events.turn_end({turnIndex:10,message:{role:'assistant',stopReason:'error',errorMessage:'400 Bad Request: invalid request: messages with role tool must be followed by tool_calls',usage:usage()},toolResults:[]},h.ctx);
+  const batches=h.branch.filter(e=>e.customType===BATCH_ENTRY);
+  assert.equal(batches.length,2,'one adoption plus one exact inverse');
+  assert.deepEqual(batches[1].data.edits,[{id:'a',replacement:null}]);
+  assert.equal(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text,original,'file restored');
+  h.events.turn_start({turnIndex:11},h.ctx);
+  const meter=await h.toolResult({toolName:'write'});
+  assert.match(meter.additionalContext,/transcript edit reverted: provider rejected the request \(HTTP 400\)/);
+});
+
+test('transcript file: unrelated provider failures never revert an adoption',async t=>{
+  for(const errorMessage of ['429 Too Many Requests: rate limit exceeded','503 Service Unavailable','fetch failed: ECONNRESET','The operation was aborted']){
+    const h=await host(t,{native:true,config:{preset:'freehand'}});
+    await h.prep();
+    const {path:p}=JSON.parse(await h.run('transcript'));
+    const doc=JSON.parse(fs.readFileSync(p,'utf8'));
+    doc.entries.find(e=>e.id==='a').text='summary of A';
+    fs.writeFileSync(p,JSON.stringify(doc));
+    await h.prep();
+    const before=h.branch.length;
+    await h.events.turn_end({turnIndex:10,message:{role:'assistant',stopReason:'error',errorMessage,usage:usage()},toolResults:[]},h.ctx);
+    const undone=h.branch.slice(before).filter(e=>e.customType===BATCH_ENTRY&&e.data?.edits?.some(edit=>edit.replacement===null));
+    assert.equal(undone.length,0,errorMessage);
+    const after=JSON.parse(fs.readFileSync(p,'utf8')).entries;
+    assert.match(after.find(e=>e.id==='a')?.text??`missing: ${after.map(e=>e.id).join(',')}`,/summary of A/,errorMessage);
+    await h.events.session_shutdown({},h.ctx);
+  }
+});
+
+test('transcript file: cache-aware timing defers a warm-cache break, leaves the file untouched, and applies after a model change',async t=>{
+  const h=await host(t,{native:true,config:{preset:'freehand',editTiming:'cache-aware'}});
+  for(let i=0;i<12;i++)h.branch.push({id:`big${i}`,type:'message',message:{role:'user',content:`big ${i} `+'z'.repeat(20000)}});
+  await h.prep();
+  const {path:p}=JSON.parse(await h.run('transcript'));
+  const doc=JSON.parse(fs.readFileSync(p,'utf8'));
+  doc.entries.find(e=>e.id==='a').text='summary of A';
+  fs.writeFileSync(p,JSON.stringify(doc));
+  const before=h.branch.filter(e=>e.customType===BATCH_ENTRY).length;
+  await h.prep();
+  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,before,'warm cache defers');
+  assert.match(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text,/summary of A/,'model content untouched');
+  h.events.turn_start({turnIndex:5},h.ctx);
+  const meter=await h.toolResult({toolName:'write'});
+  assert.match(meter.additionalContext,/transcript edit deferred \(cache, ~\d+ calls to break even\)/);
+  h.ctx.model={...model,id:'other'};
+  await h.prep();
+  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,before+1,'cold cache applies');
+  const applied=JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text;
+  assert.match(applied,/^\[FH a; recall\]\nsummary of A$/);
+});
+
+test('transcript file: cache-aware timing applies a warm-cache edit inside the last 8k tokens',async t=>{
+  const h=await host(t,{native:true,config:{preset:'freehand',editTiming:'cache-aware'}});
+  await h.prep();
+  const {path:p}=JSON.parse(await h.run('transcript'));
+  const doc=JSON.parse(fs.readFileSync(p,'utf8'));
+  doc.entries.find(e=>e.id==='c').text='summary of C';
+  fs.writeFileSync(p,JSON.stringify(doc));
+  await h.prep();
+  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,1);
+  assert.match(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='c').text,/^\[FH c; recall\]\nsummary of C$/);
+});
+
+test('transcript file: immediate timing applies the same warm-cache edit',async t=>{
+  const h=await host(t,{native:true,config:{preset:'freehand'}});
+  for(let i=0;i<12;i++)h.branch.push({id:`big${i}`,type:'message',message:{role:'user',content:`big ${i} `+'z'.repeat(20000)}});
+  await h.prep();
+  const {path:p}=JSON.parse(await h.run('transcript'));
+  const doc=JSON.parse(fs.readFileSync(p,'utf8'));
+  doc.entries.find(e=>e.id==='a').text='summary of A';
+  fs.writeFileSync(p,JSON.stringify(doc));
+  await h.prep();
+  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,1);
+  assert.match(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text,/^\[FH a; recall\]\nsummary of A$/);
 });
