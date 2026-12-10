@@ -1,5 +1,6 @@
 import {execFile} from "node:child_process";
 import {basename} from "node:path";
+import {schemaDescription} from "./setting-docs.ts";
 // V40: Native plugin configuration. OMP owns reading/merging/writing its settings.
 // This adapter only consumes allowlisted preference fields. Neither project settings
 // nor a preset can create an effort grant, an assistant grant, or a dynamic tool grant.
@@ -9,34 +10,34 @@ export const PLUGIN_NAME = "omp-freehand";
 export const RULE_PRESETS = ["stock","native","balanced","autonomous","raw","off","freehand","hybrid"] as const;
 export type RulePreset = typeof RULE_PRESETS[number];
 export const SETTINGS_SCHEMA = {
-  preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:"Autonomy preset; inherit keeps the saved profile, stock leaves OMP untouched. Per-agent and per-model presets go in agents and models. Presets never create grants. In Tern, open /freehand settings to choose and save a preset."},
-  promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:"Prompt style override. descriptive is the Freehand-style runtime description (no workflow rules). An explicit --system-prompt-template still takes precedence."},
-  promptProjectContext:{type:"boolean",default:true,description:"Descriptive mode only: keep the project/user context (AGENTS.md, project-context, user rules, workstation info) after the runtime description."},
-  toolProfile:{type:"enum",values:["inherit","native","hybrid","bash","off"],default:"inherit",description:"Native tool selection profile. Never widens a restricted or off profile; dynamic grants stay explicit."},
-  agents:{type:"string",default:"main",description:"Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer. Add =preset to give one its own preset, e.g. main=freehand,task=hybrid,scout=stock. Unlisted agents stay stock."},
-  models:{type:"string",default:"",description:"Per-model presets for agents Freehand applies to: comma-separated pattern=preset, matched against provider/model or the model id; * matches anything. Example: *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. A model rule beats the agent's preset; the first matching rule wins."},
-  skillMode:{type:"enum",values:["inherit","catalog","full","off"],default:"inherit",description:"Verified skill catalog (compact), full native skill descriptions, or off to omit skills from the descriptive prompt and disable OMP's prompt skill listing for the session (skill:// stays available)."},
-  memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:"Memory tool exposure in the hybrid profile only; the native memory backend is unchanged."},
-  cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:"off removes the appended Freehand policy line and advice text from pulses; the tool and data sources stay available."},
-  reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP todo reminders and mid-run todo nudges for this session; native leaves them on."},
-  ttsr:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off sets ttsr.enabled=false for this session (no Time-Traveling Stream Rules); native leaves OMP rules on."},
-  intentTracing:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP's per-call intent-tracing prompts (tools.intentTracing=false) for this session."},
-  bashOutput:{type:"enum",values:["inherit","native","raw"],default:"inherit",description:"raw disables the shell output minimizer and the per-line column cap for this session; native leaves both OMP settings on."},
-  autoPrune:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP's cache-aware stale-read supersede and useless-result pruning for this session; only the model prunes. Presets keep native."},
-  telemetry:{type:"enum",values:["inherit","manual","auto","adaptive","ui","meter"],default:"inherit",description:"auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request; meter: one neutral meter line per interval, no advice."},
-  meterStyle:{type:"enum",values:["inherit","freehand","percent"],default:"inherit",description:"Meter presentation: freehand selects the FreeHand-style meter; percent keeps the compact percent format."},
-  editTiming:{type:"enum",values:["inherit","immediate","cache-aware"],default:"inherit",description:"When saved context edits apply: immediate before the next request, or cache-aware at a cache-safe boundary."},
-  telemetryInterval:{type:"number",min:1,max:128,step:1,default:8,description:"Minimum completed turns between pulse or meter updates (1-128)."},
-  contextAccess:{type:"enum",values:["inherit","tool","file","both"],default:"inherit",description:"tool exposes freehand_context only; file exposes the editable transcript file only; both exposes both."},
-  transcriptScope:{type:"enum",values:["inherit","safe","full"],default:"inherit",description:"safe allows text edits, dropping whole tool-call/result groups, notes and images; full also allows reordering messages."},
-  contextEditing:{type:"enum",values:["inherit","enabled","paused"],default:"inherit",description:"enabled applies saved reversible overlays; paused bypasses them without deleting history."},
-  discovery:{type:"enum",values:["inherit","essential","discoverable"],default:"inherit",description:"Native tool presentation (essential top-level or discoverable). Restart OMP to apply."},
-  compaction:{type:"enum",values:["inherit","native","last-resort","freehand"],default:"inherit",description:"native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve; freehand sets a fixed threshold at contextWindow-16384 (falling back to last-resort when the window is unknown) and disables idle compaction. Manual /compact and overflow recovery stay native."},
-  compactionReserve:{type:"number",min:50,max:99,step:1,default:95,description:"Native compaction threshold percent used by last-resort mode (50-99)."},
-  statusIndicator:{type:"boolean",default:true,description:"Show the compact FH status in the OMP/Tern status bar (interactive UI only)."},
-  quietStartup:{type:"boolean",default:true,description:"Suppress the routine Freehand startup notification."},
-  promptCache:{type:"boolean",default:true,description:"Reuse exact verified prompt/skill projections within the session (local CPU only)."},
-  pressureThreshold:{type:"number",min:0,max:95,step:5,default:60,description:"Context percent where the pulse adds reclaimable tool-result hotspots. 0 disables the hint."},
+  preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:schemaDescription("preset")},
+  promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:schemaDescription("promptMode")},
+  promptProjectContext:{type:"boolean",default:true,description:schemaDescription("promptProjectContext")},
+  toolProfile:{type:"enum",values:["inherit","native","hybrid","bash","off"],default:"inherit",description:schemaDescription("toolProfile")},
+  agents:{type:"string",default:"main",description:schemaDescription("agents")},
+  models:{type:"string",default:"",description:schemaDescription("models")},
+  skillMode:{type:"enum",values:["inherit","catalog","full","off"],default:"inherit",description:schemaDescription("skillMode")},
+  memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:schemaDescription("memoryMode")},
+  cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:schemaDescription("cues")},
+  reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("reminders")},
+  ttsr:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("ttsr")},
+  intentTracing:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("intentTracing")},
+  bashOutput:{type:"enum",values:["inherit","native","raw"],default:"inherit",description:schemaDescription("bashOutput")},
+  autoPrune:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("autoPrune")},
+  telemetry:{type:"enum",values:["inherit","manual","auto","adaptive","ui","meter"],default:"inherit",description:schemaDescription("telemetry")},
+  meterStyle:{type:"enum",values:["inherit","freehand","percent"],default:"inherit",description:schemaDescription("meterStyle")},
+  editTiming:{type:"enum",values:["inherit","immediate","cache-aware"],default:"inherit",description:schemaDescription("editTiming")},
+  telemetryInterval:{type:"number",min:1,max:128,step:1,default:8,description:schemaDescription("telemetryInterval")},
+  contextAccess:{type:"enum",values:["inherit","tool","file","both"],default:"inherit",description:schemaDescription("contextAccess")},
+  transcriptScope:{type:"enum",values:["inherit","safe","full"],default:"inherit",description:schemaDescription("transcriptScope")},
+  contextEditing:{type:"enum",values:["inherit","enabled","paused"],default:"inherit",description:schemaDescription("contextEditing")},
+  discovery:{type:"enum",values:["inherit","essential","discoverable"],default:"inherit",description:schemaDescription("discovery")},
+  compaction:{type:"enum",values:["inherit","native","last-resort","freehand"],default:"inherit",description:schemaDescription("compaction")},
+  compactionReserve:{type:"number",min:50,max:99,step:1,default:95,description:schemaDescription("compactionReserve")},
+  statusIndicator:{type:"boolean",default:true,description:schemaDescription("statusIndicator")},
+  quietStartup:{type:"boolean",default:true,description:schemaDescription("quietStartup")},
+  promptCache:{type:"boolean",default:true,description:schemaDescription("promptCache")},
+  pressureThreshold:{type:"number",min:0,max:95,step:5,default:60,description:schemaDescription("pressureThreshold")},
 } as const;
 export type NativePreferences = Partial<{-readonly [K in keyof typeof SETTINGS_SCHEMA]:string|number|boolean}>;
 export type NativeSettingKey = keyof typeof SETTINGS_SCHEMA;

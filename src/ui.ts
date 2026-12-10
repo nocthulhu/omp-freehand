@@ -2,6 +2,7 @@ import {uiAvailable} from "./compat.ts";
 import {SETTINGS_SCHEMA,validateNativePreferences,PRESETS,resolveModeSettings,nativeTextError} from "./settings.ts";
 import type {NativePreferences,NativeSettingKey,NativeSettingValue,ModeSettingsBase} from "./settings.ts";
 import type {SavedProfile} from "./common.ts";
+import {SETTING_DOCS,settingHelp} from "./setting-docs.ts";
 export const UI_KEY="omp-freehand";
 export type ModelBindingAction="enable"|"remove"|"none";
 export type ModelBindingStore={model?:string|null;snapshot?:SavedProfile|null;read:()=>SavedProfile|null;write:(profile:SavedProfile|null)=>void|Promise<void>};
@@ -40,7 +41,7 @@ export async function choose(ctx:any,title:string,options:string[]):Promise<stri
 }
 const NATIVE_SETTING_KEYS=Object.keys(SETTINGS_SCHEMA) as NativeSettingKey[];
 const escapeHtml=(value:unknown)=>String(value??"").replace(/[&<>"']/g,ch=>ch==="&"?"&amp;":ch==="<"?"&lt;":ch===">"?"&gt;":ch==='"'?"&quot;":"&#39;");
-type NativeChoiceDisplay={readonly name:string;readonly description:string};
+type NativeChoiceDisplay={readonly name:string;readonly description:string;readonly detail:string};
 type NativeSettingDisplay={readonly label:string;readonly help:string;readonly choices?:Readonly<Record<string,NativeChoiceDisplay>>};
 type NativeSettingDisplayMap={
   readonly [K in NativeSettingKey]:{readonly label:string;readonly help:string}&(
@@ -53,252 +54,23 @@ type NativeSettingDisplayMap={
           :{readonly choices?:never}
   );
 };
-export const NATIVE_SETTING_DISPLAY={
-  preset:{
-    label:"Preset",
-    help:"Inherit keeps the saved profile; stock leaves OMP untouched. Agents and Models can give an agent or model its own preset. Presets never create grants.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the saved profile"},
-      native:{name:"Native",description:"Standard prompt and full skill list"},
-      stock:{name:"Stock OMP",description:"Freehand stays out: stock prompt, tools and settings"},
-      balanced:{name:"Balanced",description:"Compact prompt and native tools"},
-      freehand:{name:"Freehand",description:"Bash-only runtime description, transcript file, meter, no advice"},
-      hybrid:{name:"Hybrid",description:"Hybrid tools with runtime description, transcript file, meter"},
-      autonomous:{name:"Autonomous",description:"Freehand prompt with skill catalog"},
-      raw:{name:"Raw",description:"Raw prompt with skill catalog"},
-      off:{name:"Off",description:"Freehand loaded but its tools and overlays off"},
-    },
-  },
-  promptMode:{
-    label:"Prompt style",
-    help:"An explicit --system-prompt-template still takes precedence.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      normal:{name:"Normal",description:"Standard prompt with no fitting"},
-      minimal:{name:"Minimal",description:"Compact prompt with fewer instructions"},
-      descriptive:{name:"Descriptive",description:"Freehand runtime description; no workflow rules or reminders"},
-      freehand:{name:"Freehand",description:"Freehand prompt fitting"},
-      raw:{name:"Raw",description:"Unmodified prompt, no additions"},
-    },
-  },
-  toolProfile:{
-    label:"Tool access",
-    help:"Never widens a restricted or off profile; dynamic grants stay explicit.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Native tool set plus Freehand helpers"},
-      hybrid:{name:"Hybrid",description:"Core tools plus Freehand context tools"},
-      bash:{name:"Bash",description:"Bash plus Freehand context tools"},
-      off:{name:"Off",description:"Disable Freehand; native tools remain"},
-    },
-  },
-  agents:{
-    label:"Agents",
-    help:"Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer. Add =preset for an agent's own preset, e.g. main=freehand,task=hybrid,scout=stock. Unlisted agents stay stock.",
-  },
-  models:{
-    label:"Models",
-    help:"Per-model presets, comma-separated pattern=preset; * matches anything, matched against provider/model or the id. Example: *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. Beats the agent's preset; first match wins; empty = none.",
-  },
-  skillMode:{
-    label:"Skill list",
-    help:"Catalog is compact; full uses the native skill descriptions.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      catalog:{name:"Catalog",description:"Compact verified skill list"},
-      off:{name:"Off",description:"Omit skills from the descriptive prompt"},
-      full:{name:"Full",description:"Full native skill descriptions"},
-    },
-  },
-  memoryMode:{
-    label:"Memory tools",
-    help:"Hybrid profile only; the native memory backend is unchanged.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Native memory tools in hybrid mode"},
-      lean:{name:"Lean",description:"Lean memory tools in hybrid mode"},
-    },
-  },
-  telemetry:{
-    label:"Telemetry",
-    help:"UI only adds no model context.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      manual:{name:"Manual",description:"Pulse only on request"},
-      auto:{name:"Auto",description:"Periodic pulse after observed turns"},
-      adaptive:{name:"Adaptive",description:"Silent until pressure, bloat, or cold cache"},
-      ui:{name:"UI only",description:"Local widget only; adds no model context"},
-      meter:{name:"Meter",description:"One neutral meter line per interval; no advice"},
-    },
-  },
-  telemetryInterval:{
-    label:"Pulse interval",
-    help:"Minimum completed turns between pulse updates (1-128).",
-  },
-  promptProjectContext:{
-    label:"Project context",
-    help:"Descriptive mode only: keep AGENTS.md, project-context, user rules and workstation info.",
-    choices:{
-      "true":{name:"Keep",description:"Keep project/user context after the runtime description"},
-      "false":{name:"Omit",description:"Describe the runtime without project or user context blocks"},
-    },
-  },
-  cues:{
-    label:"Policy cues",
-    help:"Off removes the appended policy line and advice text from pulses; tool and data sources stay available.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      on:{name:"On",description:"Append the Freehand policy cue and advice text"},
-      off:{name:"Off",description:"No appended policy cue or advice text"},
-    },
-  },
-  reminders:{
-    label:"Todo reminders",
-    help:"Off disables OMP todo reminders and mid-run nudges for this session; native leaves them on.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Leave OMP todo reminders on"},
-      off:{name:"Off",description:"Disable todo reminders and mid-run nudges this session"},
-    },
-  },
-  ttsr:{
-    label:"TTSR",
-    help:"Off sets ttsr.enabled=false for this session; native leaves stream rules on.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Leave Time-Traveling Stream Rules on"},
-      off:{name:"Off",description:"Disable native TTSR interruptions this session"},
-    },
-  },
-  intentTracing:{
-    label:"Intent tracing",
-    help:"Off sets tools.intentTracing=false for this session.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Keep OMP's per-call intent prompt"},
-      off:{name:"Off",description:"Disable per-call intent tracing this session"},
-    },
-  },
-  bashOutput:{
-    label:"Bash output",
-    help:"Raw disables the shell minimizer and the per-line column cap for this session.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Keep OMP's minimizer and column cap"},
-      raw:{name:"Raw",description:"Return raw shell output; no minimizer or column cap"},
-    },
-  },
-  autoPrune:{
-    label:"Auto-prune",
-    help:"Native keeps OMP's cache-aware stale-read and useless-result pruning; off leaves pruning to the model.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Keep OMP's cache-aware pruning"},
-      off:{name:"Off",description:"Disable read-supersede and useless-result pruning"},
-    },
-  },
-  meterStyle:{
-    label:"Meter style",
-    help:"Freehand selects the FreeHand-style meter; percent keeps the compact percent format.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      freehand:{name:"Freehand",description:"Use the FreeHand-style meter"},
-      percent:{name:"Percent",description:"Keep the compact percent meter format"},
-    },
-  },
-  editTiming:{
-    label:"Edit timing",
-    help:"Immediate applies saved edits before the next request; cache-aware defers them to a cache-safe boundary.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      immediate:{name:"Immediate",description:"Apply saved edits before the next request"},
-      "cache-aware":{name:"Cache-aware",description:"Apply saved edits at a cache-safe boundary"},
-    },
-  },
-  contextAccess:{
-    label:"Context access",
-    help:"Choose which Freehand surface is exposed; other native tools are unchanged.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      tool:{name:"Tool",description:"Expose freehand_context only"},
-      file:{name:"Transcript file",description:"Expose the editable transcript file only"},
-      both:{name:"Tool + file",description:"Expose freehand_context and the transcript file"},
-    },
-  },
-  transcriptScope:{
-    label:"Transcript scope",
-    help:"Safe keeps message order; full also allows reordering.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      safe:{name:"Safe",description:"Edit text, drop whole tool-call groups, add notes/images"},
-      full:{name:"Full",description:"Safe edits plus message reordering"},
-    },
-  },
-  compaction:{
-    label:"Compaction",
-    help:"Native leaves compaction policy untouched; freehand uses window-16384; last-resort uses the reserve.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"No forced early compaction"},
-      "last-resort":{name:"Last resort",description:"Early compaction at/above the reserve"},
-      freehand:{name:"FreeHand",description:"Fixed threshold at contextWindow-16384"},
-    },
-  },
-  compactionReserve:{
-    label:"Last-resort reserve",
-    help:"Context percent at/above which last-resort compaction may be requested (50-99).",
-  },
-  contextEditing:{
-    label:"Context edits",
-    help:"Paused bypasses overlays without deleting history.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      enabled:{name:"Enabled",description:"Apply saved reversible overlays"},
-      paused:{name:"Paused",description:"Bypass overlays; keep history"},
-    },
-  },
-  discovery:{
-    label:"Tool discovery",
-    help:"Restart OMP to apply.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      essential:{name:"Essential",description:"Essential tools at top level"},
-      discoverable:{name:"Discoverable",description:"Other tools discoverable on demand"},
-    },
-  },
-  statusIndicator:{
-    label:"Status bar",
-    help:"Interactive UI only.",
-    choices:{
-      "true":{name:"On",description:"Show compact FH status in the status bar"},
-      "false":{name:"Off",description:"Hide compact FH status"},
-    },
-  },
-  quietStartup:{
-    label:"Quiet startup",
-    help:"Suppress the routine Freehand startup notification.",
-    choices:{
-      "true":{name:"On",description:"Suppress the routine startup notice"},
-      "false":{name:"Off",description:"Show the routine startup notice"},
-    },
-  },
-  promptCache:{
-    label:"Prompt cache",
-    help:"Reuse exact verified prompt/skill projections within the session (local CPU only).",
-    choices:{
-      "true":{name:"On",description:"Reuse exact verified projections (local CPU only)"},
-      "false":{name:"Off",description:"Rebuild instead of reusing cached projections"},
-    },
-  },
-  pressureThreshold:{
-    label:"Pressure threshold",
-    help:"Context percent for reclaimable tool-result hotspots; 0 disables only the pressure trigger, not bloat or cold-cache triggers.",
-  },
-} as const satisfies NativeSettingDisplayMap;
+export const NATIVE_SETTING_DISPLAY=SETTING_DOCS satisfies NativeSettingDisplayMap;
 function nativeChoiceLabel(key:NativeSettingKey,value:NativeSettingValue,withDescription=true):string{
   const choice=(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).choices?.[String(value)];
-  if(!choice)return typeof value==="boolean"?(value?"On":"Off"):String(value);
+  if(!choice)return typeof value==="boolean"?(value?"On":"Off"):String(value)||"(empty)";
   return withDescription&&choice.description?`${choice.name} — ${choice.description}`:choice.name;
+}
+// What a new value changes: the choice's detail, or the setting's help for text and numbers.
+function nativeChangeDetail(key:NativeSettingKey,value:NativeSettingValue):string{
+  const display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay;
+  return display.choices?.[String(value)]?.detail??display.help;
+}
+// Picker rows "value — short description", mapped back to the value.
+async function chooseDescribed(ctx:any,title:string,key:NativeSettingKey,values:readonly string[]):Promise<string|undefined>{
+  const choices=(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).choices;
+  const rows=values.map(value=>({value,label:choices?.[value]?.description?`${value} — ${choices[value].description}`:value}));
+  const picked=await choose(ctx,title,rows.map(row=>row.label));
+  return rows.find(row=>row.label===picked)?.value;
 }
 function effectiveNativeSettings(preferences:NativePreferences):Record<NativeSettingKey,NativeSettingValue>{
   const validated=validateNativePreferences(preferences??{}).preferences;
@@ -367,28 +139,30 @@ export function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingV
   const rows=NATIVE_SETTING_KEYS.map(key=>{
     const field=SETTINGS_SCHEMA[key],display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay,id=`omp-freehand-${key}`,current=values[key]??SETTINGS_SCHEMA[key].default;
     const label=`<label for="${id}">${escapeHtml(display.label)}</label>`;
-    const help=display.help?`<small>${escapeHtml(display.help)}</small>`:"";
+    // The setting's purpose, then what each choice changes.
+    const choices=display.choices?`<ul>${Object.values(display.choices).map(choice=>`<li><strong>${escapeHtml(choice.name)}</strong>: ${escapeHtml(choice.detail)}</li>`).join("")}</ul>`:"";
+    const help=`<small>${escapeHtml(display.help)}</small>${choices}`;
     if(field.type==="enum"){
       const options=field.values.map(value=>`<option value="${escapeHtml(value)}"${value===current?" selected":""}>${escapeHtml(nativeChoiceLabel(key,value))}</option>`).join("");
-      return `<p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select>${help}</p>`;
+      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
     }
     if(field.type==="boolean"){
       const selected=current===true?"true":"false";
       const options=["true","false"].map(value=>`<option value="${value}"${value===selected?" selected":""}>${escapeHtml(nativeChoiceLabel(key,value==="true"))}</option>`).join("");
-      return `<p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select>${help}</p>`;
+      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
     }
     if(field.type==="string"){
-      return `<p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${key==="agents"?" required":""}>${help}</p>`;
+      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${key==="agents"?" required":""}></p>${help}</fieldset>`;
     }
-    return `<p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="1" required>${help}</p>`;
+    return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;
   });
   const modelSection=models?modelBindingSection(models.model,models.saved):"";
-  return `<form><h2>Freehand plugin settings</h2><p>Click a choice directly, or click +N to show the rest. Submit to review your changes before saving.</p>${rows.join("")}${modelSection}</form>`;
+  return `<form><h2>Freehand plugin settings</h2><p>Each setting lists what every choice changes. Inherit uses the preset or your saved profile. Settings saved here apply to new sessions and to this one after reload; /freehand configure changes only this session. Submit to review your changes before saving.</p>${rows.join("")}${modelSection}</form>`;
 }
 export type NativeSettingChange={key:NativeSettingKey;value:NativeSettingValue};
 export function formatNativeSettingsReview(preferences:NativePreferences,changes:readonly NativeSettingChange[]):string{
   const current=effectiveNativeSettings(preferences);
-  return changes.map(({key,value})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label}: ${nativeChoiceLabel(key,current[key],false)} → ${nativeChoiceLabel(key,value,false)}`).join("\n");
+  return changes.map(({key,value})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label}: ${nativeChoiceLabel(key,current[key],false)} → ${nativeChoiceLabel(key,value,false)}\n  ${nativeChangeDetail(key,value)}`).join("\n");
 }
 export async function editNativeSettings(ctx:any,preferences:NativePreferences,models?:ModelBindingStore):Promise<NativeSettingChange[]>{
   if(typeof ctx?.ui?.formDialog!=="function"){
@@ -436,13 +210,14 @@ async function chooseNativeSetting(ctx:any,preferences:NativePreferences):Promis
   const selected=await choose(ctx,"Freehand plugin settings",rows.map(row=>row.label));
   const row=selected===undefined?undefined:rows.find(item=>item.label===selected);
   if(!row)return undefined;
-  const key=row.key,field=SETTINGS_SCHEMA[key],current=prefs[key]??field.default,title=`Freehand · ${key}`;
+  const key=row.key,field=SETTINGS_SCHEMA[key],current=prefs[key]??field.default;
+  const display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay,title=`Freehand · ${display.label} — ${display.help}`;
   if(field.type==="enum"){
-    const value=await choose(ctx,title,[...field.values]);
+    const value=await chooseDescribed(ctx,title,key,field.values);
     return value===undefined||value===current?undefined:{key,value};
   }
   if(field.type==="boolean"){
-    const pick=await choose(ctx,title,["true","false"]);
+    const pick=await chooseDescribed(ctx,title,key,["true","false"]);
     if(pick===undefined)return undefined;
     const value=pick==="true";
     return value===current?undefined:{key,value};

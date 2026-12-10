@@ -45,6 +45,8 @@ Restart OMP or use `/freehand settings reload`. Discovery changes require restar
 
 If neither native reader is available, V40 falls back to legacy profile/session controls; native settings may still be listed but cannot be applied through Freehand. Check `/freehand doctor`. The settings snapshot is not live-polled.
 
+Every setting is explained where you change it. `/freehand settings` shows what each setting does and what every choice changes, the confirmation lists the effect of each change before saving, and `/freehand configure` and `/freehand preset` show a short description beside every value. `omp plugin config list omp-freehand` prints the same full text. The table below is a summary.
+
 | Preference | Default | Purpose |
 |---|---|---|
 | preset | inherit | Preserve V36 saved preferences. stock / native / balanced / autonomous / raw / freehand / hybrid / off are explicit presets; `stock` keeps Freehand out of the session entirely. |

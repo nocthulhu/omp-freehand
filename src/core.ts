@@ -20,6 +20,8 @@ import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, 
 import type { TranscriptBuildCache, TranscriptDoc, TranscriptJournalEntry } from "./transcript.ts";
 import type { DescriptiveReport } from "./prompt.ts";
 import { readInterventionSettings } from "./interventions.ts";
+import { SETTING_DOCS } from "./setting-docs.ts";
+import type { DocumentedSetting, SettingDoc } from "./setting-docs.ts";
 import { createNativeAdapter, sessionFileName } from "./native.ts";
 import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "./native.ts";
 // OMP's own APIs, passed in by the plugin entry (index.ts) through static
@@ -1246,10 +1248,16 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const id=ctx?.sessionManager?.getSessionId?.();
     if(!id)return notifyUI(ctx,"Session identity unavailable; preset unchanged.","warning");
     const options_=["auto",...RULE_PRESETS];
-    const name=cmd==="preset"?await choose(ctx,`Session preset (now ${s?.preset??"stock"}${sessionPresets.has(id)?", set for this session":""})`,options_):cmd.slice(7).trim();
+    let name:string|undefined;
+    if(cmd==="preset"){
+      const rows=options_.map(value=>({value,label:`${value} — ${value==="auto"?"Follow the Agents and Models rules":SETTING_DOCS.preset.choices[value as RulePreset].description}`}));
+      const picked=await choose(ctx,`Session preset (now ${s?.preset??"stock"}${sessionPresets.has(id)?", set for this session":""})`,rows.map(row=>row.label));
+      name=rows.find(row=>row.label===picked)?.value;
+    } else name=cmd.slice(7).trim();
     if(!name)return;
     if(!options_.includes(name))return notifyUI(ctx,`Presets: ${options_.join(" | ")}. auto follows the agents/models rules. Session only; no new grants.`,"info");
-    if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",name==="stock"?"Run this session as stock OMP? Freehand restores the native tools, prompt and settings.":`Apply ${name} to this session? No new permissions. Save it in /freehand settings to keep it.`))return;
+    const detail=name==="auto"?"Return to the preset chosen by the Agents and Models rules.":SETTING_DOCS.preset.choices[name as RulePreset].detail;
+    if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",`Apply ${name} to this session only?\n\n${detail}\n\nNo new permissions. Save it in /freehand settings to keep it.`))return;
     if(name==="auto")sessionPresets.delete(id); else sessionPresets.set(id,name as RulePreset);
     rulesEpoch++;
     try {
@@ -1328,9 +1336,13 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       if(cmd==="preset"||cmd.startsWith("preset "))return handlePresetCommand(cmd,ctx,s);
       if(cmd==="configure"){
         const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Meter style","Edit timing","Cues","Reminders","TTSR","Intent tracing","Bash output","Auto-prune","Compaction","Effort grant","Context editing","Status indicator"]);
-        if(!category)return;
-        const choices:Record<string,{prefix:string;values:string[]}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"]},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"]},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"]},"Context access":{prefix:"access",values:["tool","file","both"]},"Transcript scope":{prefix:"transcript",values:["safe","full"]},"Skill exposure":{prefix:"skills",values:["catalog","full","off"]},"Memory exposure":{prefix:"memory",values:["native","lean"]},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"]},"Meter style":{prefix:"meterStyle",values:["freehand","percent"]},"Edit timing":{prefix:"editTiming",values:["immediate","cache-aware"]},"Cues":{prefix:"cues",values:["on","off"]},"Reminders":{prefix:"reminders",values:["native","off"]},"TTSR":{prefix:"ttsr",values:["native","off"]},"Intent tracing":{prefix:"intentTracing",values:["native","off"]},"Bash output":{prefix:"bashOutput",values:["native","raw"]},"Auto-prune":{prefix:"autoPrune",values:["native","off"]},"Compaction":{prefix:"compaction",values:["native","last-resort","freehand"]},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"]},"Status indicator":{prefix:"statusbar",values:["on","off"]}};
-        const row=choices[category],value=await choose(ctx,category,row.values);if(!value)return;
+        const choices:Record<string,{prefix:string;values:string[];doc?:DocumentedSetting;docValue?:Record<string,string>}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"],doc:"promptMode"},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"],doc:"promptProjectContext",docValue:{on:"true",off:"false"}},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"],doc:"toolProfile"},"Context access":{prefix:"access",values:["tool","file","both"],doc:"contextAccess"},"Transcript scope":{prefix:"transcript",values:["safe","full"],doc:"transcriptScope"},"Skill exposure":{prefix:"skills",values:["catalog","full","off"],doc:"skillMode"},"Memory exposure":{prefix:"memory",values:["native","lean"],doc:"memoryMode"},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"],doc:"telemetry"},"Meter style":{prefix:"meterStyle",values:["freehand","percent"],doc:"meterStyle"},"Edit timing":{prefix:"editTiming",values:["immediate","cache-aware"],doc:"editTiming"},"Cues":{prefix:"cues",values:["on","off"],doc:"cues"},"Reminders":{prefix:"reminders",values:["native","off"],doc:"reminders"},"TTSR":{prefix:"ttsr",values:["native","off"],doc:"ttsr"},"Intent tracing":{prefix:"intentTracing",values:["native","off"],doc:"intentTracing"},"Bash output":{prefix:"bashOutput",values:["native","raw"],doc:"bashOutput"},"Auto-prune":{prefix:"autoPrune",values:["native","off"],doc:"autoPrune"},"Compaction":{prefix:"compaction",values:["native","last-resort","freehand"],doc:"compaction"},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"],doc:"contextEditing",docValue:{pause:"paused",resume:"enabled"}},"Status indicator":{prefix:"statusbar",values:["on","off"],doc:"statusIndicator",docValue:{on:"true",off:"false"}}};
+        const row=choices[category];
+        // "value — what it does", from the same text as /freehand settings.
+        const docChoices:Record<string,{description:string}>|undefined=row.doc?(SETTING_DOCS[row.doc] as SettingDoc).choices:undefined;
+        const labels=row.values.map(value=>{const choice=docChoices?.[row.docValue?.[value]??value];return {value,label:choice?`${value} — ${choice.description}`:value};});
+        const picked=await choose(ctx,row.doc?`${category} — ${SETTING_DOCS[row.doc].help}`:category,labels.map(item=>item.label));
+        const value=labels.find(item=>item.label===picked)?.value;if(!value)return;
         if(category==="Effort grant"&&value!=="off"&&!await confirmUI(ctx,"Grant reasoning control",`Allow this exact model (${modelKey(ctx)??"unknown"}) to change session effort up to ${value}? This is not a spending limit.`))return;
         if(category==="Tool profile"&&!await confirmUI(ctx,"Change tool profile",`Apply ${value} to the current native selection? OMP permissions still apply.`))return;
         return handleCommand(`${row.prefix} ${value}`,ctx);

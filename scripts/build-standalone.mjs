@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 // Dependency order: every module's top-level declarations precede its users.
-const modules=['settings','compat','perf','ui','common','context','transcript','resources','capabilities','prompt','interventions','native','core'];
+const modules=['setting-docs','settings','compat','perf','ui','common','context','transcript','resources','capabilities','prompt','interventions','native','core'];
 const sources=modules.map(name=>({name,source:fs.readFileSync(path.join(root,'src',`${name}.ts`),'utf8')}));
 // The bundle strips each module's static imports, so re-declare the node:
 // builtins they use in one shared preamble. Derive them from the sources so a

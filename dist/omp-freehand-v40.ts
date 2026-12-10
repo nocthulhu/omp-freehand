@@ -4,6 +4,277 @@ import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID, Hash } from "node:crypto";
 import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync, chmodSync, rmSync } from "node:fs";
 
+// ---- setting-docs.ts ----
+// User-facing documentation for every plugin setting: the settings form, the
+// fallback picker, and the manifest descriptions (`omp plugin config list`)
+// are all generated from this table. `description` is the short option label;
+// `detail` says exactly what the choice changes.
+type ChoiceDoc = {readonly name:string;readonly description:string;readonly detail:string};
+type SettingDoc = {readonly label:string;readonly help:string;readonly choices?:Readonly<Record<string,ChoiceDoc>>};
+
+const inherit = (fallback:string):ChoiceDoc => ({
+  name:"Inherit",
+  description:"Use the preset or saved profile",
+  detail:`Use the value from the active preset or your saved Freehand profile; with neither, ${fallback}.`,
+});
+
+const SETTING_DOCS = {
+  preset:{
+    label:"Preset",
+    help:"A bundle of the settings below, applied to every agent Freehand runs in. Settings you set explicitly still override the preset. Agents and Models can give one agent or model its own preset; /freehand preset changes only the current session. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions.",
+    choices:{
+      inherit:{name:"Inherit",description:"Keep the saved profile",detail:"No preset: use your saved Freehand profile (/freehand profile save) and the individual settings below; with no saved profile, Freehand adds its freehand_context tool and leaves the stock prompt alone."},
+      stock:{name:"Stock OMP",description:"Freehand stays out completely",detail:"Freehand does nothing in the session: no freehand_context tool, no prompt changes, no meter or pulses, and no OMP setting overrides. The same as running without the plugin."},
+      native:{name:"Native",description:"Stock prompt plus the context tool",detail:"Stock OMP prompt and full skill list, plus the freehand_context tool for inspecting and trimming context. Pulses only when you ask (/freehand pulse)."},
+      balanced:{name:"Balanced",description:"Slightly shorter prompt, periodic pulse",detail:"Minimal prompt style (one stock tactics paragraph replaced), compact skill catalog, all native tools plus freehand_context, and a short resource pulse in the model's context every 8 turns."},
+      autonomous:{name:"Autonomous",description:"Neutral workflow rules, periodic pulse",detail:"Freehand prompt style (recognized stock workflow rules replaced with short neutral ones; project rules kept), compact skill catalog, all native tools plus freehand_context, and a periodic pulse."},
+      raw:{name:"Raw",description:"Fewest stock rules (experimental)",detail:"Like Autonomous, but the raw prompt style also shortens more stock policy lines. Experimental."},
+      off:{name:"Off",description:"Loaded but inactive this session",detail:"Freehand stays loaded but inactive: native tools, stock prompt, no overrides. Unlike Stock OMP, /freehand commands in the session still work, so you can switch it back on."},
+      freehand:{name:"Freehand",description:"FreeHand paper setup: bash and an editable transcript",detail:"The FreeHand paper setup. Only bash, wait and yield. OMP's prompt is replaced by a ~200-word runtime description (project context and skill catalog kept). The conversation is an editable transcript file. A neutral meter line each turn, no Freehand advice. Compaction only near the window limit (window minus 16,384 tokens). Todo reminders, TTSR and intent tracing off; raw bash output."},
+      hybrid:{name:"Hybrid",description:"Freehand with core tools and the context tool",detail:"Same as Freehand, but keeps the core tools (bash, read, grep, write, task, …) and the memory tools, and offers both the freehand_context tool and the transcript file."},
+    },
+  },
+  agents:{
+    label:"Agents",
+    help:"Which agents Freehand runs in, comma-separated: main (your session), all (every subagent), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own preset, e.g. main=freehand,task=hybrid,scout=stock; a subagent without its own preset uses all=…, then the global Preset. /freehand agents overrides this until OMP restarts.",
+  },
+  models:{
+    label:"Models",
+    help:"Presets by model, comma-separated pattern=preset, e.g. *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. A pattern matches the whole provider/model or the model id alone, case-insensitive; * matches anything. The first matching rule wins and beats the agent's preset, but never brings in an agent that Agents leaves out. Switching models re-applies the rules at the next prompt. Empty means no model rules.",
+  },
+  promptMode:{
+    label:"Prompt style",
+    help:"How Freehand changes OMP's system prompt. Every style except Descriptive edits only exactly recognized stock text and leaves the prompt unchanged if OMP's wording differs. An explicit --system-prompt-template always wins.",
+    choices:{
+      inherit:inherit("Normal"),
+      normal:{name:"Normal",description:"Stock OMP prompt",detail:"OMP's system prompt, unchanged."},
+      minimal:{name:"Minimal",description:"One tactics paragraph replaced",detail:"Replaces OMP's General tactics paragraph (batching, direct entry, single-pass edits) with one neutral sentence; everything else stays stock."},
+      freehand:{name:"Freehand",description:"Neutral workflow rules",detail:"Minimal, plus recognized stock workflow rules (exploration, delegation, verification, delivery) replaced with short neutral versions. Unknown lines, tool docs and project rules are kept."},
+      raw:{name:"Raw",description:"Fewest stock rules (experimental)",detail:"Freehand, plus more stock policy lines shortened. Experimental."},
+      descriptive:{name:"Descriptive",description:"Short runtime description replaces the prompt",detail:"Replaces OMP's whole harness prompt with a ~200-word description of the runtime (tools, transcript file, meter), with no workflow rules or reminders. Project context and skills follow unless switched off. Applied as a session-only prompt template for the current model."},
+    },
+  },
+  promptProjectContext:{
+    label:"Project context",
+    help:"Descriptive prompt style only: whether your AGENTS.md, project context, user rules and workstation info stay in the prompt after the runtime description.",
+    choices:{
+      "true":{name:"Keep",description:"Keep project and user context",detail:"The runtime description is followed by your project and user context, as in the stock prompt."},
+      "false":{name:"Omit",description:"Runtime description only",detail:"Only the runtime description (and the skill list, if on); project rules and user instructions are left out."},
+    },
+  },
+  toolProfile:{
+    label:"Tool access",
+    help:"Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Explicit extra-tool grants (/freehand dynamic) are separate.",
+    choices:{
+      inherit:inherit("Native"),
+      native:{name:"Native",description:"All OMP tools plus freehand_context",detail:"Every tool OMP enabled, plus freehand_context."},
+      hybrid:{name:"Hybrid",description:"Core tools plus freehand_context",detail:"Only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind (plus memory tools if Memory tools is Native), plus freehand_context."},
+      bash:{name:"Bash",description:"Bash only",detail:"Only bash, wait and yield, plus freehand_context unless Context access is Transcript file."},
+      off:{name:"Off",description:"Freehand inactive; native tools",detail:"Native tools only, and Freehand's prompt changes and overrides are off for the session."},
+    },
+  },
+  memoryMode:{
+    label:"Memory tools",
+    help:"Hybrid tool access only: whether the memory tools stay. Stored memories and OMP's memory settings are unchanged.",
+    choices:{
+      inherit:inherit("Lean"),
+      native:{name:"Native",description:"Keep memory tools",detail:"Keeps recall, retain, reflect, memory_edit, learn and manage_skill in the hybrid tool set."},
+      lean:{name:"Lean",description:"Drop memory tools",detail:"Removes those memory tools from the hybrid tool set."},
+    },
+  },
+  skillMode:{
+    label:"Skill list",
+    help:"How skills appear in the system prompt. Skills stay loadable through skill:// in every mode.",
+    choices:{
+      inherit:inherit("Full"),
+      catalog:{name:"Catalog",description:"One line per skill",detail:"The prompt's skill section is replaced by a compact name: description list, checked against OMP's skill registry; left unchanged if they disagree."},
+      full:{name:"Full",description:"OMP's skill section",detail:"OMP's skill section, unchanged."},
+      off:{name:"Off",description:"No skill list",detail:"Sets OMP's skillful=false for the session, so no skill list is in the prompt."},
+    },
+  },
+  telemetry:{
+    label:"Telemetry",
+    help:"What resource information Freehand shows the model or you. Pulses report context size, recorded cost, cache share and reclaimable tool output; numbers OMP has not reported are shown as unknown, never zero.",
+    choices:{
+      inherit:inherit("Manual"),
+      manual:{name:"Manual",description:"Only on request",detail:"Adds nothing to the model's context; use /freehand pulse or freehand_context action=pulse."},
+      auto:{name:"Auto",description:"Pulse every few turns",detail:"Adds a short [FH pulse] line to the model's context every Pulse interval turns."},
+      adaptive:{name:"Adaptive",description:"Pulse only when it matters",detail:"Adds a pulse only when context passes Pressure threshold, large tool outputs accumulate, or the cache went cold after a model switch."},
+      ui:{name:"UI only",description:"Widget for you, nothing for the model",detail:"Shows the pulse in a local widget; the model sees nothing."},
+      meter:{name:"Meter",description:"Neutral meter line, no advice",detail:"Attaches a neutral meter line (no advice) to tool results every Pulse interval turns, as in the FreeHand paper; a final reply's line arrives with your next prompt. Format: Meter style."},
+    },
+  },
+  telemetryInterval:{
+    label:"Pulse interval",
+    help:"Completed turns between automatic pulses or meter lines, 1-128 (1 = every turn). If unset, a meter shows every turn and pulses every 8 turns.",
+  },
+  meterStyle:{
+    label:"Meter style",
+    help:"The meter line's format. Only used when Telemetry is Meter; both show the same numbers.",
+    choices:{
+      inherit:inherit("Percent"),
+      freehand:{name:"Freehand",description:"FreeHand's status line",detail:"[harness] turn 12 | context 84,000 / 1,000,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | $0.84 | 6.2 min elapsed. Turns count up from 1 across the session; context is the last request's input."},
+      percent:{name:"Percent",description:"Compact line with context percent",detail:"[meter] turn 12 | ctx 84k/1M (8.4%) | tok … cached …% | $0.84 | elapsed."},
+    },
+  },
+  cues:{
+    label:"Policy cues",
+    help:"Whether Freehand adds its own guidance. Tools and data stay available either way.",
+    choices:{
+      inherit:inherit("On"),
+      on:{name:"On",description:"Add Freehand guidance",detail:"Appends a short paragraph to the system prompt each request explaining the freehand_context actions, and pulses include suggestions (which results look reclaimable)."},
+      off:{name:"Off",description:"Data only",detail:"No guidance paragraph; automatic pulses become plain meter lines with numbers only, and adaptive pulses stop."},
+    },
+  },
+  contextAccess:{
+    label:"Context access",
+    help:"How the model can edit its own context. Edits never delete history: they are saved as reversible overlays applied to what the model is sent.",
+    choices:{
+      inherit:inherit("Tool"),
+      tool:{name:"Tool",description:"freehand_context tool",detail:"The model trims context with the freehand_context tool (inspect, drop, shorten, recall, restore)."},
+      file:{name:"Transcript file",description:"Editable transcript file only",detail:"No freehand_context tool. Each turn the conversation is written to local://freehand-transcript.json; the model edits it with its normal file tools and Freehand applies the edits before the next request (FreeHand paper)."},
+      both:{name:"Tool + file",description:"Tool and transcript file",detail:"Both the freehand_context tool and the transcript file."},
+    },
+  },
+  transcriptScope:{
+    label:"Transcript scope",
+    help:"What the model may change in the transcript file. Real messages are never reordered, and ids and roles cannot change.",
+    choices:{
+      inherit:inherit("Safe"),
+      safe:{name:"Safe",description:"Tool results and notes",detail:"Shorten or drop tool results, omit whole tool-call groups, and add, edit or delete notes. Your messages and the model's text are read-only."},
+      full:{name:"Full",description:"Also user and assistant text",detail:"Everything in Safe, plus shortening user and assistant text and moving notes."},
+    },
+  },
+  editTiming:{
+    label:"Edit timing",
+    help:"When the model's transcript-file edits reach the model. An edit changes history from that point on, so the provider's prompt cache is rebuilt from there.",
+    choices:{
+      inherit:inherit("Immediate"),
+      immediate:{name:"Immediate",description:"Apply at the next request",detail:"Every edit applies at the next request, as in FreeHand."},
+      "cache-aware":{name:"Cache-aware",description:"Hold edits that cost more than they save",detail:"While the cache is warm (same model, last request under 5 minutes ago), an edit is held unless it touches only the last ~8k tokens or the tokens it removes pay back the cache rebuild within 10 requests. Held edits apply once the cache goes cold or they pay off."},
+    },
+  },
+  contextEditing:{
+    label:"Context edits",
+    help:"Whether saved context edits (drops, shortenings, transcript edits) are applied to what the model is sent.",
+    choices:{
+      inherit:inherit("Enabled"),
+      enabled:{name:"Enabled",description:"Apply saved edits",detail:"Saved edits are applied."},
+      paused:{name:"Paused",description:"Send original history",detail:"The model sees the original history; edits stay saved and apply again when re-enabled (/freehand edits resume)."},
+    },
+  },
+  compaction:{
+    label:"Compaction",
+    help:"When OMP summarizes old history to free context. Freehand changes OMP's compaction settings for the session only; manual /compact and overflow recovery always work.",
+    choices:{
+      inherit:inherit("Native"),
+      native:{name:"Native",description:"OMP's compaction settings",detail:"OMP's own compaction settings, unchanged."},
+      "last-resort":{name:"Last resort",description:"Compact only near full",detail:"Sets compaction.thresholdPercent to Last-resort reserve (default 95%), turns off idle compaction and per-model thresholds, and pins cache warming to keepalive so a long tool call cannot trigger compaction."},
+      freehand:{name:"FreeHand",description:"Compact at window minus 16,384 tokens",detail:"Sets compaction.thresholdTokens to the model's context window minus 16,384 (983,616 for a 1,000,000-token window), recalculated when you switch models; like Last resort, it also turns off idle compaction and per-model thresholds and pins cache warming to keepalive. Falls back to Last resort if the window is unknown."},
+    },
+  },
+  compactionReserve:{
+    label:"Last-resort reserve",
+    help:"Context percent at which Last resort compaction triggers, 50-99. Also used when FreeHand compaction cannot read the window.",
+  },
+  reminders:{
+    label:"Todo reminders",
+    help:"OMP's todo reminders and mid-run nudges, which add messages telling the model to update or finish its todo list.",
+    choices:{
+      inherit:inherit("Native"),
+      native:{name:"Native",description:"As OMP is configured",detail:"Leaves both settings as OMP has them."},
+      off:{name:"Off",description:"No reminders or nudges",detail:"Sets todo.reminders=false and todo.midRunNudges=off for the session."},
+    },
+  },
+  ttsr:{
+    label:"TTSR",
+    help:"Time-Traveling Stream Rules: OMP watches the model's output and interrupts it with a rule reminder when it matches a rule.",
+    choices:{
+      inherit:inherit("Native"),
+      native:{name:"Native",description:"As OMP is configured",detail:"Leaves stream rules as OMP has them."},
+      off:{name:"Off",description:"No stream-rule interruptions",detail:"Sets ttsr.enabled=false for the session."},
+    },
+  },
+  intentTracing:{
+    label:"Intent tracing",
+    help:"OMP asks the model for a short intent label with every tool call.",
+    choices:{
+      inherit:inherit("Native"),
+      native:{name:"Native",description:"As OMP is configured",detail:"Leaves intent tracing as OMP has it."},
+      off:{name:"Off",description:"No intent labels",detail:"Sets tools.intentTracing=false for the session; tool calls no longer carry the label."},
+    },
+  },
+  bashOutput:{
+    label:"Bash output",
+    help:"How shell command output reaches the model: through OMP's output minimizer and line-width cap, or exactly as printed.",
+    choices:{
+      inherit:inherit("Native"),
+      native:{name:"Native",description:"OMP's minimizer and line cap",detail:"OMP's shell minimizer may rewrite noisy commands to condense their output, and long lines are cut at OMP's column limit."},
+      raw:{name:"Raw",description:"Output as printed",detail:"Sets shellMinimizer.enabled=false and tools.outputMaxColumns=0 for the session: commands run as written and lines are not cut. OMP's overall output size limits still apply."},
+    },
+  },
+  autoPrune:{
+    label:"Auto-prune",
+    help:"OMP's automatic removal of stale tool output, done at cache-safe points.",
+    choices:{
+      inherit:inherit("Native"),
+      native:{name:"Native",description:"OMP prunes stale output",detail:"OMP drops older reads of a file once it is read again and drops useless tool results."},
+      off:{name:"Off",description:"Only the model prunes",detail:"Sets compaction.supersedeReads=false and compaction.dropUseless=false for the session; context shrinks only through the model's own edits or compaction."},
+    },
+  },
+  discovery:{
+    label:"Tool discovery",
+    help:"How freehand_context is offered to the model. Takes effect after restarting OMP.",
+    choices:{
+      inherit:inherit("Essential"),
+      essential:{name:"Essential",description:"Always listed",detail:"freehand_context is always in the model's tool list."},
+      discoverable:{name:"Discoverable",description:"Found on demand",detail:"freehand_context is hidden until the model looks it up through OMP's tool discovery, which saves prompt space."},
+    },
+  },
+  pressureThreshold:{
+    label:"Pressure threshold",
+    help:"Context percent at which Adaptive telemetry adds a pulse and pulses list reclaimable tool results, 0-95 in steps of 5. 0 turns off only this trigger; large-output and cold-cache pulses still happen.",
+  },
+  statusIndicator:{
+    label:"Status bar",
+    help:"A compact FH entry in OMP's status bar (interactive sessions only).",
+    choices:{
+      "true":{name:"On",description:"Show FH status",detail:"Shows FH: with the prompt style, any effort ceiling, and paused when context edits are paused."},
+      "false":{name:"Off",description:"Hide FH status",detail:"No status bar entry."},
+    },
+  },
+  quietStartup:{
+    label:"Quiet startup",
+    help:"The notice Freehand shows when a session starts.",
+    choices:{
+      "true":{name:"On",description:"No startup notice",detail:"No routine notice; warnings still appear."},
+      "false":{name:"Off",description:"Show startup notice",detail:"Shows Freehand's mode and effort grant at session start."},
+    },
+  },
+  promptCache:{
+    label:"Prompt cache",
+    help:"Reuses Freehand's own prompt and skill-list rewriting within a session when the prompt is unchanged. Local CPU work only; it does not affect the provider's prompt cache or what the model sees.",
+    choices:{
+      "true":{name:"On",description:"Reuse rewrites",detail:"Reuses the last rewrite when the prompt and skill registry are identical."},
+      "false":{name:"Off",description:"Rewrite every request",detail:"Recomputes the rewrite every request."},
+    },
+  },
+} as const satisfies Record<string,SettingDoc>;
+
+type DocumentedSetting = keyof typeof SETTING_DOCS;
+// Help plus every choice's detail, as one plain-text paragraph.
+function settingHelp(key:DocumentedSetting):string {
+  const doc:SettingDoc=SETTING_DOCS[key];
+  if(!doc.choices)return doc.help;
+  return `${doc.help} ${Object.values(doc.choices).map(choice=>`${choice.name}: ${choice.detail}`).join(" ")}`;
+}
+// The manifest description: help plus every value and what it changes.
+function schemaDescription(key:DocumentedSetting):string {
+  const doc:SettingDoc=SETTING_DOCS[key];
+  if(!doc.choices)return doc.help;
+  return `${doc.help} ${Object.entries(doc.choices).map(([value,choice])=>`${value}: ${choice.detail}`).join(" ")}`;
+}
+
 // ---- settings.ts ----
 // V40: Native plugin configuration. OMP owns reading/merging/writing its settings.
 // This adapter only consumes allowlisted preference fields. Neither project settings
@@ -14,34 +285,34 @@ const PLUGIN_NAME = "omp-freehand";
 const RULE_PRESETS = ["stock","native","balanced","autonomous","raw","off","freehand","hybrid"] as const;
 type RulePreset = typeof RULE_PRESETS[number];
 const SETTINGS_SCHEMA = {
-  preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:"Autonomy preset; inherit keeps the saved profile, stock leaves OMP untouched. Per-agent and per-model presets go in agents and models. Presets never create grants. In Tern, open /freehand settings to choose and save a preset."},
-  promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:"Prompt style override. descriptive is the Freehand-style runtime description (no workflow rules). An explicit --system-prompt-template still takes precedence."},
-  promptProjectContext:{type:"boolean",default:true,description:"Descriptive mode only: keep the project/user context (AGENTS.md, project-context, user rules, workstation info) after the runtime description."},
-  toolProfile:{type:"enum",values:["inherit","native","hybrid","bash","off"],default:"inherit",description:"Native tool selection profile. Never widens a restricted or off profile; dynamic grants stay explicit."},
-  agents:{type:"string",default:"main",description:"Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer. Add =preset to give one its own preset, e.g. main=freehand,task=hybrid,scout=stock. Unlisted agents stay stock."},
-  models:{type:"string",default:"",description:"Per-model presets for agents Freehand applies to: comma-separated pattern=preset, matched against provider/model or the model id; * matches anything. Example: *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. A model rule beats the agent's preset; the first matching rule wins."},
-  skillMode:{type:"enum",values:["inherit","catalog","full","off"],default:"inherit",description:"Verified skill catalog (compact), full native skill descriptions, or off to omit skills from the descriptive prompt and disable OMP's prompt skill listing for the session (skill:// stays available)."},
-  memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:"Memory tool exposure in the hybrid profile only; the native memory backend is unchanged."},
-  cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:"off removes the appended Freehand policy line and advice text from pulses; the tool and data sources stay available."},
-  reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP todo reminders and mid-run todo nudges for this session; native leaves them on."},
-  ttsr:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off sets ttsr.enabled=false for this session (no Time-Traveling Stream Rules); native leaves OMP rules on."},
-  intentTracing:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP's per-call intent-tracing prompts (tools.intentTracing=false) for this session."},
-  bashOutput:{type:"enum",values:["inherit","native","raw"],default:"inherit",description:"raw disables the shell output minimizer and the per-line column cap for this session; native leaves both OMP settings on."},
-  autoPrune:{type:"enum",values:["inherit","native","off"],default:"inherit",description:"off disables OMP's cache-aware stale-read supersede and useless-result pruning for this session; only the model prunes. Presets keep native."},
-  telemetry:{type:"enum",values:["inherit","manual","auto","adaptive","ui","meter"],default:"inherit",description:"auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request; meter: one neutral meter line per interval, no advice."},
-  meterStyle:{type:"enum",values:["inherit","freehand","percent"],default:"inherit",description:"Meter presentation: freehand selects the FreeHand-style meter; percent keeps the compact percent format."},
-  editTiming:{type:"enum",values:["inherit","immediate","cache-aware"],default:"inherit",description:"When saved context edits apply: immediate before the next request, or cache-aware at a cache-safe boundary."},
-  telemetryInterval:{type:"number",min:1,max:128,step:1,default:8,description:"Minimum completed turns between pulse or meter updates (1-128)."},
-  contextAccess:{type:"enum",values:["inherit","tool","file","both"],default:"inherit",description:"tool exposes freehand_context only; file exposes the editable transcript file only; both exposes both."},
-  transcriptScope:{type:"enum",values:["inherit","safe","full"],default:"inherit",description:"safe allows text edits, dropping whole tool-call/result groups, notes and images; full also allows reordering messages."},
-  contextEditing:{type:"enum",values:["inherit","enabled","paused"],default:"inherit",description:"enabled applies saved reversible overlays; paused bypasses them without deleting history."},
-  discovery:{type:"enum",values:["inherit","essential","discoverable"],default:"inherit",description:"Native tool presentation (essential top-level or discoverable). Restart OMP to apply."},
-  compaction:{type:"enum",values:["inherit","native","last-resort","freehand"],default:"inherit",description:"native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve; freehand sets a fixed threshold at contextWindow-16384 (falling back to last-resort when the window is unknown) and disables idle compaction. Manual /compact and overflow recovery stay native."},
-  compactionReserve:{type:"number",min:50,max:99,step:1,default:95,description:"Native compaction threshold percent used by last-resort mode (50-99)."},
-  statusIndicator:{type:"boolean",default:true,description:"Show the compact FH status in the OMP/Tern status bar (interactive UI only)."},
-  quietStartup:{type:"boolean",default:true,description:"Suppress the routine Freehand startup notification."},
-  promptCache:{type:"boolean",default:true,description:"Reuse exact verified prompt/skill projections within the session (local CPU only)."},
-  pressureThreshold:{type:"number",min:0,max:95,step:5,default:60,description:"Context percent where the pulse adds reclaimable tool-result hotspots. 0 disables the hint."},
+  preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:schemaDescription("preset")},
+  promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:schemaDescription("promptMode")},
+  promptProjectContext:{type:"boolean",default:true,description:schemaDescription("promptProjectContext")},
+  toolProfile:{type:"enum",values:["inherit","native","hybrid","bash","off"],default:"inherit",description:schemaDescription("toolProfile")},
+  agents:{type:"string",default:"main",description:schemaDescription("agents")},
+  models:{type:"string",default:"",description:schemaDescription("models")},
+  skillMode:{type:"enum",values:["inherit","catalog","full","off"],default:"inherit",description:schemaDescription("skillMode")},
+  memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:schemaDescription("memoryMode")},
+  cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:schemaDescription("cues")},
+  reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("reminders")},
+  ttsr:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("ttsr")},
+  intentTracing:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("intentTracing")},
+  bashOutput:{type:"enum",values:["inherit","native","raw"],default:"inherit",description:schemaDescription("bashOutput")},
+  autoPrune:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("autoPrune")},
+  telemetry:{type:"enum",values:["inherit","manual","auto","adaptive","ui","meter"],default:"inherit",description:schemaDescription("telemetry")},
+  meterStyle:{type:"enum",values:["inherit","freehand","percent"],default:"inherit",description:schemaDescription("meterStyle")},
+  editTiming:{type:"enum",values:["inherit","immediate","cache-aware"],default:"inherit",description:schemaDescription("editTiming")},
+  telemetryInterval:{type:"number",min:1,max:128,step:1,default:8,description:schemaDescription("telemetryInterval")},
+  contextAccess:{type:"enum",values:["inherit","tool","file","both"],default:"inherit",description:schemaDescription("contextAccess")},
+  transcriptScope:{type:"enum",values:["inherit","safe","full"],default:"inherit",description:schemaDescription("transcriptScope")},
+  contextEditing:{type:"enum",values:["inherit","enabled","paused"],default:"inherit",description:schemaDescription("contextEditing")},
+  discovery:{type:"enum",values:["inherit","essential","discoverable"],default:"inherit",description:schemaDescription("discovery")},
+  compaction:{type:"enum",values:["inherit","native","last-resort","freehand"],default:"inherit",description:schemaDescription("compaction")},
+  compactionReserve:{type:"number",min:50,max:99,step:1,default:95,description:schemaDescription("compactionReserve")},
+  statusIndicator:{type:"boolean",default:true,description:schemaDescription("statusIndicator")},
+  quietStartup:{type:"boolean",default:true,description:schemaDescription("quietStartup")},
+  promptCache:{type:"boolean",default:true,description:schemaDescription("promptCache")},
+  pressureThreshold:{type:"number",min:0,max:95,step:5,default:60,description:schemaDescription("pressureThreshold")},
 } as const;
 type NativePreferences = Partial<{-readonly [K in keyof typeof SETTINGS_SCHEMA]:string|number|boolean}>;
 type NativeSettingKey = keyof typeof SETTINGS_SCHEMA;
@@ -380,7 +651,7 @@ async function choose(ctx:any,title:string,options:string[]):Promise<string|unde
 }
 const NATIVE_SETTING_KEYS=Object.keys(SETTINGS_SCHEMA) as NativeSettingKey[];
 const escapeHtml=(value:unknown)=>String(value??"").replace(/[&<>"']/g,ch=>ch==="&"?"&amp;":ch==="<"?"&lt;":ch===">"?"&gt;":ch==='"'?"&quot;":"&#39;");
-type NativeChoiceDisplay={readonly name:string;readonly description:string};
+type NativeChoiceDisplay={readonly name:string;readonly description:string;readonly detail:string};
 type NativeSettingDisplay={readonly label:string;readonly help:string;readonly choices?:Readonly<Record<string,NativeChoiceDisplay>>};
 type NativeSettingDisplayMap={
   readonly [K in NativeSettingKey]:{readonly label:string;readonly help:string}&(
@@ -393,252 +664,23 @@ type NativeSettingDisplayMap={
           :{readonly choices?:never}
   );
 };
-const NATIVE_SETTING_DISPLAY={
-  preset:{
-    label:"Preset",
-    help:"Inherit keeps the saved profile; stock leaves OMP untouched. Agents and Models can give an agent or model its own preset. Presets never create grants.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the saved profile"},
-      native:{name:"Native",description:"Standard prompt and full skill list"},
-      stock:{name:"Stock OMP",description:"Freehand stays out: stock prompt, tools and settings"},
-      balanced:{name:"Balanced",description:"Compact prompt and native tools"},
-      freehand:{name:"Freehand",description:"Bash-only runtime description, transcript file, meter, no advice"},
-      hybrid:{name:"Hybrid",description:"Hybrid tools with runtime description, transcript file, meter"},
-      autonomous:{name:"Autonomous",description:"Freehand prompt with skill catalog"},
-      raw:{name:"Raw",description:"Raw prompt with skill catalog"},
-      off:{name:"Off",description:"Freehand loaded but its tools and overlays off"},
-    },
-  },
-  promptMode:{
-    label:"Prompt style",
-    help:"An explicit --system-prompt-template still takes precedence.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      normal:{name:"Normal",description:"Standard prompt with no fitting"},
-      minimal:{name:"Minimal",description:"Compact prompt with fewer instructions"},
-      descriptive:{name:"Descriptive",description:"Freehand runtime description; no workflow rules or reminders"},
-      freehand:{name:"Freehand",description:"Freehand prompt fitting"},
-      raw:{name:"Raw",description:"Unmodified prompt, no additions"},
-    },
-  },
-  toolProfile:{
-    label:"Tool access",
-    help:"Never widens a restricted or off profile; dynamic grants stay explicit.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Native tool set plus Freehand helpers"},
-      hybrid:{name:"Hybrid",description:"Core tools plus Freehand context tools"},
-      bash:{name:"Bash",description:"Bash plus Freehand context tools"},
-      off:{name:"Off",description:"Disable Freehand; native tools remain"},
-    },
-  },
-  agents:{
-    label:"Agents",
-    help:"Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer. Add =preset for an agent's own preset, e.g. main=freehand,task=hybrid,scout=stock. Unlisted agents stay stock.",
-  },
-  models:{
-    label:"Models",
-    help:"Per-model presets, comma-separated pattern=preset; * matches anything, matched against provider/model or the id. Example: *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. Beats the agent's preset; first match wins; empty = none.",
-  },
-  skillMode:{
-    label:"Skill list",
-    help:"Catalog is compact; full uses the native skill descriptions.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      catalog:{name:"Catalog",description:"Compact verified skill list"},
-      off:{name:"Off",description:"Omit skills from the descriptive prompt"},
-      full:{name:"Full",description:"Full native skill descriptions"},
-    },
-  },
-  memoryMode:{
-    label:"Memory tools",
-    help:"Hybrid profile only; the native memory backend is unchanged.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Native memory tools in hybrid mode"},
-      lean:{name:"Lean",description:"Lean memory tools in hybrid mode"},
-    },
-  },
-  telemetry:{
-    label:"Telemetry",
-    help:"UI only adds no model context.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      manual:{name:"Manual",description:"Pulse only on request"},
-      auto:{name:"Auto",description:"Periodic pulse after observed turns"},
-      adaptive:{name:"Adaptive",description:"Silent until pressure, bloat, or cold cache"},
-      ui:{name:"UI only",description:"Local widget only; adds no model context"},
-      meter:{name:"Meter",description:"One neutral meter line per interval; no advice"},
-    },
-  },
-  telemetryInterval:{
-    label:"Pulse interval",
-    help:"Minimum completed turns between pulse updates (1-128).",
-  },
-  promptProjectContext:{
-    label:"Project context",
-    help:"Descriptive mode only: keep AGENTS.md, project-context, user rules and workstation info.",
-    choices:{
-      "true":{name:"Keep",description:"Keep project/user context after the runtime description"},
-      "false":{name:"Omit",description:"Describe the runtime without project or user context blocks"},
-    },
-  },
-  cues:{
-    label:"Policy cues",
-    help:"Off removes the appended policy line and advice text from pulses; tool and data sources stay available.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      on:{name:"On",description:"Append the Freehand policy cue and advice text"},
-      off:{name:"Off",description:"No appended policy cue or advice text"},
-    },
-  },
-  reminders:{
-    label:"Todo reminders",
-    help:"Off disables OMP todo reminders and mid-run nudges for this session; native leaves them on.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Leave OMP todo reminders on"},
-      off:{name:"Off",description:"Disable todo reminders and mid-run nudges this session"},
-    },
-  },
-  ttsr:{
-    label:"TTSR",
-    help:"Off sets ttsr.enabled=false for this session; native leaves stream rules on.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Leave Time-Traveling Stream Rules on"},
-      off:{name:"Off",description:"Disable native TTSR interruptions this session"},
-    },
-  },
-  intentTracing:{
-    label:"Intent tracing",
-    help:"Off sets tools.intentTracing=false for this session.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Keep OMP's per-call intent prompt"},
-      off:{name:"Off",description:"Disable per-call intent tracing this session"},
-    },
-  },
-  bashOutput:{
-    label:"Bash output",
-    help:"Raw disables the shell minimizer and the per-line column cap for this session.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Keep OMP's minimizer and column cap"},
-      raw:{name:"Raw",description:"Return raw shell output; no minimizer or column cap"},
-    },
-  },
-  autoPrune:{
-    label:"Auto-prune",
-    help:"Native keeps OMP's cache-aware stale-read and useless-result pruning; off leaves pruning to the model.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"Keep OMP's cache-aware pruning"},
-      off:{name:"Off",description:"Disable read-supersede and useless-result pruning"},
-    },
-  },
-  meterStyle:{
-    label:"Meter style",
-    help:"Freehand selects the FreeHand-style meter; percent keeps the compact percent format.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      freehand:{name:"Freehand",description:"Use the FreeHand-style meter"},
-      percent:{name:"Percent",description:"Keep the compact percent meter format"},
-    },
-  },
-  editTiming:{
-    label:"Edit timing",
-    help:"Immediate applies saved edits before the next request; cache-aware defers them to a cache-safe boundary.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      immediate:{name:"Immediate",description:"Apply saved edits before the next request"},
-      "cache-aware":{name:"Cache-aware",description:"Apply saved edits at a cache-safe boundary"},
-    },
-  },
-  contextAccess:{
-    label:"Context access",
-    help:"Choose which Freehand surface is exposed; other native tools are unchanged.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      tool:{name:"Tool",description:"Expose freehand_context only"},
-      file:{name:"Transcript file",description:"Expose the editable transcript file only"},
-      both:{name:"Tool + file",description:"Expose freehand_context and the transcript file"},
-    },
-  },
-  transcriptScope:{
-    label:"Transcript scope",
-    help:"Safe keeps message order; full also allows reordering.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      safe:{name:"Safe",description:"Edit text, drop whole tool-call groups, add notes/images"},
-      full:{name:"Full",description:"Safe edits plus message reordering"},
-    },
-  },
-  compaction:{
-    label:"Compaction",
-    help:"Native leaves compaction policy untouched; freehand uses window-16384; last-resort uses the reserve.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      native:{name:"Native",description:"No forced early compaction"},
-      "last-resort":{name:"Last resort",description:"Early compaction at/above the reserve"},
-      freehand:{name:"FreeHand",description:"Fixed threshold at contextWindow-16384"},
-    },
-  },
-  compactionReserve:{
-    label:"Last-resort reserve",
-    help:"Context percent at/above which last-resort compaction may be requested (50-99).",
-  },
-  contextEditing:{
-    label:"Context edits",
-    help:"Paused bypasses overlays without deleting history.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      enabled:{name:"Enabled",description:"Apply saved reversible overlays"},
-      paused:{name:"Paused",description:"Bypass overlays; keep history"},
-    },
-  },
-  discovery:{
-    label:"Tool discovery",
-    help:"Restart OMP to apply.",
-    choices:{
-      inherit:{name:"Inherit",description:"Keep the preset or saved profile/default"},
-      essential:{name:"Essential",description:"Essential tools at top level"},
-      discoverable:{name:"Discoverable",description:"Other tools discoverable on demand"},
-    },
-  },
-  statusIndicator:{
-    label:"Status bar",
-    help:"Interactive UI only.",
-    choices:{
-      "true":{name:"On",description:"Show compact FH status in the status bar"},
-      "false":{name:"Off",description:"Hide compact FH status"},
-    },
-  },
-  quietStartup:{
-    label:"Quiet startup",
-    help:"Suppress the routine Freehand startup notification.",
-    choices:{
-      "true":{name:"On",description:"Suppress the routine startup notice"},
-      "false":{name:"Off",description:"Show the routine startup notice"},
-    },
-  },
-  promptCache:{
-    label:"Prompt cache",
-    help:"Reuse exact verified prompt/skill projections within the session (local CPU only).",
-    choices:{
-      "true":{name:"On",description:"Reuse exact verified projections (local CPU only)"},
-      "false":{name:"Off",description:"Rebuild instead of reusing cached projections"},
-    },
-  },
-  pressureThreshold:{
-    label:"Pressure threshold",
-    help:"Context percent for reclaimable tool-result hotspots; 0 disables only the pressure trigger, not bloat or cold-cache triggers.",
-  },
-} as const satisfies NativeSettingDisplayMap;
+const NATIVE_SETTING_DISPLAY=SETTING_DOCS satisfies NativeSettingDisplayMap;
 function nativeChoiceLabel(key:NativeSettingKey,value:NativeSettingValue,withDescription=true):string{
   const choice=(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).choices?.[String(value)];
-  if(!choice)return typeof value==="boolean"?(value?"On":"Off"):String(value);
+  if(!choice)return typeof value==="boolean"?(value?"On":"Off"):String(value)||"(empty)";
   return withDescription&&choice.description?`${choice.name} — ${choice.description}`:choice.name;
+}
+// What a new value changes: the choice's detail, or the setting's help for text and numbers.
+function nativeChangeDetail(key:NativeSettingKey,value:NativeSettingValue):string{
+  const display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay;
+  return display.choices?.[String(value)]?.detail??display.help;
+}
+// Picker rows "value — short description", mapped back to the value.
+async function chooseDescribed(ctx:any,title:string,key:NativeSettingKey,values:readonly string[]):Promise<string|undefined>{
+  const choices=(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).choices;
+  const rows=values.map(value=>({value,label:choices?.[value]?.description?`${value} — ${choices[value].description}`:value}));
+  const picked=await choose(ctx,title,rows.map(row=>row.label));
+  return rows.find(row=>row.label===picked)?.value;
 }
 function effectiveNativeSettings(preferences:NativePreferences):Record<NativeSettingKey,NativeSettingValue>{
   const validated=validateNativePreferences(preferences??{}).preferences;
@@ -707,28 +749,30 @@ function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingValue>,m
   const rows=NATIVE_SETTING_KEYS.map(key=>{
     const field=SETTINGS_SCHEMA[key],display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay,id=`omp-freehand-${key}`,current=values[key]??SETTINGS_SCHEMA[key].default;
     const label=`<label for="${id}">${escapeHtml(display.label)}</label>`;
-    const help=display.help?`<small>${escapeHtml(display.help)}</small>`:"";
+    // The setting's purpose, then what each choice changes.
+    const choices=display.choices?`<ul>${Object.values(display.choices).map(choice=>`<li><strong>${escapeHtml(choice.name)}</strong>: ${escapeHtml(choice.detail)}</li>`).join("")}</ul>`:"";
+    const help=`<small>${escapeHtml(display.help)}</small>${choices}`;
     if(field.type==="enum"){
       const options=field.values.map(value=>`<option value="${escapeHtml(value)}"${value===current?" selected":""}>${escapeHtml(nativeChoiceLabel(key,value))}</option>`).join("");
-      return `<p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select>${help}</p>`;
+      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
     }
     if(field.type==="boolean"){
       const selected=current===true?"true":"false";
       const options=["true","false"].map(value=>`<option value="${value}"${value===selected?" selected":""}>${escapeHtml(nativeChoiceLabel(key,value==="true"))}</option>`).join("");
-      return `<p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select>${help}</p>`;
+      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
     }
     if(field.type==="string"){
-      return `<p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${key==="agents"?" required":""}>${help}</p>`;
+      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${key==="agents"?" required":""}></p>${help}</fieldset>`;
     }
-    return `<p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="1" required>${help}</p>`;
+    return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;
   });
   const modelSection=models?modelBindingSection(models.model,models.saved):"";
-  return `<form><h2>Freehand plugin settings</h2><p>Click a choice directly, or click +N to show the rest. Submit to review your changes before saving.</p>${rows.join("")}${modelSection}</form>`;
+  return `<form><h2>Freehand plugin settings</h2><p>Each setting lists what every choice changes. Inherit uses the preset or your saved profile. Settings saved here apply to new sessions and to this one after reload; /freehand configure changes only this session. Submit to review your changes before saving.</p>${rows.join("")}${modelSection}</form>`;
 }
 type NativeSettingChange={key:NativeSettingKey;value:NativeSettingValue};
 function formatNativeSettingsReview(preferences:NativePreferences,changes:readonly NativeSettingChange[]):string{
   const current=effectiveNativeSettings(preferences);
-  return changes.map(({key,value})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label}: ${nativeChoiceLabel(key,current[key],false)} → ${nativeChoiceLabel(key,value,false)}`).join("\n");
+  return changes.map(({key,value})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label}: ${nativeChoiceLabel(key,current[key],false)} → ${nativeChoiceLabel(key,value,false)}\n  ${nativeChangeDetail(key,value)}`).join("\n");
 }
 async function editNativeSettings(ctx:any,preferences:NativePreferences,models?:ModelBindingStore):Promise<NativeSettingChange[]>{
   if(typeof ctx?.ui?.formDialog!=="function"){
@@ -776,13 +820,14 @@ async function chooseNativeSetting(ctx:any,preferences:NativePreferences):Promis
   const selected=await choose(ctx,"Freehand plugin settings",rows.map(row=>row.label));
   const row=selected===undefined?undefined:rows.find(item=>item.label===selected);
   if(!row)return undefined;
-  const key=row.key,field=SETTINGS_SCHEMA[key],current=prefs[key]??field.default,title=`Freehand · ${key}`;
+  const key=row.key,field=SETTINGS_SCHEMA[key],current=prefs[key]??field.default;
+  const display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay,title=`Freehand · ${display.label} — ${display.help}`;
   if(field.type==="enum"){
-    const value=await choose(ctx,title,[...field.values]);
+    const value=await chooseDescribed(ctx,title,key,field.values);
     return value===undefined||value===current?undefined:{key,value};
   }
   if(field.type==="boolean"){
-    const pick=await choose(ctx,title,["true","false"]);
+    const pick=await chooseDescribed(ctx,title,key,["true","false"]);
     if(pick===undefined)return undefined;
     const value=pick==="true";
     return value===current?undefined:{key,value};
@@ -5694,10 +5739,16 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const id=ctx?.sessionManager?.getSessionId?.();
     if(!id)return notifyUI(ctx,"Session identity unavailable; preset unchanged.","warning");
     const options_=["auto",...RULE_PRESETS];
-    const name=cmd==="preset"?await choose(ctx,`Session preset (now ${s?.preset??"stock"}${sessionPresets.has(id)?", set for this session":""})`,options_):cmd.slice(7).trim();
+    let name:string|undefined;
+    if(cmd==="preset"){
+      const rows=options_.map(value=>({value,label:`${value} — ${value==="auto"?"Follow the Agents and Models rules":SETTING_DOCS.preset.choices[value as RulePreset].description}`}));
+      const picked=await choose(ctx,`Session preset (now ${s?.preset??"stock"}${sessionPresets.has(id)?", set for this session":""})`,rows.map(row=>row.label));
+      name=rows.find(row=>row.label===picked)?.value;
+    } else name=cmd.slice(7).trim();
     if(!name)return;
     if(!options_.includes(name))return notifyUI(ctx,`Presets: ${options_.join(" | ")}. auto follows the agents/models rules. Session only; no new grants.`,"info");
-    if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",name==="stock"?"Run this session as stock OMP? Freehand restores the native tools, prompt and settings.":`Apply ${name} to this session? No new permissions. Save it in /freehand settings to keep it.`))return;
+    const detail=name==="auto"?"Return to the preset chosen by the Agents and Models rules.":SETTING_DOCS.preset.choices[name as RulePreset].detail;
+    if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",`Apply ${name} to this session only?\n\n${detail}\n\nNo new permissions. Save it in /freehand settings to keep it.`))return;
     if(name==="auto")sessionPresets.delete(id); else sessionPresets.set(id,name as RulePreset);
     rulesEpoch++;
     try {
@@ -5776,9 +5827,13 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       if(cmd==="preset"||cmd.startsWith("preset "))return handlePresetCommand(cmd,ctx,s);
       if(cmd==="configure"){
         const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Meter style","Edit timing","Cues","Reminders","TTSR","Intent tracing","Bash output","Auto-prune","Compaction","Effort grant","Context editing","Status indicator"]);
-        if(!category)return;
-        const choices:Record<string,{prefix:string;values:string[]}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"]},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"]},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"]},"Context access":{prefix:"access",values:["tool","file","both"]},"Transcript scope":{prefix:"transcript",values:["safe","full"]},"Skill exposure":{prefix:"skills",values:["catalog","full","off"]},"Memory exposure":{prefix:"memory",values:["native","lean"]},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"]},"Meter style":{prefix:"meterStyle",values:["freehand","percent"]},"Edit timing":{prefix:"editTiming",values:["immediate","cache-aware"]},"Cues":{prefix:"cues",values:["on","off"]},"Reminders":{prefix:"reminders",values:["native","off"]},"TTSR":{prefix:"ttsr",values:["native","off"]},"Intent tracing":{prefix:"intentTracing",values:["native","off"]},"Bash output":{prefix:"bashOutput",values:["native","raw"]},"Auto-prune":{prefix:"autoPrune",values:["native","off"]},"Compaction":{prefix:"compaction",values:["native","last-resort","freehand"]},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"]},"Status indicator":{prefix:"statusbar",values:["on","off"]}};
-        const row=choices[category],value=await choose(ctx,category,row.values);if(!value)return;
+        const choices:Record<string,{prefix:string;values:string[];doc?:DocumentedSetting;docValue?:Record<string,string>}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"],doc:"promptMode"},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"],doc:"promptProjectContext",docValue:{on:"true",off:"false"}},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"],doc:"toolProfile"},"Context access":{prefix:"access",values:["tool","file","both"],doc:"contextAccess"},"Transcript scope":{prefix:"transcript",values:["safe","full"],doc:"transcriptScope"},"Skill exposure":{prefix:"skills",values:["catalog","full","off"],doc:"skillMode"},"Memory exposure":{prefix:"memory",values:["native","lean"],doc:"memoryMode"},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"],doc:"telemetry"},"Meter style":{prefix:"meterStyle",values:["freehand","percent"],doc:"meterStyle"},"Edit timing":{prefix:"editTiming",values:["immediate","cache-aware"],doc:"editTiming"},"Cues":{prefix:"cues",values:["on","off"],doc:"cues"},"Reminders":{prefix:"reminders",values:["native","off"],doc:"reminders"},"TTSR":{prefix:"ttsr",values:["native","off"],doc:"ttsr"},"Intent tracing":{prefix:"intentTracing",values:["native","off"],doc:"intentTracing"},"Bash output":{prefix:"bashOutput",values:["native","raw"],doc:"bashOutput"},"Auto-prune":{prefix:"autoPrune",values:["native","off"],doc:"autoPrune"},"Compaction":{prefix:"compaction",values:["native","last-resort","freehand"],doc:"compaction"},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"],doc:"contextEditing",docValue:{pause:"paused",resume:"enabled"}},"Status indicator":{prefix:"statusbar",values:["on","off"],doc:"statusIndicator",docValue:{on:"true",off:"false"}}};
+        const row=choices[category];
+        // "value — what it does", from the same text as /freehand settings.
+        const docChoices:Record<string,{description:string}>|undefined=row.doc?(SETTING_DOCS[row.doc] as SettingDoc).choices:undefined;
+        const labels=row.values.map(value=>{const choice=docChoices?.[row.docValue?.[value]??value];return {value,label:choice?`${value} — ${choice.description}`:value};});
+        const picked=await choose(ctx,row.doc?`${category} — ${SETTING_DOCS[row.doc].help}`:category,labels.map(item=>item.label));
+        const value=labels.find(item=>item.label===picked)?.value;if(!value)return;
         if(category==="Effort grant"&&value!=="off"&&!await confirmUI(ctx,"Grant reasoning control",`Allow this exact model (${modelKey(ctx)??"unknown"}) to change session effort up to ${value}? This is not a spending limit.`))return;
         if(category==="Tool profile"&&!await confirmUI(ctx,"Change tool profile",`Apply ${value} to the current native selection? OMP permissions still apply.`))return;
         return handleCommand(`${row.prefix} ${value}`,ctx);

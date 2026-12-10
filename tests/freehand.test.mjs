@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import freehand from '../src/core.ts';
 import plugin from '../src/index.ts';
 import {validateNativePreferences,mergePreferences,readNativeSettings,writeNativeSetting,SETTINGS_SCHEMA,loadMode,effectiveUi,PRESETS} from '../src/settings.ts';
+import {SETTING_DOCS} from '../src/setting-docs.ts';
 import {resolveProfilePath,compatibility} from '../src/compat.ts';
 import {readProfile,saveProfile,validateProfile,normalizeUsage,ENTRY,BATCH_ENTRY} from '../src/common.ts';
 import {scanContextBranch,readEdits,historySearch,contextGroups,outputDiscovery,textOf,eligible} from '../src/context.ts';
@@ -17,6 +18,23 @@ import {treeResources,resourceLedger,usageFrom,reclaimableSummary,shouldAlertPul
 import {operationHelp} from '../src/capabilities.ts';
 import {statusLine,safeText,notifyUI} from '../src/ui.ts';
 import {readInterventionSettings} from '../src/interventions.ts';
+const DETAIL=(key,value)=>`  ${SETTING_DOCS[key].choices?.[value]?.detail??SETTING_DOCS[key].help}`;
+test('every setting and choice is documented, and the manifest carries the full text',()=>{
+  const m=JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url)));
+  for(const [key,field] of Object.entries(SETTINGS_SCHEMA)){
+    const doc=SETTING_DOCS[key];
+    assert.ok(doc?.label&&doc.help.length>=40,`${key} needs a label and a real explanation`);
+    const values=field.type==='enum'?field.values:field.type==='boolean'?['true','false']:[];
+    for(const value of values){
+      const choice=doc.choices?.[value];
+      assert.ok(choice?.name&&choice.description&&choice.detail,`${key}=${value} needs name, description and detail`);
+      assert.ok(field.description.includes(`${value}: ${choice.detail}`),`manifest description for ${key} explains ${value}`);
+    }
+    if(doc.choices)assert.deepEqual(Object.keys(doc.choices).sort(),[...values].sort(),`${key} documents exactly its values`);
+    assert.ok(field.description.startsWith(doc.help));
+    assert.equal(m.omp.settings[key].description,field.description,`package.json description for ${key} is regenerated`);
+  }
+});
 const text=text=>({type:'text',text}),call=(id,name)=>({type:'toolCall',id,name,arguments:{x:'private argument'}});
 const result=(id,name,body)=>({role:'toolResult',toolCallId:id,toolName:name,content:[text(body)]});
 const msg=(id,role,content,more={})=>({id,type:'message',message:{role,content,...more}});
@@ -151,8 +169,9 @@ test('pause bypasses edits and assistant grant remains off',async t=>{const h=aw
 test('effort exact user ceiling and native setter retained',async t=>{const h=await host(t);assert.match(await h.execute({action:'effort',level:'max'}),/off/);await h.run('effort high');assert.equal(j(await h.execute({action:'effort',level:'max'})).changed,false);assert.equal(j(await h.execute({action:'effort',level:'medium'})).changed,true);assert.equal(h.effort,'medium');});
 test('native tool narrowing, exact dynamic user grant and revoke',async t=>{const h=await host(t);await h.run('tools bash');assert.deepEqual(h.selection,['bash','freehand_context']);assert.equal(j(await h.execute({action:'tools',id:'read'})).changed,false);await h.run('dynamic allow read');assert.equal(j(await h.execute({action:'tools',id:'read'})).changed,true);assert(h.selection.includes('read'));await h.run('dynamic off');assert(!h.selection.includes('read'));await h.run('tools native');assert(h.selection.includes('task'));});
 test('session preset no new permission, native baseline preserved',async t=>{const h=await host(t,{ui:true});await h.run('preset balanced');assert.match(await h.run('status'),/prompt=minimal/);assert.equal(j(await h.execute({action:'effort'})).enabled,false);assert(h.selection.includes('task'));assert(!fs.existsSync(h.profilePath));});
-test('native control center selection and cancel',async t=>{const h=await host(t,{ui:true});h.queue.push('Change session preset','raw');h.confirmQueue.push(false);await h.run('');assert.match(await h.run('status'),/prompt=normal/);h.queue.push('Change session preset','raw');h.confirmQueue.push(true);await h.run('');assert.match(await h.run('status'),/prompt=raw/);});
+test('native control center selection and cancel',async t=>{const h=await host(t,{ui:true});h.queue.push('Change session preset',o=>o.find(x=>x.startsWith('raw — ')));h.confirmQueue.push(false);await h.run('');assert.match(await h.run('status'),/prompt=normal/);h.queue.push('Change session preset',o=>o.find(x=>x.startsWith('raw — ')));h.confirmQueue.push(true);await h.run('');assert.match(await h.run('status'),/prompt=raw/);});
 test('effort dialog explicit consent',async t=>{const h=await host(t,{ui:true});h.queue.push('Effort grant','max');h.confirmQueue.push(false);await h.run('configure');assert.equal(j(await h.execute({action:'effort'})).enabled,false);h.queue.push('Effort grant','max');h.confirmQueue.push(true);await h.run('configure');assert.equal(j(await h.execute({action:'effort'})).enabled,true);});
+test('session configure shows what each value does',async t=>{const h=await host(t,{ui:true});h.queue.push('Prompt style',o=>o.find(x=>x.startsWith('raw — ')));await h.run('configure');const pick=h.dialogs.at(-1);assert.match(pick.title,/^Prompt style — How Freehand changes OMP's system prompt/);assert(pick.options.includes('minimal — One tactics paragraph replaced'));assert(pick.options.includes('descriptive — Short runtime description replaces the prompt'));assert.match(await h.run('status'),/prompt=raw/);h.queue.push('Context editing',o=>o.find(x=>x.startsWith('pause — ')));await h.run('configure');assert(h.dialogs.at(-1).options.includes('resume — Apply saved edits'));assert.match(await h.run('status'),/overlay=paused/);});
 test('context explorer browse and confirmed exact restoration',async t=>{const h=await host(t,{ui:true});h.observe();await h.execute({action:'shorten',id:'a',summary:'summary'});h.observe();h.queue.push('Group by batch',0,0);await h.run('explore');assert.match(h.notifications.at(-1).x,/Recorded original/);h.queue.push('Restore saved overlay',0);h.confirmQueue.push(false);await h.run('explore');assert.equal(readEdits(h.branch).size,1);h.queue.push('Restore saved overlay',0);h.confirmQueue.push(true);await h.run('explore');assert.equal(readEdits(h.branch).size,0);});
 test('statusbar sanitizes control characters and user-specific model grant',()=>{assert.equal(safeText('\x1b[1mfoo\x07'), '[1mfoo');assert.equal(statusLine({profile:'context',promptMode:'minimal',effortGrant:{modelKey:'a/b',ceiling:'max'}},'c/d'),'FH: minimal');});
 test('native settings status is read-only and avoids unverified deep-link methods',async t=>{const h=await host(t,{ui:true,native:true,config:{preset:'balanced'}});let called=0;h.ctx.ui.openPluginSettings=async()=>{called++;throw Error('unverified API')};const st=j(await h.run('settings status'));assert.equal(st.settings.preferences.preset,'balanced');assert.equal(st.live.prompt,'minimal');assert.match(await h.run('status'),/prompt=minimal/);assert.equal(called,0);assert.equal(h.dialogs.length,0);assert.equal(h.writes.length,0);assert.equal(h.settingsReads,1);});
@@ -314,13 +333,14 @@ test('settings editor accepts confirmation, writes one exact value, and reloads 
   const h = await host(t, {ui:true, form:false, native:true, config:{preset:'inherit'}});
   assert.equal(h.settingsReads, 1);
   assert.match(await h.run('status'), /prompt=normal/);
-  h.queue.push(options => options.find(option => option.startsWith('preset · ')), 'balanced');
+  h.queue.push(options => options.find(option => option.startsWith('preset · ')), options => options.find(option => option.startsWith('balanced — ')));
   h.confirmQueue.push(true);
   const message = await h.run('settings');
   assert.equal(h.dialogs[0].title, 'Freehand plugin settings');
   assert(h.dialogs[0].options.includes('preset · inherit'));
-  assert.equal(h.dialogs[1].title, 'Freehand · preset');
-  assert(h.dialogs[1].options.includes('balanced'));
+  assert.match(h.dialogs[1].title, /^Freehand · Preset — A bundle of the settings below/);
+  assert(h.dialogs[1].options.includes('stock — Freehand stays out completely'));
+  assert(h.dialogs[1].options.includes('balanced — Slightly shorter prompt, periodic pulse'));
   assert.equal(h.dialogs[2].title, 'Save Freehand plugin setting');
   assert.deepEqual(h.writes, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
   assert.equal(h.config.preset, 'balanced');
@@ -335,7 +355,7 @@ test('settings editor accepts confirmation, writes one exact value, and reloads 
 
 test('settings editor decline writes nothing and keeps live and cached settings', async t => {
   const h = await host(t, {ui:true, form:false, native:true, config:{preset:'inherit'}});
-  h.queue.push(options => options.find(option => option.startsWith('promptMode · ')), 'raw');
+  h.queue.push(options => options.find(option => option.startsWith('promptMode · ')), options => options.find(option => option.startsWith('raw — ')));
   h.confirmQueue.push(false);
   await h.run('settings');
   assert.equal(h.writes.length, 0);
@@ -352,7 +372,7 @@ test('settings writer failure warns and never applies or reloads', async t => {
     attempts.push({name,cwd,key,value});
     throw new Error('disk full');
   }});
-  h.queue.push(options => options.find(option => option.startsWith('preset · ')), 'balanced');
+  h.queue.push(options => options.find(option => option.startsWith('preset · ')), options => options.find(option => option.startsWith('balanced — ')));
   h.confirmQueue.push(true);
   const message = await h.run('settings');
   assert.deepEqual(attempts, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
@@ -424,7 +444,7 @@ test('settings apply warns when reread value is masked by a project override', a
   const h = await host(t, {ui:true, form:false, native:true, config:{preset:'inherit'}, writeSetting:async (name,cwd,key,value) => {
     writes.push({name,cwd,key,value});
   }});
-  h.queue.push(options => options.find(option => option.startsWith('preset · ')), 'balanced');
+  h.queue.push(options => options.find(option => option.startsWith('preset · ')), options => options.find(option => option.startsWith('balanced — ')));
   h.confirmQueue.push(true);
   const message = await h.run('settings');
   assert.deepEqual(writes, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
@@ -459,7 +479,7 @@ test('native settings form saves one changed field after one exact confirmation'
   const confirms = h.dialogs.filter(dialog => dialog.title.startsWith('Save Freehand plugin setting'));
   assert.equal(confirms.length, 1);
   assert.equal(confirms[0].title, 'Save Freehand plugin setting');
-  assert.equal(confirms[0].message, 'Save to your OMP user preferences for omp-freehand?\n\nPreset: Inherit → Balanced\n\nReloading replaces session-only Freehand changes; discovery changes require restart.');
+  assert.equal(confirms[0].message, `Save to your OMP user preferences for omp-freehand?\n\nPreset: Inherit → Balanced\n${DETAIL('preset','balanced')}\n\nReloading replaces session-only Freehand changes; discovery changes require restart.`);
   assert.match(message, /Saved preset = balanced/);
   assert.match(await h.run('status'), /prompt=minimal/);
 });
@@ -508,7 +528,7 @@ test('native settings form saves multiple valid values in schema order and reloa
   const confirms = h.dialogs.filter(dialog => dialog.title.startsWith('Save Freehand plugin setting'));
   assert.equal(confirms.length, 1);
   assert.equal(confirms[0].title, 'Save Freehand plugin settings');
-  assert.equal(confirms[0].message, 'Save to your OMP user preferences for omp-freehand?\n\nPreset: Inherit → Balanced\nTelemetry: Inherit → UI only\nPulse interval: 8 → 3\n\nReloading replaces session-only Freehand changes; discovery changes require restart.');
+  assert.equal(confirms[0].message, `Save to your OMP user preferences for omp-freehand?\n\nPreset: Inherit → Balanced\n${DETAIL('preset','balanced')}\nTelemetry: Inherit → UI only\n${DETAIL('telemetry','ui')}\nPulse interval: 8 → 3\n${DETAIL('telemetryInterval',3)}\n\nReloading replaces session-only Freehand changes; discovery changes require restart.`);
   assert.match(message, /Saved preset = balanced, telemetry = ui, telemetryInterval = 3/);
   assert.match(message, /Saved\/native preferences applied/);
   const snapshot = j(await h.run('settings status'));
@@ -530,8 +550,11 @@ test('native settings confirmation keeps non-default previous values exact', asy
   assert.deepEqual(confirms[0].message.split('\n').filter(Boolean), [
     'Save to your OMP user preferences for omp-freehand?',
     'Preset: Balanced → Inherit',
+    DETAIL('preset','inherit'),
     'Telemetry: Manual → Inherit',
+    DETAIL('telemetry','inherit'),
     'Pulse interval: 12 → 8',
+    DETAIL('telemetryInterval',8),
     'Reloading replaces session-only Freehand changes; discovery changes require restart.'
   ]);
   assert.deepEqual(h.writes.map(({key,value}) => [key, value]), [['preset', 'inherit'], ['telemetry', 'inherit'], ['telemetryInterval', 8]]);
