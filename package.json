@@ -14,6 +14,7 @@
         "type": "enum",
         "values": [
           "inherit",
+          "stock",
           "native",
           "balanced",
           "autonomous",
@@ -23,7 +24,7 @@
           "hybrid"
         ],
         "default": "inherit",
-        "description": "Autonomy preset; inherit keeps the saved profile. Presets never create grants. In Tern, open /freehand settings to choose and save a preset."
+        "description": "Autonomy preset; inherit keeps the saved profile, stock leaves OMP untouched. Per-agent and per-model presets go in agents and models. Presets never create grants. In Tern, open /freehand settings to choose and save a preset."
       },
       "promptMode": {
         "type": "enum",
@@ -36,7 +37,7 @@
           "raw"
         ],
         "default": "inherit",
-        "description": "Prompt style override. An explicit --system-prompt-template still takes precedence."
+        "description": "Prompt style override. descriptive is the Freehand-style runtime description (no workflow rules). An explicit --system-prompt-template still takes precedence."
       },
       "promptProjectContext": {
         "type": "boolean",
@@ -58,7 +59,12 @@
       "agents": {
         "type": "string",
         "default": "main",
-        "description": "Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer."
+        "description": "Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer. Add =preset to give one its own preset, e.g. main=freehand,task=hybrid,scout=stock. Unlisted agents stay stock."
+      },
+      "models": {
+        "type": "string",
+        "default": "",
+        "description": "Per-model presets for agents Freehand applies to: comma-separated pattern=preset, matched against provider/model or the model id; * matches anything. Example: *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. A model rule beats the agent's preset; the first matching rule wins."
       },
       "skillMode": {
         "type": "enum",
@@ -80,19 +86,6 @@
         ],
         "default": "inherit",
         "description": "Memory tool exposure in the hybrid profile only; the native memory backend is unchanged."
-      },
-      "telemetry": {
-        "type": "enum",
-        "values": [
-          "inherit",
-          "manual",
-          "auto",
-          "adaptive",
-          "ui",
-          "meter"
-        ],
-        "default": "inherit",
-        "description": "auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request; meter: one neutral meter line per interval, no advice."
       },
       "cues": {
         "type": "enum",
@@ -154,6 +147,19 @@
         "default": "inherit",
         "description": "off disables OMP's cache-aware stale-read supersede and useless-result pruning for this session; only the model prunes. Presets keep native."
       },
+      "telemetry": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "manual",
+          "auto",
+          "adaptive",
+          "ui",
+          "meter"
+        ],
+        "default": "inherit",
+        "description": "auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request; meter: one neutral meter line per interval, no advice."
+      },
       "meterStyle": {
         "type": "enum",
         "values": [
@@ -173,6 +179,14 @@
         ],
         "default": "inherit",
         "description": "When saved context edits apply: immediate before the next request, or cache-aware at a cache-safe boundary."
+      },
+      "telemetryInterval": {
+        "type": "number",
+        "min": 1,
+        "max": 128,
+        "step": 1,
+        "default": 8,
+        "description": "Minimum completed turns between pulse or meter updates (1-128)."
       },
       "contextAccess": {
         "type": "enum",
@@ -195,25 +209,6 @@
         "default": "inherit",
         "description": "safe allows text edits, dropping whole tool-call/result groups, notes and images; full also allows reordering messages."
       },
-      "compaction": {
-        "type": "enum",
-        "values": [
-          "inherit",
-          "native",
-          "last-resort",
-          "freehand"
-        ],
-        "default": "inherit",
-        "description": "native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve; freehand sets a fixed threshold at contextWindow-16384 (falling back to last-resort when the window is unknown) and disables idle compaction. Manual /compact and overflow recovery stay native."
-      },
-      "compactionReserve": {
-        "type": "number",
-        "min": 50,
-        "max": 99,
-        "step": 1,
-        "default": 95,
-        "description": "Native compaction threshold percent used by last-resort mode (50-99)."
-      },
       "contextEditing": {
         "type": "enum",
         "values": [
@@ -234,13 +229,24 @@
         "default": "inherit",
         "description": "Native tool presentation (essential top-level or discoverable). Restart OMP to apply."
       },
-      "telemetryInterval": {
+      "compaction": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "last-resort",
+          "freehand"
+        ],
+        "default": "inherit",
+        "description": "native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve; freehand sets a fixed threshold at contextWindow-16384 (falling back to last-resort when the window is unknown) and disables idle compaction. Manual /compact and overflow recovery stay native."
+      },
+      "compactionReserve": {
         "type": "number",
-        "min": 1,
-        "max": 128,
+        "min": 50,
+        "max": 99,
         "step": 1,
-        "default": 8,
-        "description": "Minimum completed turns between pulse updates (1-128)."
+        "default": 95,
+        "description": "Native compaction threshold percent used by last-resort mode (50-99)."
       },
       "statusIndicator": {
         "type": "boolean",

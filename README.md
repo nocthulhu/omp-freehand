@@ -47,7 +47,9 @@ If neither native reader is available, V40 falls back to legacy profile/session 
 
 | Preference | Default | Purpose |
 |---|---|---|
-| preset | inherit | Preserve V36 saved preferences. native / balanced / autonomous / raw / freehand / hybrid / off are explicit presets. |
+| preset | inherit | Preserve V36 saved preferences. stock / native / balanced / autonomous / raw / freehand / hybrid / off are explicit presets; `stock` keeps Freehand out of the session entirely. |
+| agents | main | Where Freehand applies and, optionally, each agent's preset: `main=freehand,task=hybrid,scout=stock`. Unlisted agents stay stock. |
+| models | (empty) | Per-model presets: `*deepseek-v4.1-flash*=stock,*opus-5.5*=freehand`. Beats the agent's preset. |
 | promptMode | inherit | normal / minimal / freehand / raw / descriptive override. Explicit native template takes precedence. |
 | toolProfile | inherit | native / hybrid / bash / off. Existing restricted legacy toolset cannot be silently widened. Exact custom lists remain legacy/session. |
 | skillMode | inherit | catalog / full / off (off applies to the descriptive prompt) |
@@ -96,6 +98,8 @@ Add `--apply` only after reviewing the preview and verifying native plugin link.
 | `/freehand settings status` | Show applied settings and diagnostics without opening the editor |
 | `/freehand settings reload` | Explicit saved/native settings reload |
 | `/freehand configure` | Native choices for session preferences and explicit effort grants |
+| `/freehand preset <name>` | This session only: `stock`, `native`, `balanced`, `autonomous`, `raw`, `off`, `freehand`, `hybrid`; beats agent and model rules. `auto` returns to the rules. No new effort grant |
+| `/freehand agents <list>` / `/freehand models <rules>` | Override the saved `agents` / `models` for this OMP process; running sessions switch at their next prompt. `reset` returns to saved settings; `models none` clears the rules |
 | `/freehand preset balanced` | Minimal prompt, native tools, catalog skills, compact auto telemetry; no new effort grant |
 | `/freehand preset autonomous` | Freehand prompt; same native tool preservation; no new grant |
 | `/freehand preset raw` | Raw prompt; same native tool preservation; no new grant |
@@ -125,9 +129,22 @@ For a trial, use similar sessions with the same model and tool exposure, vary ad
 
 ### Freehand mode (descriptive prompt, transcript file, meter)
 
-Modelled on [microsoft/FreeHand](https://github.com/microsoft/FreeHand): a short runtime-only prompt, a shell, a history the model edits as a file, and a neutral meter. Every piece is a separate setting; `/freehand preset freehand` (or `hybrid`) turns them on together. The FreeHand paper reports stock harnesses ahead on lower-tier models and FreeHand ahead on frontier models, so bind it per model: switch to a strong model, apply the preset, run `/freehand profile save model` (or use **Model binding** in `/freehand settings`). Unbound models keep stock OMP; subagents are opt-in through `agents` (default `main`).
+Modelled on [microsoft/FreeHand](https://github.com/microsoft/FreeHand): a short runtime-only prompt, a shell, a history the model edits as a file, and a neutral meter. Every piece is a separate setting; `/freehand preset freehand` (or `hybrid`) turns them on together. The FreeHand paper reports stock harnesses ahead on lower-tier models and FreeHand ahead on frontier models, so pick presets per model and per agent.
 
-`agents` accepts `main`, `all`, or comma-separated subagent names such as `task`, `scout`, and `reviewer`; `/freehand agents <list>` overrides it for this OMP process. Out-of-scope sessions stay stock OMP: no Freehand tool, overlays, meter, or UI, and inherited prompt-setting overrides are neutralized for them.
+Each session resolves its preset in this order:
+
+1. `/freehand preset <name>` for that session.
+2. Outside `agents`: stock OMP.
+3. The first matching `models` rule. A pattern matches the whole `provider/model` or the model id, case-insensitive; `*` matches anything.
+4. The agent's own `agents` entry (`main=…`, `task=…`); subagents fall back to `all=…`.
+5. The global `preset`. With `inherit`, saved profiles apply as before, including `/freehand profile save model` bindings.
+
+```sh
+omp plugin config set omp-freehand agents "main=freehand,task=hybrid,scout=stock"
+omp plugin config set omp-freehand models "*deepseek-v4.1-flash*=stock,*opus-5.5*=freehand"
+```
+
+A model rule never widens `agents`: `reviewer` stays stock above even on Opus. Switching models re-resolves at the next prompt; a session that becomes stock gets its native tools, prompt and settings back, and one that leaves stock starts Freehand fresh. Stock sessions have no Freehand tool, overlays, meter or UI, and inherited prompt-setting overrides are neutralized for them; `/freehand` there still offers `preset`, `agents`, `models` and `settings`.
 
 - **Prompt** (`promptMode=descriptive`): replaces OMP's harness rules with a ~200-word runtime description; project/user context and the skill catalog are kept unless switched off. In descriptive mode the plugin writes `freehand-system-prompt.md` beside the transcript and registers one exact `systemPromptTemplates` entry (the lowercased `provider/id`), merged into the current record so other model templates survive; the override is restored on off/shutdown. If the native registry or template write is unavailable it falls back to per-turn replacement, and `/freehand status` or `doctor` names the active route. An unrecognized base prompt is left unchanged (`/freehand prompt` shows the status). `skills off` adds a session-only native `skillful=false` override (skills stay loadable via `skill://`); OMP applies it at the next base-prompt rebuild.
 - **Transcript file** (`contextAccess=file|both`): written after every turn beside the session's other artifacts and named in the prompt as `local://freehand-transcript.json` (a temp path is used only when the session has no artifacts dir, e.g. `--no-session`; in-scope subagents get their own `freehand-transcript.<agent>.json`). Edits are adopted before the next request and at turn end, journaled as reversible overlays (originals kept), and survive restart. Invalid edits are rejected whole and reported in the meter line; the file is then rewritten to the current state. If the provider rejects the next request (HTTP 400/413/415/422, invalid request, tool pairing or validation errors), the adopted edit is reverted and the meter reports it; rate limits, 5xx, network errors and aborts revert nothing. Real messages are never reordered; tool calls and their results are omitted together. With `editTiming=cache-aware`, an edit whose prompt-cache rebuild would take more than ~10 requests to pay back is deferred (and reported) until the cache is cold or the edit becomes cheap; `immediate` applies every edit at once, like FreeHand.

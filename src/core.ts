@@ -4,8 +4,8 @@ import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirS
 import { tmpdir, homedir } from "node:os";
 import { join, isAbsolute, dirname, basename } from "node:path";
 
-import { PLUGIN_NAME, PRESETS, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, parseAgentScope, agentInScope } from "./settings.ts";
-import type { NativeSettingWriter, ResolvedModeSettings, RemindersMode, PluginSettingsApi, AgentScope } from "./settings.ts";
+import { PLUGIN_NAME, RULE_PRESETS, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, parseAgentScope, parseModelRules, formatAgentScope, sessionPreset } from "./settings.ts";
+import type { NativeSettingWriter, ResolvedModeSettings, RemindersMode, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget } from "./settings.ts";
 import { resolveProfilePath, uiAvailable, compatibility } from "./compat.ts";
 import { prepareCached } from "./perf.ts";
 import { safeText, updateStatus, clearUI, updateUiPulse, choose, editNativeSettings, formatNativeSettingsReview, confirmUI, controlCenter, notifyUI } from "./ui.ts";
@@ -30,6 +30,7 @@ export type FreehandHost = PluginSettingsApi & {
   findScopedSettings?: (cwd?: string) => unknown;
 };
 let liveAgentScope:string|null=null;
+let liveModelRules:string|null=null;
 export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettings?:(name:string,cwd:string)=>Promise<unknown>;writeSetting?:NativeSettingWriter;resolvePath?:typeof resolveProfilePath;nativeAdapter?:()=>NativeAdapter;host?:FreehandHost} = {}) {
   if(typeof pi?.on!=="function"||typeof pi?.registerCommand!=="function"||typeof pi?.registerTool!=="function"||typeof pi?.getActiveTools!=="function"||typeof pi?.setActiveTools!=="function"||!pi.zod)return;
   let registeredLoadMode:"essential"|"discoverable"="essential";
@@ -37,7 +38,8 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   type AgentContext = {agent?:{kind?:string;name?:string};sessionManager?:{getSessionId?():string|null}};
   const states = new Map<string, State>();
   const sessionAgents = new Map<string,{kind?:string;name?:string}>();
-  const isolatedSessions = new Set<string>();
+  // Sessions Freehand stays out of (stock preset), with the settings read at start.
+  const isolatedSessions = new Map<string,SettingsSnapshot|undefined>();
   const isolatedPrompts = new Set<string>();
   const native = options.nativeAdapter?.() ?? createNativeAdapter();
   let registered = false;
@@ -51,21 +53,33 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     if(known.kind === "sub" && known.name !== name) return undefined;
     return states.get(id);
   };
-  function agentScopeText(s?:State):string {
+  // Session-only preset chosen with /freehand preset; beats agent and model rules.
+  const sessionPresets = new Map<string,RulePreset>();
+  function agentScopeText(prefs?:NativePreferences):string {
     if(liveAgentScope) return liveAgentScope;
-    const configured = s?.nativeSettings?.preferences?.agents;
+    const configured = prefs?.agents;
     return typeof configured === "string" ? configured : "main";
   }
-  function effectiveAgentScope(s?:State):AgentScope {
-    const parsed = parseAgentScope(agentScopeText(s));
-    return "error" in parsed ? {main:true,all:false,names:[]} : parsed;
+  function effectiveAgentScope(prefs?:NativePreferences):AgentScope {
+    const parsed = parseAgentScope(agentScopeText(prefs));
+    return "error" in parsed ? {main:true,all:false,names:[],presets:{}} : parsed;
   }
-  function agentScopeLabel(scope:AgentScope):string {
-    const parts:string[]=[];
-    if(scope.main) parts.push("main");
-    if(scope.all) parts.push("all");
-    parts.push(...scope.names);
-    return parts.join(",") || "main";
+  function effectiveModelRules(prefs?:NativePreferences):ModelRule[] {
+    const parsed = parseModelRules(liveModelRules ?? (typeof prefs?.models === "string" ? prefs.models : ""));
+    return "error" in parsed ? [] : parsed;
+  }
+  const agentScopeLabel = formatAgentScope;
+  const modelRulesLabel = (rules:ModelRule[]) => rules.map(rule=>`${rule.pattern}=${rule.preset}`).join(",") || "none";
+  // The preset this session should run with its current agent and model.
+  function targetPreset(ctx:any,prefs?:NativePreferences):PresetTarget {
+    const forced=sessionPresets.get(ctx?.sessionManager?.getSessionId?.());
+    if(forced) return {preset:forced,source:"session"};
+    return sessionPreset(effectiveAgentScope(prefs),effectiveModelRules(prefs),ctx?.agent,modelKey(ctx),prefs?.preset);
+  }
+  // Native preferences with the session's resolved preset in place of the global one.
+  function presetPreferences(s:State):NativePreferences {
+    const prefs=s.nativeSettings?.preferences??{};
+    return s.preset&&s.preset!=="inherit"?{...prefs,preset:s.preset as NativePreferences["preset"]}:prefs;
   }
   const refreshStatus = (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) updateStatus(ctx,s,modelKey(ctx)); };
   const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s)); };
@@ -579,13 +593,16 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   }
   async function restoreProfile(s:State,ctx:any,saved:SavedProfile|null) {
     const legacy=saved?.onlyModel?scopedRows(saved).find(row=>row.onlyModel===modelKey(ctx)):saved;
-    const selected=mergePreferences<SavedProfile>(legacy,!!saved?.onlyModel&&!legacy,s.nativeSettings?.preferences??{});
+    // A model rule or session preset names this model explicitly, so a missing
+    // legacy model binding does not turn it off.
+    const explicit=s.presetSource==="model"||s.presetSource==="session";
+    const selected=mergePreferences<SavedProfile>(legacy,!!saved?.onlyModel&&!legacy&&!explicit,presetPreferences(s));
     // Discard a transient export before changing its owning profile. Historical edits
     // remain in the branch journal; off mode does not apply those edits.
     discardTranscript(s);
     s.active=[];s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined;s.cleanupOpportunityOpen=false;s.catalog=[];s.promptReport=undefined;s.lastFooter=undefined;
     s.promptCache=undefined;
-    const pref=s.nativeSettings?.preferences??{};
+    const pref=presetPreferences(s);
     if(pref.contextEditing==="paused"||pref.contextEditing==="enabled")s.editsPaused=pref.contextEditing==="paused";
     s.uiPrefs=effectiveUi(pref);
     s.memoryMode=selected?.memoryMode??"lean";s.promptMode=selected?.promptMode??"normal";
@@ -611,40 +628,112 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     }
     s.lastModel=modelKey(ctx);
   }
+  // Freehand stays out of a stock session: no state or hooks, and leaked
+  // ancestor overrides restored to their baselines for this session.
+  async function isolateSession(ctx:any,id:string,snapshot:SettingsSnapshot|undefined) {
+    const known=isolatedSessions.has(id);
+    isolatedSessions.set(id,snapshot);
+    isolatedKeys.set(id,isolationKey(ctx));
+    if(known)return;
+    let isolation:{restored:string[];promptAffected:boolean}={restored:[],promptAffected:false};
+    try { isolation=await native.isolate(ctx); } catch { /* fail closed: no state or hooks */ }
+    if(isolation.promptAffected) isolatedPrompts.add(id); else isolatedPrompts.delete(id);
+  }
+  async function activateSession(ctx:any,id:string,s:State):Promise<boolean> {
+    const agent=ctx.agent;
+    states.set(id,s);
+    sessionAgents.set(id,{kind:agent.kind,name:agent.kind==="sub"&&typeof agent.name==="string"?agent.name.trim().toLowerCase():undefined});
+    const profileLocation=await (options.resolvePath??(()=>resolveProfilePath(options.host?.getAgentDir)))();
+    s.profileLocation=profileLocation;
+    try {register(loadMode(s.nativeSettings?.preferences??{}));} catch(e){states.delete(id);sessionAgents.delete(id);if(isMainAgent(ctx))notifyUI(ctx,`Freehand startup refused: ${String(e)}`,"warning");return false;}
+    let saved:SavedProfile|null=null;
+    try {saved=readProfile(profileLocation.path);} catch(e) {if(isMainAgent(ctx))notifyUI(ctx,`Freehand profile ignored: ${String(e)}`,"warning");}
+    s.savedScope=saved?.onlyModel?saved:undefined;
+    await restoreProfile(s,ctx,saved);
+    return true;
+  }
+  function newState():State {
+    const original = pi.getActiveTools().filter(t => t !== TOOL);
+    return {memoryMode:"lean",promptMode:"normal",skillMode:"full",catalog:[],profile:"off", original, active:[], started:Date.now(), samples:[], observedTurns:0, autoTelemetry:false, telemetryPrepared:0};
+  }
   pi.on("session_start", async (_event,ctx) => {
     const agent = ctx?.agent;
     if (agent?.kind !== "main" && agent?.kind !== "sub") return;
     const id = ctx.sessionManager.getSessionId();
     if (states.has(id)) return;
-    const original = pi.getActiveTools().filter(t => t !== TOOL);
-    const s: State = {memoryMode:"lean",promptMode:"normal",skillMode:"full",catalog:[],profile:"off", original, active:[], started:Date.now(), samples:[], observedTurns:0, autoTelemetry:false, telemetryPrepared:0};
+    const s=newState();
     s.nativeSettings=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
     s.uiPrefs=effectiveUi(s.nativeSettings.preferences);
-    if(!agentInScope(effectiveAgentScope(s),agent)) {
-      if(!isolatedSessions.has(id)) {
-        isolatedSessions.add(id);
-        let isolation:{restored:string[];promptAffected:boolean}={restored:[],promptAffected:false};
-        try { isolation=await native.isolate(ctx); } catch { /* fail closed: no state or hooks */ }
-        if(isolation.promptAffected) isolatedPrompts.add(id); else isolatedPrompts.delete(id);
-      }
-      return;
-    }
-    states.set(id,s);
-    sessionAgents.set(id,{kind:agent.kind,name:agent.kind==="sub"&&typeof agent.name==="string"?agent.name.trim().toLowerCase():undefined});
-    const profileLocation=await (options.resolvePath??(()=>resolveProfilePath(options.host?.getAgentDir)))();
-    s.profileLocation=profileLocation;
-    try {register(loadMode(s.nativeSettings.preferences));} catch(e){states.delete(id);sessionAgents.delete(id);if(isMainAgent(ctx))notifyUI(ctx,`Freehand startup refused: ${String(e)}`,"warning");return;}
-    let saved:SavedProfile|null=null;
-    try {saved=readProfile(profileLocation.path);} catch(e) {if(isMainAgent(ctx))notifyUI(ctx,`Freehand profile ignored: ${String(e)}`,"warning");}
+    const target=targetPreset(ctx,s.nativeSettings.preferences);
+    if(target.preset==="stock")return isolateSession(ctx,id,s.nativeSettings);
+    s.preset=target.preset;s.presetSource=target.source;
     if(isMainAgent(ctx)&&s.nativeSettings.ignored.length)notifyUI(ctx,`Freehand: invalid native preferences ignored (${s.nativeSettings.ignored.join(", ")}); /freehand doctor`,"warning");
     if(isMainAgent(ctx)&&options.nativeSettings&&s.nativeSettings.status!=="native")notifyUI(ctx,"Freehand: native plugin settings unavailable; using scoped legacy preferences. /freehand doctor", "warning");
-    s.savedScope=saved?.onlyModel?saved:undefined;
-    await restoreProfile(s,ctx,saved);
+    if(!await activateSession(ctx,id,s))return;
     refreshStatus(ctx,s);
     if(isMainAgent(ctx)&&!s.uiPrefs?.quietStartup)notifyUI(ctx,`Freehand v40: ${s.profile}; effort=${s.effortGrant?.ceiling??"off"}. /freehand`,"info");
   });
-  // One cleanup-opportunity episode: open and count once, then close when no
-  // actionable candidates remain. This observer never emits model output.
+  // Re-resolve the session's preset when its model, the agent/model rules, or
+  // a session preset changed. Returns true when the base prompt must be rebuilt.
+  async function retarget(ctx:any,force=false,quiet=false):Promise<boolean> {
+    const id=ctx?.sessionManager?.getSessionId?.();
+    if(!id)return false;
+    const s=get(ctx);
+    if(!s){
+      if(!isolatedSessions.has(id))return false;
+      const snapshot=isolatedSessions.get(id);
+      if(!force&&isolatedKeys.get(id)===isolationKey(ctx))return false;
+      isolatedKeys.set(id,isolationKey(ctx));
+      const target=targetPreset(ctx,snapshot?.preferences),preset=target.preset;
+      if(preset==="stock")return false;
+      // Stock → Freehand: drop the isolation records, then start as a fresh session.
+      try { await native.clear(ctx); } catch { /* overrides die with the session */ }
+      isolatedSessions.delete(id);isolatedPrompts.delete(id);
+      const next=newState();
+      next.nativeSettings=snapshot;next.uiPrefs=effectiveUi(snapshot?.preferences??{});next.preset=preset;next.presetSource=target.source;
+      if(!await activateSession(ctx,id,next)){await isolateSession(ctx,id,snapshot);return false;}
+      if(!quiet)notifyUI(ctx,`Freehand: preset ${preset} (${target.source}) for ${modelKey(ctx)??"this model"}.`,"info");
+      return true;
+    }
+    const target=targetPreset(ctx,s.nativeSettings?.preferences),preset=target.preset;
+    if(!force&&preset===s.preset&&target.source===s.presetSource)return false;
+    if(preset==="stock"){
+      // Freehand → stock: restore the native tool selection and every override.
+      try{discardTranscript(s);}catch{/* temporary transcript cleanup is best effort */}
+      try{await apply(s,"off");}catch{/* keep going: overrides still clear */}
+      await clearNative(s,ctx);
+      resetUI(ctx,s);
+      states.delete(id);sessionAgents.delete(id);runtimes.delete(s);
+      await isolateSession(ctx,id,s.nativeSettings);
+      if(!quiet)notifyUI(ctx,`Freehand: stock OMP (${target.source}) for ${modelKey(ctx)??"this model"}.`,"info");
+      return true;
+    }
+    s.preset=preset;s.presetSource=target.source;
+    let saved:SavedProfile|null=null;
+    try {saved=readProfile(s.profileLocation?.path??null);} catch { /* keep the model scope only */ }
+    s.savedScope=saved?.onlyModel?saved:undefined;
+    await restoreProfile(s,ctx,saved);
+    if(!quiet)notifyUI(ctx,`Freehand: preset ${preset} (${target.source}) for ${modelKey(ctx)??"this model"}: ${s.profile}.`,"info");
+    return true;
+  }
+  // /freehand agents, models and preset bump the epoch so stock sessions re-resolve.
+  let rulesEpoch=0;
+  const isolatedKeys=new Map<string,string>();
+  const isolationKey=(ctx:any)=>`${modelKey(ctx)??""}|${rulesEpoch}`;
+  // Sessions whose next prompt must be rebuilt after a command switched presets.
+  const rebuildNext=new Set<string>();
+  // Force one base-prompt rebuild so the prompt matches the current overrides.
+  async function rebuiltPrompt(ctx:any,current:unknown):Promise<string[]|undefined> {
+    if(typeof ctx?.hideSkill!=="function"||typeof ctx?.unhideSkill!=="function"||typeof ctx?.getSystemPrompt!=="function")return undefined;
+    try {
+      await ctx.hideSkill("__freehand_noop__");
+      await ctx.unhideSkill("__freehand_noop__");
+      const rebuilt=await ctx.getSystemPrompt();
+      const next=Array.isArray(rebuilt)?rebuilt:[rebuilt];
+      const previous=Array.isArray(current)?current:[current];
+      return next.length!==previous.length||next.some((block,index)=>block!==previous[index])?next:undefined;
+    } catch { return undefined; }
+  }
   function observeCleanupOpportunity(s: State, actionable: boolean) {
     if(!actionable||s.editsPaused){s.cleanupOpportunityOpen=false;return;}
     if(s.cleanupOpportunityOpen)return;
@@ -690,7 +779,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const s=get(ctx);
     if(!s) {
       if(isolatedSessions.delete(id)) {
-        isolatedPrompts.delete(id);
+        isolatedPrompts.delete(id);isolatedKeys.delete(id);sessionPresets.delete(id);
         try { await native.clear(ctx); } catch { /* overrides die with the session */ }
       }
       return;
@@ -706,7 +795,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     states.delete(id);
     sessionAgents.delete(id);
     isolatedSessions.delete(id);
-    isolatedPrompts.delete(id);
+    isolatedPrompts.delete(id);isolatedKeys.delete(id);sessionPresets.delete(id);
   });
   function fileStat(path:string):{size:number;mtimeMs:number}|null {
     try {const stat=lstatSync(path);return stat.isFile()&&!stat.isSymbolicLink()?{size:stat.size,mtimeMs:stat.mtimeMs}:null;} catch {return null;}
@@ -1010,33 +1099,29 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     return rows;
   }
   pi.on("before_agent_start", async (event,ctx) => {
-    const isolatedId=ctx?.sessionManager?.getSessionId?.();
-    if(isolatedId&&isolatedPrompts.delete(isolatedId)){
-      if(typeof ctx?.hideSkill==="function"&&typeof ctx?.unhideSkill==="function"&&typeof ctx?.getSystemPrompt==="function"){
-        try {
-          // Force one base-prompt rebuild so leaked ancestor template/skill
-          // overrides cannot shape this out-of-scope request.
-          await ctx.hideSkill("__freehand_noop__");
-          await ctx.unhideSkill("__freehand_noop__");
-          const rebuilt=await ctx.getSystemPrompt();
-          const next=Array.isArray(rebuilt)?rebuilt:[rebuilt];
-          const previous=Array.isArray(event.systemPrompt)?event.systemPrompt:[event.systemPrompt];
-          if(next.length!==previous.length||next.some((block,index)=>block!==previous[index]))return {systemPrompt:next};
-        } catch { /* keep the stock prompt */ }
-      }
-      return;
+    const sessionId=ctx?.sessionManager?.getSessionId?.();
+    const previousModel=get(ctx)?.lastModel;
+    // The model, agent/model rules or session preset may select another preset now.
+    const switched=await retarget(ctx)||(!!sessionId&&rebuildNext.delete(sessionId));
+    if(sessionId&&isolatedSessions.has(sessionId)){
+      // Stock: rebuild once so leaked ancestor or earlier Freehand overrides
+      // cannot shape this request.
+      if(!isolatedPrompts.delete(sessionId)&&!switched)return;
+      const next=await rebuiltPrompt(ctx,event.systemPrompt);
+      return next?{systemPrompt:next}:undefined;
     }
     const s=get(ctx);
     if (!s) return;
+    if(switched){const next=await rebuiltPrompt(ctx,event.systemPrompt);if(next)event={...event,systemPrompt:next};}
     const currentModel = modelKey(ctx);
-    if (s.lastModel && currentModel && s.lastModel !== currentModel) s.coldCachePending = true;
+    if (previousModel && currentModel && previousModel !== currentModel) s.coldCachePending = true;
     // A native prompt preparation may retry after setActiveTools changes the base.
     // Mark the applied identity only after success; subsequent preparation is idempotent.
     if(s.assistantGrant&&s.assistantGrant!==assistantIdentity(ctx)){s.assistantGrant=undefined;s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;}
     if(s.dynamicGrant&&s.dynamicGrant.model!==modelKey(ctx)) {
       try {await revokeDynamic(s);} catch {notifyUI(ctx,"Freehand: native tool selection did not fully restore on model change; check /freehand dynamic status.","warning");}
     }
-    if(s.savedScope && s.lastModel!==modelKey(ctx)) {
+    if(!switched && s.savedScope && s.lastModel!==modelKey(ctx)) {
       await restoreProfile(s,ctx,s.savedScope);
       notifyUI(ctx,`Freehand: model profile applied for ${s.lastModel??"unknown model"}: ${s.profile}.`,"info");
     } else if(s.lastModel && currentModel && s.lastModel!==currentModel) {
@@ -1097,7 +1182,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     refreshStatus(ctx,s);
     return {systemPrompt:[...tactics.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
   });
-  const commandDescription="Freehand v40: menu | agents [main|all|names] | preset | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
+  const commandDescription="Freehand v40: menu | agents [main|all|names][=preset],… | agents reset | models <pattern=preset>,… | models none | models reset | preset [auto|stock|native|balanced|autonomous|raw|off|freehand|hybrid] | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
   async function reloadPluginSettings(ctx:{cwd:string},s:State,path:string|null,saved:readonly NativeSettingChange[]=[],failure?:string) {
     const next=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
     const outcome=(saved.length?`Saved ${saved.map(({key,value})=>`${key} = ${value}`).join(", ")}. `:"")+(failure?`${failure} `:"");
@@ -1105,47 +1190,109 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     try {
       const profile=readProfile(path);
       s.nativeSettings=next;s.editsPaused=false;s.assistantGrant=undefined;
-      await restoreProfile(s,ctx,profile);
-      s.savedScope=profile?.onlyModel?profile:undefined;
+      const id=ctx.sessionManager?.getSessionId?.();
+      if(id)sessionPresets.delete(id);
+      // Saved settings may select another preset, including stock for this session.
+      if(await retarget(ctx,true,true)&&id)rebuildNext.add(id);
+      if(!get(ctx))return notifyUI(ctx,`${outcome}Saved preferences applied: this session now runs stock OMP.`,failure?"warning":"info");
       resetUI(ctx,s);
       const overrides=saved.filter(({key,value})=>next.preferences[key]!==value);
       const overridden=overrides.length?` ${overrides.map(({key})=>`Effective ${key} is still ${next.preferences[key]??"unset"}`).join("; ")}; check project overrides.`:"";
       return notifyUI(ctx,`${outcome}Saved/native preferences applied; requested discovery=${loadMode(next.preferences)} (registered=${registeredLoadMode}; restart if different). Session-only changes replaced.${overridden}`,failure||overrides.length?"warning":"info");
     } catch(e) {return notifyUI(ctx,`${outcome}Reload failed; inspect /freehand status: ${String(e)}`,"warning");}
   }
-  async function handleAgentScopeCommand(rawArgs:string,ctx:any,s?:State):Promise<unknown> {
-    const cmd=rawArgs.trim().toLowerCase();
-    let configured=liveAgentScope??(typeof s?.nativeSettings?.preferences?.agents==="string"?s.nativeSettings.preferences.agents:undefined);
-    if(!configured&&!s){
-      try {
-        const snapshot=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
-        configured=typeof snapshot.preferences.agents==="string"?snapshot.preferences.agents:undefined;
-      } catch { /* show the default */ }
+  // Settings this session resolves against: live state, else the stock snapshot, else a fresh read.
+  async function sessionPreferences(ctx:any,s?:State):Promise<NativePreferences> {
+    if(s)return s.nativeSettings?.preferences??{};
+    const id=ctx?.sessionManager?.getSessionId?.();
+    const snapshot=id?isolatedSessions.get(id):undefined;
+    if(snapshot)return snapshot.preferences;
+    try {return (await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host)).preferences;} catch {return {};}
+  }
+  // /freehand agents and /freehand models: process-wide overrides that every
+  // session re-resolves at its next prompt.
+  async function handleRulesCommand(rawArgs:string,ctx:any,s?:State):Promise<unknown> {
+    const [word,...rest]=rawArgs.trim().split(/\s+/);
+    const kind=word.toLowerCase()==="models"?"models":"agents";
+    const value=rest.join(" ").trim();
+    const prefs=await sessionPreferences(ctx,s);
+    const live=kind==="agents"?liveAgentScope:liveModelRules;
+    const label=kind==="agents"?agentScopeLabel(effectiveAgentScope(prefs)):modelRulesLabel(effectiveModelRules(prefs));
+    const usage=kind==="agents"?"/freehand agents <main|all|names>[=preset],…":"/freehand models <pattern=preset>,… | none";
+    if(!value)return notifyUI(ctx,`Freehand ${kind}: ${label}${live!==null?" (session command override)":""}. Use ${usage}; reset returns to saved settings.`,"info");
+    if(value.toLowerCase()==="reset"){
+      if(kind==="agents")liveAgentScope=null; else liveModelRules=null;
+      rulesEpoch++;
+      const saved=kind==="agents"?agentScopeLabel(effectiveAgentScope(prefs)):modelRulesLabel(effectiveModelRules(prefs));
+      return notifyUI(ctx,`Freehand ${kind}: ${saved} (saved settings). Each session in this OMP process switches at its next prompt.`,"info");
     }
-    if(cmd==="agents") {
-      const parsed=parseAgentScope(configured??"main");
-      const shown="error" in parsed?"main":agentScopeLabel(parsed);
-      return notifyUI(ctx,`Freehand agents: ${shown}${liveAgentScope?" (session command override)":""}. Use /freehand agents <main|all|names>.`,"info");
+    if(kind==="agents"){
+      const parsed=parseAgentScope(value);
+      if("error" in parsed)return notifyUI(ctx,`Freehand agents unchanged: ${parsed.error}`,"warning");
+      liveAgentScope=agentScopeLabel(parsed);
+    } else {
+      const text=value.toLowerCase()==="none"?"":value;
+      const parsed=parseModelRules(text);
+      if("error" in parsed)return notifyUI(ctx,`Freehand models unchanged: ${parsed.error}`,"warning");
+      liveModelRules=parsed.map(rule=>`${rule.pattern}=${rule.preset}`).join(",");
     }
-    const parsed=parseAgentScope(rawArgs.trim().slice("agents ".length).trim());
-    if("error" in parsed)return notifyUI(ctx,`Freehand agents unchanged: ${parsed.error}`,"warning");
-    liveAgentScope=agentScopeLabel(parsed);
-    return notifyUI(ctx,`Freehand agents: ${liveAgentScope}. Applies to agent sessions started afterwards (subagents and new sessions) in this OMP process; already running sessions keep their current state. Save it in /freehand settings to keep it after restart.`,"info");
+    rulesEpoch++;
+    const shown=kind==="agents"?liveAgentScope:modelRulesLabel(effectiveModelRules({}));
+    return notifyUI(ctx,`Freehand ${kind}: ${shown}. Each session in this OMP process switches at its next prompt. Save it in /freehand settings to keep it after restart.`,"info");
+  }
+  // /freehand preset <name>: this session only; beats agent and model rules.
+  // auto drops the session preset and returns to the rules.
+  async function handlePresetCommand(cmd:string,ctx:any,s?:State):Promise<unknown> {
+    const id=ctx?.sessionManager?.getSessionId?.();
+    if(!id)return notifyUI(ctx,"Session identity unavailable; preset unchanged.","warning");
+    const options_=["auto",...RULE_PRESETS];
+    const name=cmd==="preset"?await choose(ctx,`Session preset (now ${s?.preset??"stock"}${sessionPresets.has(id)?", set for this session":""})`,options_):cmd.slice(7).trim();
+    if(!name)return;
+    if(!options_.includes(name))return notifyUI(ctx,`Presets: ${options_.join(" | ")}. auto follows the agents/models rules. Session only; no new grants.`,"info");
+    if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",name==="stock"?"Run this session as stock OMP? Freehand restores the native tools, prompt and settings.":`Apply ${name} to this session? No new permissions. Save it in /freehand settings to keep it.`))return;
+    if(name==="auto")sessionPresets.delete(id); else sessionPresets.set(id,name as RulePreset);
+    rulesEpoch++;
+    try {
+      if(await retarget(ctx,true,true))rebuildNext.add(id);
+    } catch(e) {return notifyUI(ctx,`Preset failed: ${String(e)}`,"warning");}
+    const now=get(ctx);
+    return notifyUI(ctx,now?`Preset ${now.preset} applied for this session (${now.profile}). No effort grant created.`:"This session now runs stock OMP. /freehand preset auto returns to the rules.","info");
+  }
+  // A stock session has no Freehand state; only rule, preset and settings commands work.
+  async function handleStockCommand(rawArgs:string,cmd:string,ctx:any):Promise<unknown> {
+    const id=ctx?.sessionManager?.getSessionId?.();
+    if(cmd==="agents"||cmd.startsWith("agents ")||cmd==="models"||cmd.startsWith("models "))return handleRulesCommand(rawArgs,ctx);
+    if(!id||!isolatedSessions.has(id))return notifyUI(ctx,"Freehand is not active for this agent or has not initialized.","warning");
+    if(cmd==="preset"||cmd.startsWith("preset "))return handlePresetCommand(cmd,ctx);
+    if(cmd==="settings"&&options.nativeSettings&&uiAvailable(ctx)&&(typeof ctx.ui.formDialog==="function"||typeof ctx.ui.select==="function")){
+      const snapshot=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
+      if(snapshot.status!=="native")return notifyUI(ctx,"Cannot read installed Freehand settings in this OMP session.","warning");
+      const changes=await editNativeSettings(ctx,snapshot.preferences);
+      if(!changes.length)return;
+      const review=formatNativeSettingsReview(snapshot.preferences,changes);
+      if(!await confirmUI(ctx,changes.length===1?"Save Freehand plugin setting":"Save Freehand plugin settings",`Save to your OMP user preferences for omp-freehand?\n\n${review}`))return;
+      for(const {key,value} of changes){
+        try{await writeNativeSetting(ctx.cwd,key,value,options.writeSetting,options.host);}
+        catch(e){return notifyUI(ctx,`Freehand could not save ${key}: ${String(e)}`,"warning");}
+      }
+      isolatedSessions.set(id,await readNativeSettings(ctx.cwd,true,options.readSettings,options.host));
+      rulesEpoch++;
+      return notifyUI(ctx,`Saved ${changes.map(({key,value})=>`${key} = ${value}`).join(", ")}. This session re-resolves its preset at the next prompt.`,"info");
+    }
+    const prefs=await sessionPreferences(ctx);
+    return notifyUI(ctx,`Freehand: stock OMP for this ${ctx?.agent?.kind==="sub"?`${ctx.agent.name??"sub"} agent`:"session"} (model ${modelKey(ctx)??"unknown"}; agents=${agentScopeLabel(effectiveAgentScope(prefs))}; models=${modelRulesLabel(effectiveModelRules(prefs))}). Use /freehand preset <name>, agents, models or settings.`,"info");
   }
   async function handleCommand(args:string,ctx:any):Promise<unknown> {
       const rawArgs=args.trim();
       const cmd=rawArgs.toLowerCase() || "menu";
       const s=get(ctx);
-      if (!s) {
-        if(cmd==="agents"||cmd.startsWith("agents "))return handleAgentScopeCommand(rawArgs,ctx);
-        return notifyUI(ctx,"Freehand is not active for this agent or has not initialized.","warning");
-      }
-      if(cmd==="agents"||cmd.startsWith("agents "))return handleAgentScopeCommand(rawArgs,ctx,s);
+      if (!s) return handleStockCommand(rawArgs,cmd,ctx);
+      if(cmd==="agents"||cmd.startsWith("agents ")||cmd==="models"||cmd.startsWith("models "))return handleRulesCommand(rawArgs,ctx,s);
       const profileLocation=s.profileLocation??{path:null,source:"not-initialized"};
       if(cmd==="menu")return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
-      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; agents=${agentScopeLabel(effectiveAgentScope(s))}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
+      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; preset=${s.preset??"inherit"}; agents=${agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences))}; models=${modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences))}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
       if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
-      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",agents:agentScopeLabel(effectiveAgentScope(s)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
+      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",preset:s.preset??"inherit",agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
       if(cmd==="perf") {
         const totalCalls=Object.values(s.perf?.actions??{}).reduce((a,b)=>a+b,0);
         return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,cleanupOpportunityOpen:!!s.cleanupOpportunityOpen,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
@@ -1175,16 +1322,10 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         return reloadPluginSettings(ctx,s,profileLocation.path,changes);
       }
       if(cmd==="settings"||cmd==="settings status"){
-        return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{agents:agentScopeLabel(effectiveAgentScope(s)),prompt:s.promptMode,tools:s.profile,telemetry:telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"/freehand settings opens the persistent Freehand editor in interactive OMP; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control."},null,2),"info");
+        return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{preset:s.preset??"inherit",agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),prompt:s.promptMode,tools:s.profile,telemetry:telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"/freehand settings opens the persistent Freehand editor in interactive OMP; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control."},null,2),"info");
       }
       if(cmd==="settings reload")return reloadPluginSettings(ctx,s,profileLocation.path);
-      if(cmd==="preset"||cmd.startsWith("preset ")){
-        const name=cmd==="preset"?await choose(ctx,"Select session preset",Object.keys(PRESETS)):cmd.slice(7);
-        if(!name||!Object.prototype.hasOwnProperty.call(PRESETS,name))return notifyUI(ctx,"Presets: native | balanced | autonomous | raw | off. Session only; no new grants.","info");
-        if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",`Apply ${name} to this session? Native tool baseline is restored; no new permissions. Persist separately if desired.`))return;
-        const p=PRESETS[name as keyof typeof PRESETS];
-        try{discardTranscript(s);applyMode(s,resolveModeSettings({},p));s.memoryMode=p.memoryMode;s.promptMode=p.promptMode;s.skillMode=p.skillMode;s.autoTelemetry=p.autoTelemetry&&!s.meter;rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;await syncNative(s,ctx,p.profile);await apply(s,p.profile);s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:false,adaptiveTelemetry:false,...(s.meter&&typeof s.nativeSettings?.preferences?.telemetryInterval!=="number"?{telemetryInterval:1}:{})};s.lastFooter=undefined;s.lastAlertKey=undefined;s.catalog=[];s.promptCache=undefined;s.promptReport=undefined;if(p.profile==="off")s.effortGrant=undefined;return notifyUI(ctx,`Preset ${name} applied for this session. No effort grant created; /freehand effort for current grant.`,"info");}catch(e){return notifyUI(ctx,`Preset failed: ${String(e)}`,"warning");}
-      }
+      if(cmd==="preset"||cmd.startsWith("preset "))return handlePresetCommand(cmd,ctx,s);
       if(cmd==="configure"){
         const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Meter style","Edit timing","Cues","Reminders","TTSR","Intent tracing","Bash output","Auto-prune","Compaction","Effort grant","Context editing","Status indicator"]);
         if(!category)return;

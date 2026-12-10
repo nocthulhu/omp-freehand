@@ -4,12 +4,17 @@ import {basename} from "node:path";
 // This adapter only consumes allowlisted preference fields. Neither project settings
 // nor a preset can create an effort grant, an assistant grant, or a dynamic tool grant.
 export const PLUGIN_NAME = "omp-freehand";
+// Presets a session can resolve to. stock means Freehand stays out of that
+// session entirely (stock OMP prompt, tools, and settings).
+export const RULE_PRESETS = ["stock","native","balanced","autonomous","raw","off","freehand","hybrid"] as const;
+export type RulePreset = typeof RULE_PRESETS[number];
 export const SETTINGS_SCHEMA = {
-  preset:{type:"enum",values:["inherit","native","balanced","autonomous","raw","off","freehand","hybrid"],default:"inherit",description:"Autonomy preset; inherit keeps the saved profile. Presets never create grants. In Tern, open /freehand settings to choose and save a preset."},
+  preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:"Autonomy preset; inherit keeps the saved profile, stock leaves OMP untouched. Per-agent and per-model presets go in agents and models. Presets never create grants. In Tern, open /freehand settings to choose and save a preset."},
   promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:"Prompt style override. descriptive is the Freehand-style runtime description (no workflow rules). An explicit --system-prompt-template still takes precedence."},
   promptProjectContext:{type:"boolean",default:true,description:"Descriptive mode only: keep the project/user context (AGENTS.md, project-context, user rules, workstation info) after the runtime description."},
   toolProfile:{type:"enum",values:["inherit","native","hybrid","bash","off"],default:"inherit",description:"Native tool selection profile. Never widens a restricted or off profile; dynamic grants stay explicit."},
-  agents:{type:"string",default:"main",description:"Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer."},
+  agents:{type:"string",default:"main",description:"Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer. Add =preset to give one its own preset, e.g. main=freehand,task=hybrid,scout=stock. Unlisted agents stay stock."},
+  models:{type:"string",default:"",description:"Per-model presets for agents Freehand applies to: comma-separated pattern=preset, matched against provider/model or the model id; * matches anything. Example: *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. A model rule beats the agent's preset; the first matching rule wins."},
   skillMode:{type:"enum",values:["inherit","catalog","full","off"],default:"inherit",description:"Verified skill catalog (compact), full native skill descriptions, or off to omit skills from the descriptive prompt and disable OMP's prompt skill listing for the session (skill:// stays available)."},
   memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:"Memory tool exposure in the hybrid profile only; the native memory backend is unchanged."},
   cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:"off removes the appended Freehand policy line and advice text from pulses; the tool and data sources stay available."},
@@ -87,14 +92,50 @@ export const PRESETS = {
   hybrid:{profile:"hybrid",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"both",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];
-export type AgentScope = {main:boolean;all:boolean;names:string[]};
+export type AgentScope = {main:boolean;all:boolean;names:string[];presets:Record<string,RulePreset>};
+const isRulePreset=(v:string):v is RulePreset=>(RULE_PRESETS as readonly string[]).includes(v);
 export function parseAgentScope(text:unknown):AgentScope|{error:string} {
   if(typeof text!=="string")return {error:"Use a comma-separated list of main, all, or subagent names."};
   const tokens=text.split(",").map(token=>token.trim().toLowerCase()).filter(Boolean);
   if(!tokens.length)return {error:"Use at least one of main, all, or a subagent name."};
-  for(const token of tokens)if(!/^[a-z0-9_-]+$/.test(token))return {error:`Invalid agent token "${token}"; use lowercase letters, digits, _ or -.`};
-  const unique=[...new Set(tokens)];
-  return {main:unique.includes("main"),all:unique.includes("all"),names:unique.filter(token=>token!=="main"&&token!=="all")};
+  const names:string[]=[],presets:Record<string,RulePreset>={};
+  for(const token of tokens){
+    const [rawName,rawPreset,...rest]=token.split("=").map(part=>part.trim());
+    if(rest.length||!/^[a-z0-9_-]+$/.test(rawName))return {error:`Invalid agent token "${token}"; use lowercase letters, digits, _ or -, optionally followed by =preset.`};
+    if(rawPreset!==undefined){
+      if(!isRulePreset(rawPreset))return {error:`Unknown preset "${rawPreset}" for ${rawName}; use one of ${RULE_PRESETS.join(", ")}.`};
+      if(presets[rawName]&&presets[rawName]!==rawPreset)return {error:`${rawName} has two presets.`};
+      presets[rawName]=rawPreset;
+    }
+    if(!names.includes(rawName))names.push(rawName);
+  }
+  return {main:names.includes("main"),all:names.includes("all"),names:names.filter(name=>name!=="main"&&name!=="all"),presets};
+}
+export function formatAgentScope(scope:AgentScope):string {
+  const names=[...(scope.main?["main"]:[]),...(scope.all?["all"]:[]),...scope.names];
+  return names.map(name=>scope.presets[name]?`${name}=${scope.presets[name]}`:name).join(",")||"main";
+}
+export type ModelRule = {pattern:string;preset:RulePreset};
+export function parseModelRules(text:unknown):ModelRule[]|{error:string} {
+  if(typeof text!=="string")return {error:"Use comma-separated pattern=preset rules."};
+  const rules:ModelRule[]=[];
+  for(const token of text.split(",").map(part=>part.trim().toLowerCase()).filter(Boolean)){
+    const [pattern,preset,...rest]=token.split("=").map(part=>part.trim());
+    if(rest.length||preset===undefined||!pattern)return {error:`Invalid model rule "${token}"; use pattern=preset.`};
+    if(!/^[a-z0-9._:@/*+-]+$/.test(pattern))return {error:`Invalid model pattern "${pattern}"; use letters, digits, . _ : @ / + - and *.`};
+    if(!isRulePreset(preset))return {error:`Unknown preset "${preset}" for ${pattern}; use one of ${RULE_PRESETS.join(", ")}.`};
+    rules.push({pattern,preset});
+  }
+  return rules;
+}
+// A pattern matches the whole provider/model key or the model id alone.
+export function matchModelRule(rules:readonly ModelRule[],model:string|null|undefined):ModelRule|undefined {
+  if(!model)return undefined;
+  const key=model.toLowerCase(),id=key.slice(key.indexOf("/")+1);
+  return rules.find(rule=>{
+    const re=new RegExp(`^${rule.pattern.split("*").map(part=>part.replace(/[.+?^${}()|[\]\\]/g,"\\$&")).join(".*")}$`);
+    return re.test(key)||re.test(id);
+  });
 }
 export function agentInScope(scope:AgentScope,agent:{kind?:string;name?:string}|null|undefined):boolean {
   if(!scope||typeof scope!=="object"||"error" in scope)return false;
@@ -105,10 +146,28 @@ export function agentInScope(scope:AgentScope,agent:{kind?:string;name?:string}|
   if(!name||name==="advisor")return false;
   return scope.all||scope.names.includes(name);
 }
-function nativeSettingValueValid(field:NativeSettingField,v:unknown):boolean {
+// The preset a session runs: stock outside the agent scope; otherwise the first
+// matching model rule, then the agent's own preset (a subagent falls back to
+// all=), then the global preset. "inherit" keeps the saved profile.
+export type PresetTarget = {preset:RulePreset|"inherit";source:"session"|"scope"|"model"|"agent"|"global"};
+export function sessionPreset(scope:AgentScope,rules:readonly ModelRule[],agent:{kind?:string;name?:string}|null|undefined,model:string|null|undefined,global:unknown):PresetTarget {
+  if(!agentInScope(scope,agent))return {preset:"stock",source:"scope"};
+  const rule=matchModelRule(rules,model);
+  if(rule)return {preset:rule.preset,source:"model"};
+  const name=agent?.kind==="main"?"main":typeof agent?.name==="string"?agent.name.trim().toLowerCase():"";
+  const own=scope.presets[name]??(agent?.kind==="sub"?scope.presets.all:undefined);
+  if(own)return {preset:own,source:"agent"};
+  return {preset:typeof global==="string"&&isRulePreset(global)?global:"inherit",source:"global"};
+}
+// Text settings carry their own grammar; null means valid.
+export function nativeTextError(key:NativeSettingKey,text:string):string|null {
+  const parsed=key==="models"?parseModelRules(text):parseAgentScope(text);
+  return "error" in parsed?parsed.error:null;
+}
+function nativeSettingValueValid(key:NativeSettingKey,field:NativeSettingField,v:unknown):boolean {
   if(field.type==="enum")return typeof v==="string"&&(field.values as readonly string[]).includes(v);
   if(field.type==="boolean")return typeof v==="boolean";
-  if(field.type==="string")return typeof v==="string"&&!("error" in parseAgentScope(v));
+  if(field.type==="string")return typeof v==="string"&&nativeTextError(key,v)===null;
   return typeof v==="number"&&Number.isInteger(v)&&v>=field.min&&v<=field.max;
 }
 export function validateNativePreferences(value:unknown):SettingsSnapshot {
@@ -117,7 +176,7 @@ export function validateNativePreferences(value:unknown):SettingsSnapshot {
   for(const key of Object.keys(SETTINGS_SCHEMA) as (keyof typeof SETTINGS_SCHEMA)[]) {
     if(!Object.prototype.hasOwnProperty.call(value,key))continue;
     const field=SETTINGS_SCHEMA[key],v=(value as Record<string,unknown>)[key];
-    const ok=nativeSettingValueValid(field,v);
+    const ok=nativeSettingValueValid(key,field,v);
     if(ok)preferences[key]=v as any; else ignored.push(key);
   }
   // Unknown keys, including grants, deliberately never enter the projection.
@@ -169,7 +228,7 @@ export async function readNativeSettings(cwd:string,enabled:boolean,reader?: (na
 export async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:NativeSettingValue,writer?:NativeSettingWriter,api?:PluginSettingsApi):Promise<void> {
   if(typeof key!=="string"||!Object.prototype.hasOwnProperty.call(SETTINGS_SCHEMA,key))throw new Error(`Unknown native setting: ${String(key)}`);
   const field=SETTINGS_SCHEMA[key];
-  if(!nativeSettingValueValid(field,value))throw new Error(`Invalid value for native setting ${key}.`);
+  if(!nativeSettingValueValid(key,field,value))throw new Error(`Invalid value for native setting ${key}.`);
   if(typeof cwd!=="string"||!cwd)throw new Error("No native project scope.");
   if(writer!==undefined){
     if(typeof writer!=="function")throw new Error("Invalid native settings writer.");

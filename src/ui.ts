@@ -1,5 +1,5 @@
 import {uiAvailable} from "./compat.ts";
-import {SETTINGS_SCHEMA,validateNativePreferences,PRESETS,resolveModeSettings,parseAgentScope} from "./settings.ts";
+import {SETTINGS_SCHEMA,validateNativePreferences,PRESETS,resolveModeSettings,nativeTextError} from "./settings.ts";
 import type {NativePreferences,NativeSettingKey,NativeSettingValue,ModeSettingsBase} from "./settings.ts";
 import type {SavedProfile} from "./common.ts";
 export const UI_KEY="omp-freehand";
@@ -56,16 +56,17 @@ type NativeSettingDisplayMap={
 export const NATIVE_SETTING_DISPLAY={
   preset:{
     label:"Preset",
-    help:"Inherit keeps the saved profile; presets never create grants.",
+    help:"Inherit keeps the saved profile; stock leaves OMP untouched. Agents and Models can give an agent or model its own preset. Presets never create grants.",
     choices:{
       inherit:{name:"Inherit",description:"Keep the saved profile"},
       native:{name:"Native",description:"Standard prompt and full skill list"},
+      stock:{name:"Stock OMP",description:"Freehand stays out: stock prompt, tools and settings"},
       balanced:{name:"Balanced",description:"Compact prompt and native tools"},
       freehand:{name:"Freehand",description:"Bash-only runtime description, transcript file, meter, no advice"},
       hybrid:{name:"Hybrid",description:"Hybrid tools with runtime description, transcript file, meter"},
       autonomous:{name:"Autonomous",description:"Freehand prompt with skill catalog"},
       raw:{name:"Raw",description:"Raw prompt with skill catalog"},
-      off:{name:"Off",description:"Disable Freehand overlays"},
+      off:{name:"Off",description:"Freehand loaded but its tools and overlays off"},
     },
   },
   promptMode:{
@@ -93,7 +94,11 @@ export const NATIVE_SETTING_DISPLAY={
   },
   agents:{
     label:"Agents",
-    help:"Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer.",
+    help:"Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer. Add =preset for an agent's own preset, e.g. main=freehand,task=hybrid,scout=stock. Unlisted agents stay stock.",
+  },
+  models:{
+    label:"Models",
+    help:"Per-model presets, comma-separated pattern=preset; * matches anything, matched against provider/model or the id. Example: *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. Beats the agent's preset; first match wins; empty = none.",
   },
   skillMode:{
     label:"Skill list",
@@ -373,7 +378,7 @@ export function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingV
       return `<p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select>${help}</p>`;
     }
     if(field.type==="string"){
-      return `<p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false" required>${help}</p>`;
+      return `<p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${key==="agents"?" required":""}>${help}</p>`;
     }
     return `<p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="1" required>${help}</p>`;
   });
@@ -447,8 +452,8 @@ async function chooseNativeSetting(ctx:any,preferences:NativePreferences):Promis
     const raw=await ctx.ui.input(title,String(current));
     if(raw===null||raw===undefined)return undefined;
     const text=String(raw).trim();
-    const parsed=parseAgentScope(text);
-    if("error" in parsed){notifyUI(ctx,`${key}: ${parsed.error} Setting unchanged.`,"warning");return undefined;}
+    const error=nativeTextError(key,text);
+    if(error){notifyUI(ctx,`${key}: ${error} Setting unchanged.`,"warning");return undefined;}
     return text===current?undefined:{key,value:text};
   }
   if(typeof ctx.ui.input!=="function"){notifyUI(ctx,"Native text input unavailable; setting unchanged.","warning");return undefined;}
