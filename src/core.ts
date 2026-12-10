@@ -1,29 +1,158 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, rmSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { join, isAbsolute, dirname } from "node:path";
+import { join, isAbsolute, dirname, basename } from "node:path";
 
-import { PLUGIN_NAME, PRESETS, readNativeSettings, effectiveUi, loadMode, mergePreferences } from "./settings.ts";
+import { PLUGIN_NAME, PRESETS, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, parseAgentScope, agentInScope } from "./settings.ts";
+import type { NativeSettingWriter, ResolvedModeSettings, RemindersMode, PluginSettingsApi, AgentScope } from "./settings.ts";
 import { resolveProfilePath, uiAvailable, compatibility } from "./compat.ts";
 import { prepareCached } from "./perf.ts";
-import { safeText, updateStatus, clearUI, updateUiPulse, choose, confirmUI, controlCenter, notifyUI } from "./ui.ts";
+import { safeText, updateStatus, clearUI, updateUiPulse, choose, editNativeSettings, formatNativeSettingsReview, confirmUI, controlCenter, notifyUI } from "./ui.ts";
+import type { NativeSettingChange } from "./ui.ts";
 import { TOOL, ENTRY, KEEP, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown } from "./common.ts";
 import type { Profile, Edit, Result, PromptMode, Effort, AssistantRow, State, SavedProfile } from "./common.ts";
 import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextBranch, digest, markerFor, ASSISTANT_ID, assistantIdentity, assistantBlocks, recordedAssistants, assistantAllowed, assistantCandidates, replayBytes, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "./context.ts";
-import { usageFrom, resourceLedger, treeResources, footer, reclaimableSummary, shouldAlertPulse } from "./resources.ts";
+import { usageFrom, resourceLedger, treeResources, footer, reclaimableSummary, shouldAlertPulse, meterLine } from "./resources.ts";
 import { operationHelp, modelDiscovery } from "./capabilities.ts";
-import { prepareCatalog, prepareSelectedTactics } from "./prompt.ts";
+import { prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt, writeDescriptiveTemplate, DESCRIPTIVE_TEMPLATE_FILENAME } from "./prompt.ts";
+import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript } from "./transcript.ts";
+import type { TranscriptDoc } from "./transcript.ts";
+import type { DescriptiveReport } from "./prompt.ts";
 import { readInterventionSettings } from "./interventions.ts";
-
-export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettings?:(name:string,cwd:string)=>Promise<unknown>;resolvePath?:typeof resolveProfilePath} = {}) {
+import { createNativeAdapter, sessionFileName } from "./native.ts";
+import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "./native.ts";
+// OMP's own APIs, passed in by the plugin entry (index.ts) through static
+// imports that OMP maps to its live modules. Absent in tests and old hosts.
+export type FreehandHost = PluginSettingsApi & {
+  getAgentDir?: () => unknown;
+  lookup?: Parameters<typeof readInterventionSettings>[1];
+  findScopedSettings?: (cwd?: string) => unknown;
+};
+let liveAgentScope:string|null=null;
+export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettings?:(name:string,cwd:string)=>Promise<unknown>;writeSetting?:NativeSettingWriter;resolvePath?:typeof resolveProfilePath;nativeAdapter?:()=>NativeAdapter;host?:FreehandHost} = {}) {
   if(typeof pi?.on!=="function"||typeof pi?.registerCommand!=="function"||typeof pi?.registerTool!=="function"||typeof pi?.getActiveTools!=="function"||typeof pi?.setActiveTools!=="function"||!pi.zod)return;
   let registeredLoadMode:"essential"|"discoverable"="essential";
   const z = pi.zod;
+  type AgentContext = {agent?:{kind?:string;name?:string};sessionManager?:{getSessionId?():string|null}};
   const states = new Map<string, State>();
+  const sessionAgents = new Map<string,{kind?:string;name?:string}>();
+  const isolatedSessions = new Set<string>();
+  const isolatedPrompts = new Set<string>();
+  const native = options.nativeAdapter?.() ?? createNativeAdapter();
   let registered = false;
-  const get = (ctx: any) => ctx?.agent?.kind === "main" ? states.get(ctx.sessionManager.getSessionId()) : undefined;
-  const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" => s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
+  const isMainAgent = (ctx:AgentContext|undefined) => ctx?.agent?.kind === "main";
+  const get = (ctx: AgentContext | undefined) => {
+    const id = ctx?.sessionManager?.getSessionId?.();
+    if(!id) return undefined;
+    const known = sessionAgents.get(id);
+    if(!known || known.kind !== ctx?.agent?.kind) return undefined;
+    const name = typeof ctx?.agent?.name === "string" ? ctx.agent.name.trim().toLowerCase() : undefined;
+    if(known.kind === "sub" && known.name !== name) return undefined;
+    return states.get(id);
+  };
+  function agentScopeText(s?:State):string {
+    if(liveAgentScope) return liveAgentScope;
+    const configured = s?.nativeSettings?.preferences?.agents;
+    return typeof configured === "string" ? configured : "main";
+  }
+  function effectiveAgentScope(s?:State):AgentScope {
+    const parsed = parseAgentScope(agentScopeText(s));
+    return "error" in parsed ? {main:true,all:false,names:[]} : parsed;
+  }
+  function agentScopeLabel(scope:AgentScope):string {
+    const parts:string[]=[];
+    if(scope.main) parts.push("main");
+    if(scope.all) parts.push("all");
+    parts.push(...scope.names);
+    return parts.join(",") || "main";
+  }
+  const refreshStatus = (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) updateStatus(ctx,s,modelKey(ctx)); };
+  const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s)); };
+  const resetUI = (ctx:AgentContext|undefined,s?:State) => { if(isMainAgent(ctx)) clearUI(ctx,s); else if(s){s.uiStatusKnown=false;s.lastUiPulse=undefined;} };
+  const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
+  // Per-session runtime for the Freehand transcript file and meter. Not persisted:
+  // adopted edits live in the branch journal; this only tracks the last written file.
+  type FileRuntime = {path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; activeTurn?:number; descriptive?:DescriptiveReport};
+  const runtimes = new WeakMap<State, FileRuntime>();
+  const rt = (s: State): FileRuntime => { let r=runtimes.get(s); if(!r){r={};runtimes.set(s,r);} return r; };
+  function applyMode(s: State, mode: ResolvedModeSettings) {
+    s.cues=mode.cues;s.meter=mode.meter;s.contextAccess=mode.contextAccess;s.transcriptScope=mode.transcriptScope;
+    s.compactionMode=mode.compactionMode;s.compactionReserve=mode.compactionReserve;s.promptProjectContext=mode.promptProjectContext;s.reminders=mode.reminders;
+  }
+  // Build the descriptive template before any native override write. Its model
+  // pattern is the full `provider/id` OMP matches against (formatModelString),
+  // lowercased and therefore the longest possible substring: one model only.
+  async function preparePromptTemplate(s: State, ctx: NativeContext, profile: Profile): Promise<{template:PromptTemplateBinding|null;reason?:string}> {
+    if(profile==="off")return {template:null,reason:"profile off"};
+    if(s.promptMode!=="descriptive")return {template:null,reason:`promptMode=${s.promptMode}`};
+    const pattern=modelKey(ctx)?.toLowerCase();
+    if(!pattern)return {template:null,reason:"model identity unavailable"};
+    let location;
+    try {
+      const sessionId=ctx.sessionManager?.getSessionId?.() ?? ctx.localProtocolOptions?.getSessionId?.() ?? "session";
+      location=await native.resolveTranscript(ctx,sessionId);
+    } catch(e) {return {template:null,reason:`transcript location unavailable: ${String(e)}`};}
+    const dir=location.root??(isAbsolute(location.path)?dirname(location.path):null);
+    if(!dir||!isAbsolute(dir))return {template:null,reason:"transcript location is not absolute"};
+    const path=join(dir,location.root?sessionFileName(ctx,DESCRIPTIVE_TEMPLATE_FILENAME):DESCRIPTIVE_TEMPLATE_FILENAME);
+    try {
+      writeDescriptiveTemplate(path,{
+        transcriptPath:s.contextAccess==="tool"?null:location.address,
+        contextAccess:s.contextAccess??"tool",
+        meter:!!s.meter,
+        projectContext:s.promptProjectContext!==false,
+        skills:s.skillMode,
+        transcriptScope:s.transcriptScope,
+      });
+    } catch(e) {return {template:null,reason:`template write failed: ${String(e)}`};}
+    return {template:{pattern,path}};
+  }
+  function promptRouting(s: State): string {
+    if(s.promptTemplate)return `native template (${s.promptTemplate.pattern})`;
+    return `per-turn replacement${s.promptTemplateReason?` (${s.promptTemplateReason})`:""}`;
+  }
+  // Reconcile the plugin's session-only native overrides with the current
+  // state. Failures are recorded for status/doctor and never thrown into a hook.
+  async function syncNative(s: State, ctx: NativeContext, profile = s.profile) {
+    const prepared=await preparePromptTemplate(s,ctx,profile);
+    try {
+      const state = {
+        profile,
+        compactionMode: s.compactionMode ?? "native",
+        compactionReserve: s.compactionReserve ?? 95,
+        skillMode: s.skillMode,
+        reminders: s.reminders ?? "native",
+        promptTemplate: prepared.template,
+      };
+      const report = await native.sync(ctx, state);
+      s.nativeStatus = {
+        available: report.available,
+        ...(report.reason ? { reason: report.reason } : {}),
+        applied: report.applied,
+        cleared: report.cleared,
+      };
+      if(prepared.template&&report.available&&report.applied.includes("systemPromptTemplates")){
+        s.promptTemplate=prepared.template;
+        s.promptTemplateReason=undefined;
+      }else{
+        s.promptTemplate=null;
+        s.promptTemplateReason=prepared.template
+          ? report.reason??(report.available?"systemPromptTemplates override was not applied":"native settings unavailable")
+          : prepared.reason;
+      }
+    } catch (e) {
+      s.nativeStatus = { available: false, reason: String(e), applied: [], cleared: [] };
+      s.promptTemplate=null;
+      s.promptTemplateReason=prepared.template?`native sync failed: ${String(e)}`:prepared.reason;
+    }
+  }
+  async function clearNative(s: State, ctx: NativeContext) {
+    try { await native.clear(ctx); } catch { /* session-scoped overrides die with the session */ }
+    s.nativeStatus = undefined;
+    s.promptTemplate=null;
+    s.promptTemplateReason="session-only native overrides cleared";
+  }
   async function contextPressure(ctx: { getContextUsage?: () => unknown } | null | undefined): Promise<number | null> {
     try {
       if (typeof ctx?.getContextUsage !== "function") return null;
@@ -45,15 +174,16 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const custom=requestedCustom===undefined?s.customTools:validateCustomTools(requestedCustom);
     let native=original;
     if(profile==="hybrid") native=original.filter(t=>KEEP.has(t)||(s.memoryMode==="native"&&MEMORY_TOOLS.has(t)));
-    if(profile==="bash") native=original.filter(t=>t==="bash");
+    if(profile==="bash") native=original.filter(t=>t==="bash"||t==="wait"||t==="yield");
     if((profile==="hybrid"||profile==="bash")&&!native.includes("bash")) throw new Error("Bash is unavailable; refusing restricted Bash-based mode.");
     if(profile==="custom") {
       if(!custom?.length) throw new Error("No custom toolset. Use /freehand tools custom <comma-separated exact tool names>.");
       const missing=custom.filter(t=>!original.includes(t));
       if(missing.length) throw new Error(`Tools not in the native baseline: ${missing.join(", ")}. Selection unchanged.`);
-      native=original.filter(t=>custom.includes(t));
+      native=original.filter(t=>custom.includes(t)||t==="wait"||t==="yield");
     }
-    const desired=profile === "off" ? native : [...native, TOOL];
+    // contextAccess=file: the transcript file is the only context surface, as in FreeHand.
+    const desired=profile === "off" || s.contextAccess === "file" ? native : [...native, TOOL];
     const before=pi.getActiveTools();
     if(before.length!==desired.length||before.some((t,i)=>t!==desired[i]))await pi.setActiveTools(desired);
     // Commit our state only after the host accepts the selection.
@@ -66,6 +196,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     s.active=[];
     s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;
     if(profile==="off")s.assistantGrant=undefined;
+    s.cleanupOpportunityOpen=false;
     s.promptReport=undefined; s.promptCache=undefined;
   }
 
@@ -149,14 +280,14 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   }
   function toolStatus(s:State) {
     return {profile:s.profile,baseline:s.original,active:pi.getActiveTools(),customTools:s.customTools??null,
-      scope:"Main-agent direct tool exposure only. Bash mode keeps Bash and freehand_context; custom mode keeps exact selected native tools plus freehand_context. Native mounted commands, host-injected tools and permissions are unchanged. Memory mode adds tools only in hybrid; explicitly include memory tools in custom."};
+      scope:"Direct tool exposure for the active agent only. Bash mode keeps Bash, wait, yield and freehand_context; custom mode keeps its exact native tools plus wait, yield and freehand_context. Native mounted commands, host-injected tools and permissions are unchanged. Memory mode adds tools only in hybrid; explicitly include memory tools in custom."};
   }
 
   function memoryStatus(s: State) {
     return {mode:s.memoryMode, profile:s.profile,
       baseline:s.original.filter(t=>MEMORY_TOOLS.has(t)),
       active:pi.getActiveTools().filter(t=>MEMORY_TOOLS.has(t)),
-      scope:"Main-agent top-level tool selection only; applies to hybrid. Native mounted commands are separate; direct memory tools must be included in custom mode. No backend, retention, scoping or permission settings are changed."};
+      scope:"Active-agent top-level tool selection only; applies to hybrid. Native mounted commands are separate; direct memory tools must be included in custom mode. No backend, retention, scoping or permission settings are changed."};
   }
 
   function effortStatus(s:State,ctx:any) {
@@ -177,7 +308,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     registeredLoadMode=mode;
     pi.registerTool({
       name: TOOL, label: "Freehand Context", loadMode: registeredLoadMode,
-      description: "Optional Freehand controls: inspect/groups locate old results; history/recall/output recover evidence; shorten/drop/restore edit reversible context. Use drop (single id or batch ids) or shorten when a [FH pulse] flags reclaimable hotspots or right after a model switch (cold cache); use recall for original evidence. pulse/meter report resources; skills/models/effort/tools expose capabilities. Freehand is optional; help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.",
+      description: "Optional Freehand controls; no housekeeping is mandatory. Use freehand_context(action=\"inspect\") after a [FH pulse] when candidates are unclear, freehand_context(action=\"drop\", ids=[\"<exact id>\"]) only for strict stale IDs, freehand_context(action=\"shorten\", id=\"<exact id>\", summary=\"<faithful summary>\") for useful evidence, and freehand_context(action=\"recall\", id=\"<exact id>\") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.",
       parameters: z.object({
         action: z.enum(["inspect", "assistant_inspect", "archive", "cache", "output", "meter", "breakdown", "shorten", "drop", "recall", "restore", "reset", "skills", "prompt", "transcript_export", "transcript_apply", "transcript_discard", "effort", "models", "tools", "help", "pulse", "history", "groups"]),
         id: z.string().optional(), ids: z.array(z.string()).optional(), summary: z.string().optional(), offset: z.number().optional(), query:z.string().optional(), level:z.string().optional(),
@@ -399,13 +530,19 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const {modelProfiles,...primary}=saved;
     return [primary,...(modelProfiles??[])];
   }
+  // The live session configuration as a saved profile (profile save / model binding).
+  function sessionSnapshot(s:State,onlyModel:string|null):SavedProfile {
+    return {version:1,profile:s.profile,memoryMode:s.memoryMode,promptMode:s.promptMode,skillMode:s.skillMode,autoTelemetry:s.autoTelemetry,effortGrant:s.profile!=="off"?s.effortGrant??null:null,...(onlyModel?{onlyModel}:{}),...(s.customTools?{customTools:s.customTools}:{}),
+      ...(s.cues?{cues:s.cues}:{}),...(typeof s.meter==="boolean"?{meter:s.meter}:{}),...(s.contextAccess?{contextAccess:s.contextAccess}:{}),...(s.transcriptScope?{transcriptScope:s.transcriptScope}:{}),
+      ...(s.compactionMode?{compactionMode:s.compactionMode}:{}),...(typeof s.compactionReserve==="number"?{compactionReserve:s.compactionReserve}:{}),...(typeof s.promptProjectContext==="boolean"?{promptProjectContext:s.promptProjectContext}:{}),...(s.reminders?{reminders:s.reminders}:{})};
+  }
   async function restoreProfile(s:State,ctx:any,saved:SavedProfile|null) {
     const legacy=saved?.onlyModel?scopedRows(saved).find(row=>row.onlyModel===modelKey(ctx)):saved;
     const selected=mergePreferences<SavedProfile>(legacy,!!saved?.onlyModel&&!legacy,s.nativeSettings?.preferences??{});
     // Discard a transient export before changing its owning profile. Historical edits
     // remain in the branch journal; off mode does not apply those edits.
     discardTranscript(s);
-    s.active=[];s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined;s.catalog=[];s.promptReport=undefined;s.lastFooter=undefined;
+    s.active=[];s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined;s.cleanupOpportunityOpen=false;s.catalog=[];s.promptReport=undefined;s.lastFooter=undefined;
     s.promptCache=undefined;
     const pref=s.nativeSettings?.preferences??{};
     if(pref.contextEditing==="paused"||pref.contextEditing==="enabled")s.editsPaused=pref.contextEditing==="paused";
@@ -413,74 +550,184 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     s.memoryMode=selected?.memoryMode??"lean";s.promptMode=selected?.promptMode??"normal";
     s.skillMode=selected?.skillMode??"full";s.autoTelemetry=selected?.autoTelemetry??false;
     if(s.uiPrefs.uiTelemetry)s.autoTelemetry=false;
+    applyMode(s,resolveModeSettings(pref,selected));
+    // Apply session-only native overrides before the profile's setActiveTools
+    // triggers a base-prompt rebuild, so skill/compaction policy is in force.
+    const targetProfile=selected?.profile??(saved?.onlyModel?"off":"context");
+    await syncNative(s,ctx,targetProfile);
+    // A meter defaults to every turn (FreeHand) unless an interval was set explicitly.
+    if(s.meter&&typeof pref.telemetryInterval!=="number")s.uiPrefs={...s.uiPrefs,telemetryInterval:1};
     s.effortGrant=undefined;s.customTools=selected?.customTools;
     const g=selected?.effortGrant;
     if(selected?.profile!=="off" && g && g.modelKey===modelKey(ctx) && isEffort(pi.getThinkingLevel()) && effortChoices(ctx).some(e=>EFFORTS.indexOf(e)<=EFFORTS.indexOf(g.ceiling))) s.effortGrant=g;
-    try {await apply(s,selected?.profile??(saved?.onlyModel?"off":"context"));}
+    try {await apply(s,targetProfile);}
     catch(e) {
+      const fallback=saved?.onlyModel?"off":"context";
       s.memoryMode="lean";s.promptMode="normal";s.skillMode="full";s.autoTelemetry=false;s.effortGrant=undefined;s.customTools=undefined;
       notifyUI(ctx,`Saved profile could not be applied; falling back to ${saved?.onlyModel?"off":"context-only"}: ${String(e)}`,"warning");
-      await apply(s,saved?.onlyModel?"off":"context");
+      await syncNative(s,ctx,fallback);
+      await apply(s,fallback);
     }
     s.lastModel=modelKey(ctx);
   }
   pi.on("session_start", async (_event,ctx) => {
-    if (ctx?.agent?.kind !== "main") return;
+    const agent = ctx?.agent;
+    if (agent?.kind !== "main" && agent?.kind !== "sub") return;
     const id = ctx.sessionManager.getSessionId();
+    if (states.has(id)) return;
     const original = pi.getActiveTools().filter(t => t !== TOOL);
     const s: State = {memoryMode:"lean",promptMode:"normal",skillMode:"full",catalog:[],profile:"off", original, active:[], started:Date.now(), samples:[], observedTurns:0, autoTelemetry:false, telemetryPrepared:0};
-    states.set(id,s);
-    const profileLocation=await (options.resolvePath??resolveProfilePath)();
-    s.profileLocation=profileLocation;
-    s.nativeSettings=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings);
+    s.nativeSettings=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
     s.uiPrefs=effectiveUi(s.nativeSettings.preferences);
-    try {register(loadMode(s.nativeSettings.preferences));} catch(e){states.delete(id);notifyUI(ctx,`Freehand startup refused: ${String(e)}`,"warning");return;}
+    if(!agentInScope(effectiveAgentScope(s),agent)) {
+      if(!isolatedSessions.has(id)) {
+        isolatedSessions.add(id);
+        let isolation:{restored:string[];promptAffected:boolean}={restored:[],promptAffected:false};
+        try { isolation=await native.isolate(ctx); } catch { /* fail closed: no state or hooks */ }
+        if(isolation.promptAffected) isolatedPrompts.add(id); else isolatedPrompts.delete(id);
+      }
+      return;
+    }
+    states.set(id,s);
+    sessionAgents.set(id,{kind:agent.kind,name:agent.kind==="sub"&&typeof agent.name==="string"?agent.name.trim().toLowerCase():undefined});
+    const profileLocation=await (options.resolvePath??(()=>resolveProfilePath(options.host?.getAgentDir)))();
+    s.profileLocation=profileLocation;
+    try {register(loadMode(s.nativeSettings.preferences));} catch(e){states.delete(id);sessionAgents.delete(id);if(isMainAgent(ctx))notifyUI(ctx,`Freehand startup refused: ${String(e)}`,"warning");return;}
     let saved:SavedProfile|null=null;
-    try {saved=readProfile(profileLocation.path);} catch(e) {notifyUI(ctx,`Freehand profile ignored: ${String(e)}`,"warning");}
-    if(s.nativeSettings.ignored.length)notifyUI(ctx,`Freehand: invalid native preferences ignored (${s.nativeSettings.ignored.join(", ")}); /freehand doctor`,"warning");
-    if(options.nativeSettings&&s.nativeSettings.status!=="native")notifyUI(ctx,"Freehand: native plugin settings unavailable; using scoped legacy preferences. /freehand doctor", "warning");
+    try {saved=readProfile(profileLocation.path);} catch(e) {if(isMainAgent(ctx))notifyUI(ctx,`Freehand profile ignored: ${String(e)}`,"warning");}
+    if(isMainAgent(ctx)&&s.nativeSettings.ignored.length)notifyUI(ctx,`Freehand: invalid native preferences ignored (${s.nativeSettings.ignored.join(", ")}); /freehand doctor`,"warning");
+    if(isMainAgent(ctx)&&options.nativeSettings&&s.nativeSettings.status!=="native")notifyUI(ctx,"Freehand: native plugin settings unavailable; using scoped legacy preferences. /freehand doctor", "warning");
     s.savedScope=saved?.onlyModel?saved:undefined;
     await restoreProfile(s,ctx,saved);
-    updateStatus(ctx,s,modelKey(ctx));
-    if(!s.uiPrefs?.quietStartup)notifyUI(ctx,`Freehand v40: ${s.profile}; effort=${s.effortGrant?.ceiling??"off"}. /freehand`,"info");
+    refreshStatus(ctx,s);
+    if(isMainAgent(ctx)&&!s.uiPrefs?.quietStartup)notifyUI(ctx,`Freehand v40: ${s.profile}; effort=${s.effortGrant?.ceiling??"off"}. /freehand`,"info");
   });
-  function clearTransient(ctx: any) { const s=get(ctx); if(s) {s.interventionCounts=undefined;try{discardTranscript(s);}catch{/* temporary file may need manual cleanup */} s.active=[];s.assistantRows=undefined;s.assistantGrant=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantRecovery=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined; s.samples=[]; s.observedTurns=0; s.telemetryPrepared=0; s.lastFooter=undefined; s.coldCachePending=undefined; s.lastAlertKey=undefined; s.catalog=[]; s.promptReport=undefined; s.promptCache=undefined; s.effortGrant=undefined; clearUI(ctx,s); updateStatus(ctx,s,modelKey(ctx));}else if(ctx?.agent?.kind==="main")clearUI(ctx); }
-  // Observation only. These public events are not cancellation hooks.
+  // One cleanup-opportunity episode: open and count once, then close when no
+  // actionable candidates remain. This observer never emits model output.
+  function observeCleanupOpportunity(s: State, actionable: boolean) {
+    if(!actionable||s.editsPaused){s.cleanupOpportunityOpen=false;return;}
+    if(s.cleanupOpportunityOpen)return;
+    s.cleanupOpportunityOpen=true;
+    const perf=s.perf??={promptHits:0,promptMisses:0,promptBypasses:0,contextScans:0,contextMessages:0,branchEntries:0};
+    perf.missedOpportunities=(perf.missedOpportunities??0)+1;
+  }
+  type HookCtx = { cwd?: string; agent?: { kind?: string }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
+  function clearTransient(ctx: HookCtx) { const s=get(ctx); if(s) { const prev=runtimes.get(s);runtimes.set(s,{path:prev?.path,pathKind:prev?.pathKind,localUrl:prev?.localUrl});s.interventionCounts=undefined;try{discardTranscript(s);}catch{/* temporary file may need manual cleanup */} s.active=[];s.assistantRows=undefined;s.assistantGrant=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantRecovery=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined; s.samples=[]; s.observedTurns=0; s.telemetryPrepared=0; s.lastFooter=undefined; s.coldCachePending=undefined; s.cleanupOpportunityOpen=false; s.lastAlertKey=undefined; s.catalog=[]; s.promptReport=undefined; s.promptCache=undefined; s.effortGrant=undefined; resetUI(ctx,s); refreshStatus(ctx,s);}else if(isMainAgent(ctx))clearUI(ctx); }
   for(const name of ["ttsr_triggered","todo_reminder","auto_compaction_start","auto_retry_start"] as const) {
-    pi.on(name, (_event,ctx) => {
+    pi.on(name, (event:{reason?:unknown},ctx) => {
       const s=get(ctx);if(!s||s.profile==="off")return;
       const counts=s.interventionCounts??={};
       counts[name]=(counts[name]??0)+1;
       if(name==="auto_compaction_start") {
-        const perf=s.perf??={promptHits:0,promptMisses:0,promptBypasses:0,contextScans:0,contextMessages:0,branchEntries:0};
-        const totalCalls=Object.values(perf.actions??{}).reduce((a,b)=>a+b,0);
-        if(totalCalls===0&&reclaimableSummary(s).reclaimableChars>=2000)perf.missedOpportunities=(perf.missedOpportunities??0)+1;
+        const rec=reclaimableSummary(s);
+        observeCleanupOpportunity(s,!s.editsPaused&&rec.eligibleCount>0&&rec.reclaimableChars>=2000);
       }
     });
   }
+  // compaction=last-resort is enforced by session-only native overrides
+  // (compaction.thresholdPercent and compaction.idleEnabled) in syncNative().
+  // There is no pre-compact veto and no auto-compaction reason correlation.
   pi.on("session_clear", (_event,ctx) => clearTransient(ctx));
   pi.on("session_switch", (_event,ctx) => clearTransient(ctx));
   pi.on("session_branch", (_event,ctx) => clearTransient(ctx));
   pi.on("session_tree", (_event,ctx) => clearTransient(ctx));
-  // Observe successful compaction only: never register a pre-compact veto,
-  // change compaction policy, or invoke a nested compaction from a tool.
+  // Observe successful compaction. The only pre-compact hook is the opt-in
+  // compaction=last-resort deferral above; no nested compaction from a tool.
   pi.on("session_compact", (_event,ctx) => {
     const s=get(ctx);
     if(!s) return;
-    s.active=[];s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined;
+    s.active=[];s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined;s.cleanupOpportunityOpen=false;
     s.lastFooter=undefined;
     s.coldCachePending=undefined;
     s.lastAlertKey=undefined;
     try {discardTranscript(s);} catch {notifyUI(ctx,"Freehand: temporary transcript cleanup failed; discard it before exporting again.","warning");}
     // Preserve model-specific effort, profile, catalog, usage, and branch journal.
   });
-  pi.on("agent_view_changed", (event, ctx) => { const s = get(ctx); if (!s) return; if (event?.agentId) { clearUI(ctx, s); return; } updateStatus(ctx, s, modelKey(ctx)); });
-  pi.on("session_shutdown", (_event,ctx) => {
+  pi.on("agent_view_changed", (event, ctx) => { const s = get(ctx); if (!s) return; if (event?.agentId) { resetUI(ctx, s); return; } refreshStatus(ctx, s); });
+  pi.on("session_shutdown", async (_event,ctx) => {
+    const id=ctx.sessionManager.getSessionId();
+    const s=get(ctx);
+    if(!s) {
+      if(isolatedSessions.delete(id)) {
+        isolatedPrompts.delete(id);
+        try { await native.clear(ctx); } catch { /* overrides die with the session */ }
+      }
+      return;
+    }
+    // Restore every session-only native override this session applied.
+    await clearNative(s,ctx);
+    try {discardTranscript(s);} catch { /* unexpected filesystem failure may leave a temporary file */ }
+    const r=runtimes.get(s);
+    // Only the old %TEMP%/omp-freehand fallback is plugin-owned and removable.
+    // A native artifacts transcript persists across resume like other OMP artifacts.
+    if(r?.path&&r.pathKind==="temp"){try{const dir=dirname(r.path);if(basename(dirname(dir))==="omp-freehand")rmSync(dir,{recursive:true,force:true});else unlinkSync(r.path);}catch{/* best effort: temp cleanup */}}
+    resetUI(ctx,s);
+    states.delete(id);
+    sessionAgents.delete(id);
+    isolatedSessions.delete(id);
+    isolatedPrompts.delete(id);
+  });
+  function fileStat(path:string):{size:number;mtimeMs:number}|null {
+    try {const stat=lstatSync(path);return stat.isFile()&&!stat.isSymbolicLink()?{size:stat.size,mtimeMs:stat.mtimeMs}:null;} catch {return null;}
+  }
+  // Resolve the transcript location once per session: the native local:// root
+  // when the session has an artifacts dir, else the old temp fallback.
+  async function ensureTranscriptPath(s:State,ctx:HookCtx) {
+    const r=rt(s);
+    if(r.path)return;
+    const location=await native.resolveTranscript(ctx,ctx.sessionManager.getSessionId?.()??"session");
+    r.path=location.path;r.pathKind=location.location;r.localUrl=location.location==="native"?location.address:null;
+  }
+  // Adopt edits made to the transcript file since it was last written. Accepted
+  // edits are journaled (reversible, persistent); rejections are reported only.
+  async function adoptPending(s:State,ctx:HookCtx) {
+    const r=rt(s);
+    if(s.contextAccess==="tool"||s.editsPaused||!r.path||!r.lastDoc)return;
+    const stat=fileStat(r.path);
+    // The stat fast path skips read+parse+hash while the file is exactly the
+    // plugin's own last write; adoptedStat makes repeated tool_result calls
+    // idempotent after an external edit was already journaled.
+    const sameAdopted=!!stat&&!!r.adoptedStat&&stat.size===r.adoptedStat.size&&Math.abs(stat.mtimeMs-r.adoptedStat.mtimeMs)<1;
+    const sameWritten=!!stat&&!!r.writtenStat&&stat.size===r.writtenStat.size&&Math.abs(stat.mtimeMs-r.writtenStat.mtimeMs)<1;
+    if(sameAdopted||sameWritten)return;
+    const branch=ctx.sessionManager.getBranch();
+    try {
+      const res=adoptTranscript({path:r.path,lastDoc:r.lastDoc,scope:s.transcriptScope??"safe",branch,edits:readEdits(branch),writtenStat:r.writtenStat});
+      if(res.status==="rejected"){r.status=`transcript edit rejected: ${res.reason??"invalid edit"}`;}
+      else {
+        const note=res.ignored?.length?`kept ${res.ignored.length} result(s) unchanged (edit would not be shorter)`:null;
+        if(res.status==="changed"){for(const j of res.journal)await pi.appendEntry(j.entryType,j.payload);r.status=`transcript edit applied${note?`; ${note}`:""}`;}
+        else if(note)r.status=`transcript edit: ${note}`;
+      }
+      if(stat)r.adoptedStat=stat;
+    } catch(e) {r.status=`transcript edit rejected: ${String(e)}`;if(stat)r.adoptedStat=stat;}
+  }
+  // Rewrite the file from what the model saw plus this turn. A rejected edit is
+  // replaced by the current state; the meter line carries the reason.
+  async function writeTranscript(s:State,ctx:HookCtx,messages:unknown[]) {
+    const r=rt(s);
+    if(s.contextAccess==="tool")return;
+    await ensureTranscriptPath(s,ctx);
+    if(!r.path)return;
+    const branch=ctx.sessionManager.getBranch();
+    const doc=buildTranscript(messages,branch,readEdits(branch),readStructural(branch),s.transcriptScope??"safe");
+    const current=fileStat(r.path);
+    const unchangedSinceWrite=!!current&&!!r.writtenStat&&current.size===r.writtenStat.size&&Math.abs(current.mtimeMs-r.writtenStat.mtimeMs)<1;
+    // Compare against the in-memory last hash; never re-read and hash the file.
+    // The hash skip only applies while the file is still our own last write, so
+    // a rejected external edit is rewritten back to the current state.
+    writeTranscriptFile(r.path,doc,{previousHash:unchangedSinceWrite?r.lastDoc?.hash:undefined});
+    r.lastDoc=doc;r.written=messages;
+    r.writtenStat=fileStat(r.path)??undefined;
+    r.adoptedStat=undefined;
+  }
+
+  // Track the in-flight native turn index for the meter. turn_start fires before
+  // the turn's tool results; turn_end updates the fallback for hosts that omit it.
+  pi.on("turn_start", (event,ctx) => {
     const s=get(ctx);
     if(!s) return;
-    try {discardTranscript(s);} catch { /* unexpected filesystem failure may leave a temporary file */ }
-    clearUI(ctx,s);
-    states.delete(ctx.sessionManager.getSessionId());
+    if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))rt(s).activeTurn=event.turnIndex;
   });
   pi.on("turn_end", async (event,ctx) => {
     const s=get(ctx);
@@ -496,17 +743,25 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     s.observedTurns++;
     s.samples.push(sample);
     if (s.samples.length>32) s.samples.shift();
+    const fr=rt(s);
+    const turnResults:unknown[]=Array.isArray(event.toolResults)?event.toolResults:[];
+    if(s.contextAccess&&s.contextAccess!=="tool"){
+      // Adopt the model's edits from this turn first, then rewrite the file so it
+      // reflects them plus the new turn.
+      await adoptPending(s,ctx);
+      const seen=fr.raw??[];
+      try {await writeTranscript(s,ctx,[...seen,...[event.message,...turnResults].filter(m=>m&&!seen.includes(m))]);}
+      catch(e) {fr.status=`transcript write failed: ${String(e)}`;}
+    }
+    if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))fr.activeTurn=event.turnIndex;
     s.perf ??= { promptHits: 0, promptMisses: 0, promptBypasses: 0, contextScans: 0, contextMessages: 0, branchEntries: 0 };
     const rec = reclaimableSummary(s);
     s.perf.peakReclaimableChars = Math.max(s.perf.peakReclaimableChars ?? 0, rec.reclaimableChars);
     const pressure = await contextPressure(ctx);
     if (pressure !== null) s.perf.peakContextPercent = Math.max(s.perf.peakContextPercent ?? 0, Number(pressure.toFixed(1)));
-    const totalCalls = Object.values(s.perf.actions ?? {}).reduce((a, b) => a + b, 0);
-    if (totalCalls === 0 && shouldAlertPulse(s, pressure, rec, !!s.coldCachePending).triggered) {
-      s.perf.missedOpportunities = (s.perf.missedOpportunities ?? 0) + 1;
-    }
-    updateStatus(ctx,s,modelKey(ctx));
-    await updateUiPulse(ctx,s,()=>footer(ctx,s));
+    observeCleanupOpportunity(s, shouldAlertPulse(s, pressure, rec, !!s.coldCachePending).triggered);
+    refreshStatus(ctx,s);
+    await refreshPulse(ctx,s);
   });
   // The tool-result hook runs before the next provider request. It returns passive
   // context, not a queued message. Report the previous completed turn explicitly.
@@ -514,6 +769,22 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   pi.on("tool_result", async (event,ctx) => {
     const s=get(ctx);
     if (!s || s.profile === "off" || event.toolName === TOOL || event.parentToolCallId) return;
+    // telemetry=meter: one neutral line per interval, delivered as passive
+    // context and memoized so every tool_result of a turn returns the same
+    // string; the host deduplicates identical values to one developer message.
+    if (s.meter) {
+      const r=rt(s);
+      const turn=typeof r.activeTurn==="number"&&Number.isFinite(r.activeTurn)?r.activeTurn:s.observedTurns;
+      if(r.meterCache&&r.meterCache.turn===turn)return r.meterCache.text?{additionalContext:r.meterCache.text}:undefined;
+      const interval=Math.max(1,s.uiPrefs?.telemetryInterval??1);
+      const due=r.lastMeterTurnIndex===undefined||turn-r.lastMeterTurnIndex>=interval||turn<r.lastMeterTurnIndex;
+      if(!due){r.meterCache={turn,text:null};return;}
+      // Adopt transcript edits made earlier in this turn before reporting status.
+      await adoptPending(s,ctx);
+      const text=await meterLine(ctx,s,{turn,transcriptStatus:r.status});
+      r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;s.telemetryPrepared++;
+      return {additionalContext:text};
+    }
     try {
       const count=s.observedTurns;
       if (s.autoTelemetry) {
@@ -525,21 +796,24 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
           // Store a promise-free snapshot; if parallel hooks race, the first completed
           // snapshot wins and every hook returns the identical text for that batch.
           const coldCache=!!s.coldCachePending;
-          const text=await footer(ctx,s,{coldCache});
+          const coldOpportunity=coldCache&&shouldAlertPulse(s,await contextPressure(ctx),reclaimableSummary(s),true).triggered;
+          const text=s.cues==="off"?await meterLine(ctx,s,{turn:count}):await footer(ctx,s,{coldCache});
           if (!s.lastFooter || s.lastFooter.turnCount!==count) {
             s.lastFooter={turnCount:count,text};
             s.telemetryPrepared++;
+            if(coldOpportunity)observeCleanupOpportunity(s,true);
             if(coldCache)s.coldCachePending=false;
           }
         }
         return {additionalContext:s.lastFooter.text};
       }
-      if (!s.uiPrefs?.adaptiveTelemetry) return;
+      if (!s.uiPrefs?.adaptiveTelemetry || s.cues==="off") return;
+      if (s.editsPaused){s.lastAlertKey=undefined;s.cleanupOpportunityOpen=false;return;}
       if (s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey) return {additionalContext:s.lastFooter.text};
       const rec=reclaimableSummary(s);
       const pressure=await contextPressure(ctx);
       const alert=shouldAlertPulse(s,pressure,rec,!!s.coldCachePending);
-      if(!alert.triggered) return;
+      if(!alert.triggered){s.lastAlertKey=undefined;return;}
       const alertKey=`${alert.reason}:${rec.top.map(r=>r.id).join(",")}:${Math.floor(rec.reclaimableChars/8000)}`;
       if(s.lastAlertKey===alertKey)return;
       const text=await footer(ctx,s,{coldCache:alert.reason==="cold-cache"});
@@ -547,6 +821,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       s.lastFooter={turnCount:count,text};
       s.lastAlertKey=alertKey;
       s.telemetryPrepared++;
+      if(alert.reason==="cold-cache")observeCleanupOpportunity(s,true);
       s.coldCachePending=false;
       return {additionalContext:s.lastFooter.text};
     } catch { return; }
@@ -554,16 +829,22 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   pi.on("context", (event,ctx) => {
     const s=get(ctx);
     if (!s || s.profile === "off") return;
+    // Transcript-file structure (omitted groups, notes, full-scope text) shapes the
+    // projection first; tool and assistant overlays then index into that result.
+    const r=rt(s);
+    r.raw=event.messages;
+    const branch=ctx.sessionManager.getBranch();
+    const input=s.editsPaused?event.messages:applyStructural(event.messages,branch,readStructural(branch));
+    const finish=(messages:typeof event.messages)=>messages===event.messages?undefined:{messages};
     s.active=[];
     const positions=new Map<string,number[]>();
-    event.messages.forEach((m,i)=>{if(isResult(m)){s.active.push(m);const list=positions.get(m.toolCallId)??[];list.push(i);positions.set(m.toolCallId,list);}});
-    s.layout={messageCount:event.messages.length,positions};
-    const branch=ctx.sessionManager.getBranch();
+    input.forEach((m,i)=>{if(isResult(m)){s.active.push(m);const list=positions.get(m.toolCallId)??[];list.push(i);positions.set(m.toolCallId,list);}});
+    s.layout={messageCount:input.length,positions};
     if(s.assistantGrant&&s.assistantGrant!==assistantIdentity(ctx))s.assistantGrant=undefined;
     s.assistantDiagnostics=undefined;
     if(assistantAllowed(s,ctx)){
       s.assistantDiagnostics={historicalSameModelMessages:0,textBlocks:0,protectedOrIneligibleTextBlocks:0,unknownProviderPayloadMessages:0,structurallyEligibleBlocks:0,unpairedOrAmbiguousBlocks:0,unmatchedOrDuplicateBlocks:0,eligibleActiveBlocks:0};
-      s.assistantRows=assistantCandidates(event.messages,branch,ctx,s.assistantDiagnostics);
+      s.assistantRows=assistantCandidates(input,branch,ctx,s.assistantDiagnostics);
     }else s.assistantRows=undefined;
     s.assistantApplied=0;s.assistantReplay=undefined;
     const assistantPositions=new Map<number,AssistantRow[]>();
@@ -572,7 +853,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     s.ambiguousIds=scanned.ambiguous;
     s.editedIds=s.editsPaused?undefined:new Set(scanned.edits.keys());
     const stats=s.perf??={promptHits:0,promptMisses:0,promptBypasses:0,contextScans:0,contextMessages:0,branchEntries:0};
-    stats.contextScans++;stats.contextMessages+=event.messages.length;stats.branchEntries+=branch.length;
+    stats.contextScans++;stats.contextMessages+=input.length;stats.branchEntries+=branch.length;
     // Native notes-backed rollover may be represented only by a changed context.
     // Invalidate an export if any selected row is no longer the same active result.
     if(s.transcript && !s.transcriptBusy) {
@@ -582,15 +863,15 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       });
       if(stale) {try {discardTranscript(s);} catch { /* apply still validates every row */ }}
     }
-    if(s.editsPaused)return;
+    if(s.editsPaused)return finish(input);
     const edits=scanned.edits;
     if (!edits.size){
-      if(ctx.model?.api==="antigravity-acp"&&assistantAllowed(s,ctx))s.assistantReplay={status:"no-assistant-overlays",fullVisibleTextBytes:replayBytes(event.messages),nativeLimitBytes:150000,note:"Approximate visible UTF-8 content, not native replay size."};
-      return;
+      if(ctx.model?.api==="antigravity-acp"&&assistantAllowed(s,ctx))s.assistantReplay={status:"no-assistant-overlays",fullVisibleTextBytes:replayBytes(input),nativeLimitBytes:150000,note:"Approximate visible UTF-8 content, not native replay size."};
+      return finish(input);
     }
     // First preserve the existing tool overlay. Apply assistant blocks as a
     // second reversible layer, without mutating the input or native history.
-    const base=event.messages.map(m=>{
+    const base=input.map(m=>{
       if (!isResult(m) || ASSISTANT_ID.test(m.toolCallId) || !textOnly(m) || !edits.has(m.toolCallId) || s.ambiguousIds?.has(m.toolCallId)) return m;
       return {...m,content:[{type:"text" as const,text:edits.get(m.toolCallId)!}]};
     });
@@ -622,12 +903,41 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       // history may be larger but native checkpoint selection may avoid it.
       const blocked=suffix!==null&&suffix>limit;
       s.assistantReplay={status:blocked?"size-guard-bypassed":applied?"native-reconciliation":"no-assistant-overlays",fullVisibleTextBytes:full,changedSuffixTextBytes:suffix,nativeLimitBytes:limit,earliestChangedMessageIndex:applied?earliest:null,fullReplayMayExceedLimit:full>limit,note:"Approximate visible UTF-8 content, not wire size; native framing, checkpoint selection and replay may differ. Over-limit changed suffix bypasses assistant overlays, retaining saved edits. Native context rollover is an alternative if available."};
-      if(blocked)return {messages:base};
+      if(blocked)return finish(base);
     }
     s.assistantApplied=applied;
-    return {messages:transformed};
+    return finish(transformed);
   });
+  // ctx.skills holds the host's Skill objects ({name, description, ...}); the
+  // descriptive builder takes "name: description" registry rows.
+  function skillRegistryRows(skills:unknown):string[]|undefined {
+    if(!Array.isArray(skills))return undefined;
+    const rows:string[]=[];
+    for(const skill of skills){
+      if(typeof skill==="string"){rows.push(skill);continue;}
+      if(!skill||typeof skill!=="object")continue;
+      const {name,description}=skill as {name?:unknown;description?:unknown};
+      if(typeof name==="string"&&typeof description==="string")rows.push(`${name}: ${description.replace(/\s+/g," ").trim()}`);
+    }
+    return rows;
+  }
   pi.on("before_agent_start", async (event,ctx) => {
+    const isolatedId=ctx?.sessionManager?.getSessionId?.();
+    if(isolatedId&&isolatedPrompts.delete(isolatedId)){
+      if(typeof ctx?.hideSkill==="function"&&typeof ctx?.unhideSkill==="function"&&typeof ctx?.getSystemPrompt==="function"){
+        try {
+          // Force one base-prompt rebuild so leaked ancestor template/skill
+          // overrides cannot shape this out-of-scope request.
+          await ctx.hideSkill("__freehand_noop__");
+          await ctx.unhideSkill("__freehand_noop__");
+          const rebuilt=await ctx.getSystemPrompt();
+          const next=Array.isArray(rebuilt)?rebuilt:[rebuilt];
+          const previous=Array.isArray(event.systemPrompt)?event.systemPrompt:[event.systemPrompt];
+          if(next.length!==previous.length||next.some((block,index)=>block!==previous[index]))return {systemPrompt:next};
+        } catch { /* keep the stock prompt */ }
+      }
+      return;
+    }
     const s=get(ctx);
     if (!s) return;
     const currentModel = modelKey(ctx);
@@ -641,13 +951,34 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     if(s.savedScope && s.lastModel!==modelKey(ctx)) {
       await restoreProfile(s,ctx,s.savedScope);
       notifyUI(ctx,`Freehand: model profile applied for ${s.lastModel??"unknown model"}: ${s.profile}.`,"info");
+    } else if(s.lastModel && currentModel && s.lastModel!==currentModel) {
+      await syncNative(s,ctx);
     }
     if (currentModel) s.lastModel = currentModel;
-    if (s.profile === "off") {updateStatus(ctx,s,modelKey(ctx));await updateUiPulse(ctx,s,()=>footer(ctx,s));return;}
+    if (s.profile === "off") {refreshStatus(ctx,s);await refreshPulse(ctx,s);return;}
     const effort=effortStatus(s,ctx);
-    const policy = `Freehand is optional. Use help for operations. When a [FH pulse] flags reclaimable tool-result hotspots or right after a model switch (cold cache), use drop (single id or batch ids) or shorten to reclaim context; use recall with an FH result ID for original evidence. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
+    const policy = `Freehand is optional; no housekeeping is mandatory. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context(action="inspect"). Use freehand_context(action="drop", ids=["<exact id>"]) only for strict stale IDs, freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") to keep useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
+    const fr=rt(s);
+    if(s.contextAccess&&s.contextAccess!=="tool"){
+      // Edits made between prompts (by the model's last turn or the user) apply now;
+      // a resumed or fresh session gets its file before the first request.
+      await adoptPending(s,ctx);
+      try {await writeTranscript(s,ctx,fr.written??ctx.sessionManager.getBranch().filter((e:{type?:string;message?:unknown})=>e?.type==="message").map(e=>e.message));}
+      catch(e) {fr.status=`transcript write failed: ${String(e)}`;}
+    }
     if (!event.systemPrompt) return;
     const base=Array.isArray(event.systemPrompt)?event.systemPrompt:[event.systemPrompt];
+    const toolVisible=s.contextAccess!=="file";
+    const effortHint=toolVisible&&effort.enabled&&effort.allowed.length ? ` Optional: freehand_context action=effort level=<${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.` : "";
+    // cues=off and file-only access send no Freehand guidance beyond the prompt itself.
+    const guidance=s.cues!=="off"&&toolVisible?[policy+effortHint]:effortHint?[effortHint.trim()]:[];
+    if(s.promptMode==="descriptive"){
+      const d=buildDescriptivePrompt(base,{transcriptPath:s.contextAccess==="tool"?null:(fr.localUrl??fr.path??null),contextAccess:s.contextAccess??"tool",meter:!!s.meter,projectContext:s.promptProjectContext!==false,skills:s.skillMode,skillBlocks:skillRegistryRows(ctx.skills),transcriptScope:s.transcriptScope});
+      s.catalog=[];s.promptReport=undefined;fr.descriptive=d.report;
+      refreshStatus(ctx,s);
+      return {systemPrompt:[...d.blocks,...guidance]};
+    }
+    fr.descriptive=undefined;
     const {prepared,tactics,report}=prepareCached(s,base,ctx.skills,()=>{
       const prepared=s.skillMode==="catalog" ? prepareCatalog(base,ctx.skills) : {blocks:base,rows:[],status:"full-prompt",diagnostics:undefined};
       const originalChars=base.join("\n").length;
@@ -656,45 +987,101 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       return {prepared,tactics,report:{mode:s.skillMode,status:prepared.status,skills:prepared.rows.length,originalChars,preparedChars,savedChars:originalChars-preparedChars,diagnostics:prepared.diagnostics,tactics:tactics.report}};
     });
     s.catalog=prepared.rows;s.promptReport=report;
-    updateStatus(ctx,s,modelKey(ctx));
-    const effortHint=effort.enabled&&effort.allowed.length ? ` Optional: freehand_context action=effort level=<${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.` : "";
-    return {systemPrompt:[...tactics.blocks,policy+effortHint]};
+    refreshStatus(ctx,s);
+    return {systemPrompt:[...tactics.blocks,...guidance]};
   });
-  const commandDescription="Freehand v40: menu | preset | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
+  const commandDescription="Freehand v40: menu | agents [main|all|names] | preset | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | compaction | compaction native/last-resort | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
+  async function reloadPluginSettings(ctx:{cwd:string},s:State,path:string|null,saved:readonly NativeSettingChange[]=[],failure?:string) {
+    const next=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
+    const outcome=(saved.length?`Saved ${saved.map(({key,value})=>`${key} = ${value}`).join(", ")}. `:"")+(failure?`${failure} `:"");
+    if(options.nativeSettings&&next.status!=="native")return notifyUI(ctx,`${outcome}Native plugin settings unavailable; live configuration unchanged.`,"warning");
+    try {
+      const profile=readProfile(path);
+      s.nativeSettings=next;s.editsPaused=false;s.assistantGrant=undefined;
+      await restoreProfile(s,ctx,profile);
+      s.savedScope=profile?.onlyModel?profile:undefined;
+      resetUI(ctx,s);
+      const overrides=saved.filter(({key,value})=>next.preferences[key]!==value);
+      const overridden=overrides.length?` ${overrides.map(({key})=>`Effective ${key} is still ${next.preferences[key]??"unset"}`).join("; ")}; check project overrides.`:"";
+      return notifyUI(ctx,`${outcome}Saved/native preferences applied; requested discovery=${loadMode(next.preferences)} (registered=${registeredLoadMode}; restart if different). Session-only changes replaced.${overridden}`,failure||overrides.length?"warning":"info");
+    } catch(e) {return notifyUI(ctx,`${outcome}Reload failed; inspect /freehand status: ${String(e)}`,"warning");}
+  }
+  async function handleAgentScopeCommand(rawArgs:string,ctx:any,s?:State):Promise<unknown> {
+    const cmd=rawArgs.trim().toLowerCase();
+    let configured=liveAgentScope??(typeof s?.nativeSettings?.preferences?.agents==="string"?s.nativeSettings.preferences.agents:undefined);
+    if(!configured&&!s){
+      try {
+        const snapshot=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
+        configured=typeof snapshot.preferences.agents==="string"?snapshot.preferences.agents:undefined;
+      } catch { /* show the default */ }
+    }
+    if(cmd==="agents") {
+      const parsed=parseAgentScope(configured??"main");
+      const shown="error" in parsed?"main":agentScopeLabel(parsed);
+      return notifyUI(ctx,`Freehand agents: ${shown}${liveAgentScope?" (session command override)":""}. Use /freehand agents <main|all|names>.`,"info");
+    }
+    const parsed=parseAgentScope(rawArgs.trim().slice("agents ".length).trim());
+    if("error" in parsed)return notifyUI(ctx,`Freehand agents unchanged: ${parsed.error}`,"warning");
+    liveAgentScope=agentScopeLabel(parsed);
+    return notifyUI(ctx,`Freehand agents: ${liveAgentScope}. Applies to agent sessions started afterwards (subagents and new sessions) in this OMP process; already running sessions keep their current state. Save it in /freehand settings to keep it after restart.`,"info");
+  }
   async function handleCommand(args:string,ctx:any):Promise<unknown> {
-      const s=get(ctx);
-      if (!s) return notifyUI(ctx,"Freehand is main-agent only or has not initialized.","warning");
-      const profileLocation=s.profileLocation??{path:null,source:"not-initialized"};
       const rawArgs=args.trim();
       const cmd=rawArgs.toLowerCase() || "menu";
+      const s=get(ctx);
+      if (!s) {
+        if(cmd==="agents"||cmd.startsWith("agents "))return handleAgentScopeCommand(rawArgs,ctx);
+        return notifyUI(ctx,"Freehand is not active for this agent or has not initialized.","warning");
+      }
+      if(cmd==="agents"||cmd.startsWith("agents "))return handleAgentScopeCommand(rawArgs,ctx,s);
+      const profileLocation=s.profileLocation??{path:null,source:"not-initialized"};
       if(cmd==="menu")return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
-      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; prompt=${s.promptMode}; skills=${s.skillMode}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; tools=${pi.getActiveTools().join(", ")}`,"info");
+      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; agents=${agentScopeLabel(effectiveAgentScope(s))}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
       if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
-      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Legacy exact-model grants remain scoped; no permissions or native compaction settings changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
+      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",agents:agentScopeLabel(effectiveAgentScope(s)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
       if(cmd==="perf") {
         const totalCalls=Object.values(s.perf?.actions??{}).reduce((a,b)=>a+b,0);
-        return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
+        return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,cleanupOpportunityOpen:!!s.cleanupOpportunityOpen,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
+      }
+      if(cmd==="settings"&&options.nativeSettings&&uiAvailable(ctx)&&(typeof ctx.ui.formDialog==="function"||typeof ctx.ui.select==="function")){
+        const snapshot=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
+        if(snapshot.status!=="native")return notifyUI(ctx,"Cannot read installed Freehand settings in this OMP session. Run /freehand settings status for diagnostics or /freehand configure for session-only changes.","warning");
+        let bindingsChanged=false;
+        const changes=await editNativeSettings(ctx,snapshot.preferences,{model:modelKey(ctx),snapshot:s.profile!=="off"?sessionSnapshot(s,modelKey(ctx)):null,read:()=>readProfile(profileLocation.path),write:p=>{bindingsChanged=true;if(p)saveProfile(p,profileLocation.path);else if(profileLocation.path){try{unlinkSync(profileLocation.path);}catch(e:any){if(e?.code!=="ENOENT")throw e;}}}});
+        if(bindingsChanged){
+          const saved=readProfile(profileLocation.path);
+          s.savedScope=saved?.onlyModel?saved:undefined;
+          await restoreProfile(s,ctx,saved);
+          notifyUI(ctx,`Freehand model bindings saved. ${modelKey(ctx)??"Current model"}: ${s.profile==="off"?"stock OMP":"Freehand "+s.profile}.`,"info");
+        }
+        if(!changes.length)return;
+        const review=formatNativeSettingsReview(snapshot.preferences,changes);
+        if(!await confirmUI(ctx,changes.length===1?"Save Freehand plugin setting":"Save Freehand plugin settings",`Save to your OMP user preferences for omp-freehand?\n\n${review}\n\nReloading replaces session-only Freehand changes; discovery changes require restart.`))return;
+        for(const [index,{key,value}] of changes.entries()){
+          try{await writeNativeSetting(ctx.cwd,key,value,options.writeSetting,options.host);}
+          catch(e){
+            const failure=`Freehand could not save ${key}: ${String(e)}`;
+            if(index===0)return notifyUI(ctx,failure,"warning");
+            return reloadPluginSettings(ctx,s,profileLocation.path,changes.slice(0,index),`${failure}. No remaining settings were attempted.`);
+          }
+        }
+        return reloadPluginSettings(ctx,s,profileLocation.path,changes);
       }
       if(cmd==="settings"||cmd==="settings status"){
-        return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{prompt:s.promptMode,tools:s.profile,telemetry:telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"Use /settings → Plugins → Freehand (linked package) or omp plugin config list omp-freehand. Restart or /freehand settings reload to apply. Discovery changes require restart. Model-scoped effort grants remain in the legacy profile; native settings do not grant them."},null,2),"info");
+        return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{agents:agentScopeLabel(effectiveAgentScope(s)),prompt:s.promptMode,tools:s.profile,telemetry:telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"/freehand settings opens the persistent Freehand editor in interactive OMP; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control."},null,2),"info");
       }
-      if(cmd==="settings reload"){
-        const next=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings);
-        if(options.nativeSettings&&next.status!=="native")return notifyUI(ctx,"Native plugin settings unavailable; live configuration unchanged.","warning");
-        try {const saved=readProfile(profileLocation.path);s.nativeSettings=next;s.editsPaused=false;s.assistantGrant=undefined;await restoreProfile(s,ctx,saved);s.savedScope=saved?.onlyModel?saved:undefined;clearUI(ctx,s);return notifyUI(ctx,`Saved/native preferences applied; requested discovery=${loadMode(next.preferences)} (registered=${registeredLoadMode}; restart if different). Session-only changes replaced.`,"info");}
-        catch(e){return notifyUI(ctx,`Reload failed; inspect /freehand status: ${String(e)}`,"warning");}
-      }
+      if(cmd==="settings reload")return reloadPluginSettings(ctx,s,profileLocation.path);
       if(cmd==="preset"||cmd.startsWith("preset ")){
         const name=cmd==="preset"?await choose(ctx,"Select session preset",Object.keys(PRESETS)):cmd.slice(7);
         if(!name||!Object.prototype.hasOwnProperty.call(PRESETS,name))return notifyUI(ctx,"Presets: native | balanced | autonomous | raw | off. Session only; no new grants.","info");
         if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",`Apply ${name} to this session? Native tool baseline is restored; no new permissions. Persist separately if desired.`))return;
         const p=PRESETS[name as keyof typeof PRESETS];
-        try{discardTranscript(s);await apply(s,p.profile);s.memoryMode=p.memoryMode;s.promptMode=p.promptMode;s.skillMode=p.skillMode;s.autoTelemetry=p.autoTelemetry;s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:false,adaptiveTelemetry:false};s.lastFooter=undefined;s.lastAlertKey=undefined;s.catalog=[];s.promptCache=undefined;s.promptReport=undefined;if(p.profile==="off")s.effortGrant=undefined;return notifyUI(ctx,`Preset ${name} applied for this session. No effort grant created; /freehand effort for current grant.`,"info");}catch(e){return notifyUI(ctx,`Preset failed: ${String(e)}`,"warning");}
+        try{discardTranscript(s);applyMode(s,resolveModeSettings({},p));s.memoryMode=p.memoryMode;s.promptMode=p.promptMode;s.skillMode=p.skillMode;s.autoTelemetry=p.autoTelemetry&&!s.meter;rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;await syncNative(s,ctx,p.profile);await apply(s,p.profile);s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:false,adaptiveTelemetry:false,...(s.meter&&typeof s.nativeSettings?.preferences?.telemetryInterval!=="number"?{telemetryInterval:1}:{})};s.lastFooter=undefined;s.lastAlertKey=undefined;s.catalog=[];s.promptCache=undefined;s.promptReport=undefined;if(p.profile==="off")s.effortGrant=undefined;return notifyUI(ctx,`Preset ${name} applied for this session. No effort grant created; /freehand effort for current grant.`,"info");}catch(e){return notifyUI(ctx,`Preset failed: ${String(e)}`,"warning");}
       }
       if(cmd==="configure"){
-        const category=await choose(ctx,"Freehand session configuration",["Prompt style","Tool profile","Skill exposure","Memory exposure","Telemetry","Effort grant","Context editing","Status indicator"]);
+        const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Cues","Reminders","Compaction","Effort grant","Context editing","Status indicator"]);
         if(!category)return;
-        const choices:Record<string,{prefix:string;values:string[]}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw"]},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"]},"Skill exposure":{prefix:"skills",values:["catalog","full"]},"Memory exposure":{prefix:"memory",values:["native","lean"]},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui"]},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"]},"Status indicator":{prefix:"statusbar",values:["on","off"]}};
+        const choices:Record<string,{prefix:string;values:string[]}>={"Prompt style":{prefix:"prompt",values:["normal","minimal","freehand","raw","descriptive"]},"Project context in descriptive prompt":{prefix:"prompt context",values:["on","off"]},"Tool profile":{prefix:"tools",values:["native","hybrid","bash"]},"Context access":{prefix:"access",values:["tool","file","both"]},"Transcript scope":{prefix:"transcript",values:["safe","full"]},"Skill exposure":{prefix:"skills",values:["catalog","full","off"]},"Memory exposure":{prefix:"memory",values:["native","lean"]},"Telemetry":{prefix:"telemetry",values:["manual","auto","adaptive","ui","meter"]},"Cues":{prefix:"cues",values:["on","off"]},"Reminders":{prefix:"reminders",values:["native","off"]},"Compaction":{prefix:"compaction",values:["native","last-resort"]},"Effort grant":{prefix:"effort",values:["off",...effortChoices(ctx)]},"Context editing":{prefix:"edits",values:["pause","resume"]},"Status indicator":{prefix:"statusbar",values:["on","off"]}};
         const row=choices[category],value=await choose(ctx,category,row.values);if(!value)return;
         if(category==="Effort grant"&&value!=="off"&&!await confirmUI(ctx,"Grant reasoning control",`Allow this exact model (${modelKey(ctx)??"unknown"}) to change session effort up to ${value}? This is not a spending limit.`))return;
         if(category==="Tool profile"&&!await confirmUI(ctx,"Change tool profile",`Apply ${value} to the current native selection? OMP permissions still apply.`))return;
@@ -737,7 +1124,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         if(s.transcriptBusy)return notifyUI(ctx,"A context edit operation is in progress; try again when idle.","warning");
         try {discardTranscript(s);} catch {return notifyUI(ctx,"Temporary transcript cleanup failed; discard it before switching overlay mode.","warning");}
         s.editsPaused=cmd.endsWith("pause");
-        if(s.editsPaused)s.editedIds=undefined;
+        if(s.editsPaused){s.editedIds=undefined;s.cleanupOpportunityOpen=false;}
         return notifyUI(ctx,`Freehand context overlay ${s.editsPaused?"paused; original active messages will be used on subsequent requests":"resumed; saved edits apply on subsequent requests"}. No provider retry or history change triggered.`,"info");
       }
       if(cmd==="assistant"||cmd==="assistant status")return notifyUI(ctx,JSON.stringify({enabled:assistantAllowed(s,ctx),model:modelKey(ctx),api:ctx.model?.api??null,replay:s.assistantReplay??null,recovery:s.assistantRecovery??null,saved:[...readEdits(ctx.sessionManager.getBranch()).keys()].filter(id=>ASSISTANT_ID.test(id)).length,note:"Experimental, session/model scoped; not saved to profile. On re-enables saved eligible assistant overlays. Off bypasses them without deleting them. Normal reset/restore clears them."},null,2),"info");
@@ -752,10 +1139,10 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         let settings:Record<string,unknown>|null=null;
         let registryStatus="unavailable";
         try {
-          // Documented registry subpath. Import only on explicit user request;
-          // hosts without this API continue running the rest of Freehand.
-          const {lookup}=await import("@oh-my-pi/pi-coding-agent/config/registry");
-          const scope=(pi as any).pi?.settings;
+          // OMP's registry lookup, passed in by the plugin entry; read this
+          // session's own settings scope (including session-only overrides).
+          const lookup=options.host?.lookup;
+          const scope=options.host?.findScopedSettings?.(ctx.cwd);
           if(scope&&typeof lookup==="function") {settings=readInterventionSettings(scope,lookup);registryStatus="read-only";}
         } catch { /* no fallback reads or settings writes */ }
         const counts=s.interventionCounts??{};
@@ -763,9 +1150,11 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
           observedEvents:{ttsrTriggered:counts.ttsr_triggered??0,todoReminder:counts.todo_reminder??0,autoCompactionStart:counts.auto_compaction_start??0,autoRetryStart:counts.auto_retry_start??0},
           scope:"Observed main-session event emissions while Freehand is active, since load or last session/branch transition; across model changes. Not historical counts, actual warning counts, or a cost ledger.",
           nativeControls:{advisor:"/advisor status; /advisor on; /advisor off",subagentAdvisor:"/agents (per-agent advisor)",other:"/settings"},
-          note:"Read-only effective settings, not proof of runtime activity. Advisor roster and per-rule overrides may differ; mid-run nudges and hidden capture calls are not fully covered by events. Ratchet is a callable feature, not automatic intervention. Parent overrides may be inherited by children; Freehand writes none and does not suppress events."},null,2),"info");
+          note:"Read-only effective settings, not proof of runtime activity. Advisor roster and per-rule overrides may differ; mid-run nudges and hidden capture calls are not fully covered by events. Ratchet is a callable feature, not automatic intervention. Parent overrides may be inherited by children; Freehand writes only the session-only overrides listed in /freehand doctor nativeOverrides and does not suppress events."},null,2),"info");
       }
-      if(cmd==="compaction"||cmd==="compaction status") return notifyUI(ctx,JSON.stringify(nativeContextStatus(s,ctx),null,2),"info");
+      if(cmd==="compaction"||cmd==="compaction status") return notifyUI(ctx,JSON.stringify({freehand:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,note:"last-resort applies session-only compaction.thresholdPercent=reserve and compaction.idleEnabled=false. Manual /compact and overflow recovery stay native; compaction.enabled is untouched."},nativeOverrides:s.nativeStatus??null,nativeContext:nativeContextStatus(s,ctx)},null,2),"info");
+      if(cmd==="compaction native"||cmd==="compaction last-resort"){s.compactionMode=cmd.endsWith("native")?"native":"last-resort";await syncNative(s,ctx);return notifyUI(ctx,`Freehand compaction: ${s.compactionMode}${s.compactionMode==="last-resort"?` (native threshold ${s.compactionReserve??95}%, idle compaction off)`:""}. Session only.`,"info");}
+      if(cmd.startsWith("compaction reserve ")){const n=Number(cmd.slice("compaction reserve ".length));if(!Number.isInteger(n)||n<50||n>99)return notifyUI(ctx,"Choose an integer 50–99.","warning");s.compactionReserve=n;await syncNative(s,ctx);return notifyUI(ctx,`Freehand compaction reserve: ${n}%. Session only.`,"info");}
       if(cmd==="discovery"||cmd==="discovery status")return notifyUI(ctx,JSON.stringify({requestedLoadMode:registeredLoadMode,selected:pi.getActiveTools().includes(TOOL),nativeMode:"not-inspected",note:"Startup setting or OMP_FREEHAND_DISCOVERABLE=1/0. Native OMP determines presentation and approval; selection does not prove direct schema exposure. Restart required."},null,2),"info");
       if(cmd==="pulse")return notifyUI(ctx,await footer(ctx,s),"info");
       if(cmd==="resources") return notifyUI(ctx,JSON.stringify(resourceLedger(ctx),null,2),"info");
@@ -779,7 +1168,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
           const onlyModel=cmd==="profile save model"?modelKey(ctx):null;
           if(cmd==="profile save model"&&!onlyModel) return notifyUI(ctx,"Current model identity unavailable; profile not saved.","warning");
           effortStatus(s,ctx); // Clear a stale model-specific grant before saving.
-          const snapshot:SavedProfile={version:1,profile:s.profile,memoryMode:s.memoryMode,promptMode:s.promptMode,skillMode:s.skillMode,autoTelemetry:s.autoTelemetry,effortGrant:s.profile!=="off"?s.effortGrant??null:null,...(onlyModel?{onlyModel}:{}),...(s.customTools?{customTools:s.customTools}:{})};
+          const snapshot=sessionSnapshot(s,onlyModel);
           if(onlyModel) {
             const previous=readProfile(profileLocation.path);
             const others=previous?.onlyModel?scopedRows(previous).filter(row=>row.onlyModel!==onlyModel):[];
@@ -837,7 +1226,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       const selection:Profile|undefined=cmd==="tools native"?"context":cmd==="tools hybrid"?"hybrid":cmd==="tools bash"?"bash":cmd==="off"||cmd==="context"||cmd==="hybrid"||cmd==="bash"?cmd:undefined;
       if(selection) {
         if(selection==="off") { try{discardTranscript(s);}catch(e){return notifyUI(ctx,`Cannot clean transcript: ${String(e)}`,"warning");} }
-        try{await apply(s,selection);}catch(e){return notifyUI(ctx,`Cannot change Freehand toolset: ${String(e)}`,"warning");}
+        const previousProfile=s.profile;
+        await syncNative(s,ctx,selection);
+        try{await apply(s,selection);}catch(e){await syncNative(s,ctx,previousProfile);return notifyUI(ctx,`Cannot change Freehand toolset: ${String(e)}`,"warning");}
         if(selection==="off") s.effortGrant=undefined;
         return notifyUI(ctx,`Freehand: ${selection}. Applies to following requests. /freehand tools for active tool names.`,"info");
       }
@@ -862,27 +1253,71 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         s.effortGrant={modelKey:key,ceiling:value};
         return notifyUI(ctx,`Freehand effort enabled for ${key}; ceiling=${value}; current unchanged (${current}). This grants session-level changes, not a spending limit. /freehand effort off revokes access.`,"info");
       }
+      if (cmd === "telemetry meter") {
+        s.meter=true;s.autoTelemetry=false;
+        s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:false,adaptiveTelemetry:false,...(typeof s.nativeSettings?.preferences?.telemetryInterval!=="number"?{telemetryInterval:1}:{})};
+        rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;s.lastFooter=undefined;s.lastAlertKey=undefined;resetUI(ctx,s);
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand telemetry: meter (one neutral line every ${s.uiPrefs.telemetryInterval} turn(s), delivered as passive context after the turn's tool results; no advice).`,"info");
+      }
       if (cmd === "telemetry auto" || cmd === "telemetry manual" || cmd==="telemetry ui" || cmd === "telemetry adaptive") {
         const adaptive=cmd==="telemetry adaptive";
+        s.meter=false;rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;
         s.autoTelemetry=cmd==="telemetry auto";
         s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:cmd==="telemetry ui",adaptiveTelemetry:adaptive};
         s.lastFooter=undefined;
         s.lastAlertKey=undefined;
-        clearUI(ctx,s);
+        resetUI(ctx,s);
+        await syncNative(s,ctx);
         return notifyUI(ctx,`Freehand telemetry: ${adaptive?"adaptive (model-visible only on flagged pressure or cold cache)":s.uiPrefs.uiTelemetry?"UI-only (no model tokens)":s.autoTelemetry?"auto (passive tool-result context)":"manual (meter)"}.`,"info");
       }
-      if (cmd === "breakdown") return notifyUI(ctx,JSON.stringify(await breakdown(ctx),null,2),"info");
-      if (cmd === "skills full" || cmd === "skills catalog") {
-        s.skillMode=cmd.endsWith("catalog")?"catalog":"full";
-        s.catalog=[]; s.promptReport=undefined;
-        return notifyUI(ctx,`Freehand skills: ${s.skillMode}. Applies at next user prompt; no skills are hidden globally.`,"info");
+      if (cmd === "cues on" || cmd === "cues off") {
+        s.cues=cmd==="cues on"?"on":"off";s.lastFooter=undefined;s.lastAlertKey=undefined;
+        return notifyUI(ctx,`Freehand cues: ${s.cues}. ${s.cues==="off"?"No policy line and no advice in pulses; prompt and meter stay descriptive.":"Policy line and pulse advice enabled."} Applies to following requests.`,"info");
       }
-      if (cmd === "prompt") return notifyUI(ctx,JSON.stringify(s.promptReport??{mode:s.skillMode,promptMode:s.promptMode,status:"not-prepared-yet"},null,2),"info");
-      if (cmd === "prompt raw" || cmd === "prompt freehand" || cmd === "prompt minimal" || cmd === "prompt normal") {
+      if (cmd === "access tool" || cmd === "access file" || cmd === "access both") {
+        const previous=s.contextAccess;
+        s.contextAccess=cmd.slice(7) as "tool"|"file"|"both";
+        await syncNative(s,ctx);
+        try {await apply(s,s.profile);}
+        catch(e) {s.contextAccess=previous;await syncNative(s,ctx);return notifyUI(ctx,`Context access unchanged: ${String(e)}`,"warning");}
+        return notifyUI(ctx,`Freehand context access: ${s.contextAccess}. ${s.contextAccess==="tool"?"freehand_context tool only.":`Transcript file ${rt(s).path??"is written after the next turn"}${s.contextAccess==="file"?"; freehand_context hidden":"; freehand_context also available"}.`} Prompt changes apply at the next user prompt.`,"info");
+      }
+
+      if (cmd === "transcript" || cmd === "transcript status") {
+        const fr=rt(s);
+        return notifyUI(ctx,JSON.stringify({access:s.contextAccess??"tool",scope:s.transcriptScope??"safe",path:fr.path??null,location:fr.pathKind??null,address:fr.localUrl??fr.path??null,written:!!fr.lastDoc,entries:fr.lastDoc?.entries.length??0,lastStatus:fr.status??null,paused:!!s.editsPaused,note:"Accepted edits are journaled and reversible (/freehand reset clears tool-result edits). Invalid edits are rejected whole and reported in the meter line."},null,2),"info");
+      }
+      if (cmd === "transcript safe" || cmd === "transcript full") {
+        s.transcriptScope=cmd.endsWith("full")?"full":"safe";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand transcript scope: ${s.transcriptScope}. The file is rewritten after the next turn.`,"info");
+      }
+      if (cmd === "skills full" || cmd === "skills catalog" || cmd === "skills off") {
+        s.skillMode=cmd.endsWith("catalog")?"catalog":cmd.endsWith("off")?"off":"full";
+        s.catalog=[]; s.promptReport=undefined;
+        await syncNative(s,ctx);
+        const nativeNote=s.skillMode==="off"?" Native prompt skill listing is disabled for this session (skill:// stays available); it takes effect at the next base-prompt rebuild, and the descriptive prompt omits skills immediately.":" Native prompt skill listing is left to OMP; a stale base prompt updates at the next rebuild.";
+        return notifyUI(ctx,`Freehand skills: ${s.skillMode}. Applies at next user prompt.${nativeNote}`,"info");
+      }
+      if (cmd === "reminders" || cmd === "reminders status") return notifyUI(ctx,`Freehand reminders: ${s.reminders??"native"}. native leaves OMP todo reminders on; off disables them for this session via a native override.`,"info");
+      if (cmd === "reminders native" || cmd === "reminders off") {
+        s.reminders=cmd.endsWith("off")?"off":"native";
+        await syncNative(s,ctx);
+        return notifyUI(ctx,`Freehand reminders: ${s.reminders}. ${s.reminders==="off"?"Native todo reminders disabled for this session.":"Native todo reminders left on."}`,"info");
+      }
+      if (cmd === "prompt") return notifyUI(ctx,JSON.stringify(rt(s).descriptive??s.promptReport??{mode:s.skillMode,promptMode:s.promptMode,status:"not-prepared-yet"},null,2),"info");
+      if (cmd === "prompt context on" || cmd === "prompt context off") {
+        s.promptProjectContext=cmd.endsWith("on");
+        return notifyUI(ctx,`Descriptive prompt project/user context: ${s.promptProjectContext?"kept":"omitted"}. Applies at next user prompt.`,"info");
+      }
+      if (cmd === "prompt raw" || cmd === "prompt freehand" || cmd === "prompt minimal" || cmd === "prompt normal" || cmd === "prompt descriptive") {
         s.promptMode=cmd.slice(7) as PromptMode;
         s.promptReport=undefined;
+        await syncNative(s,ctx);
         return notifyUI(ctx,`Freehand prompt: ${s.promptMode}. Applies at next user prompt; project and runtime metadata retained. Freehand and raw relax recognized stock tactics only. An explicitly launched native-minimal template takes precedence; restart without that template to return to stock.`,"info");
       }
+
       if (cmd === "reset") {
         const edits=readEdits(ctx.sessionManager.getBranch());
         if(s.transcriptBusy)return notifyUI(ctx,"A context edit operation is in progress.","warning");
@@ -891,11 +1326,11 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         s.editedIds=undefined;
         return notifyUI(ctx,`Cleared ${edits.size} branch edits.`,"info");
       }
-      notifyUI(ctx,"Usage: /freehand status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset","warning");
+      notifyUI(ctx,"Usage: /freehand agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset","warning");
   }
   pi.registerCommand("freehand",{description:commandDescription,async handler(args,ctx){
     const s=get(ctx);
     try{await handleCommand(args,ctx);}catch(e){notifyUI(ctx,`Freehand command failed: ${String(e)}`,"warning");}
-    finally{if(s){updateStatus(ctx,s,modelKey(ctx));await updateUiPulse(ctx,s,()=>footer(ctx,s));}}
+    finally{if(s){refreshStatus(ctx,s);await refreshPulse(ctx,s);}}
   }});
 }

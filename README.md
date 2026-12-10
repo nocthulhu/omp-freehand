@@ -30,7 +30,9 @@ Manual alternative: move your old standalone extension out of the `extensions` d
 
 ## Native settings and session control
 
-Open `/settings` → Plugins → Freehand on OMP versions which provide that settings screen, or use:
+In Tern, run `/freehand settings` in a fresh OMP session. Click a choice directly in the Freehand form, or click `+N` to show the rest. Each choice explains what it does; `Inherit` leaves that preference to the previous layer. Submit the form to review each changed setting as **before → after**, then confirm to save to OMP's user preferences for `omp-freehand` and reload Freehand. This replaces session-only Freehand changes; project overrides still take precedence. Discovery changes require an OMP restart.
+
+OMP 19.4.9's built-in Tern `/settings` → Plugins → Installed page can show a plugin's current enum value (such as `inherit`) without offering a working picker. Freehand's editor does not use that page. In the terminal settings view you can still press Enter on the enum row, or use the native CLI:
 
 ```powershell
 omp plugin config list omp-freehand --json
@@ -41,17 +43,23 @@ omp plugin config set omp-freehand telemetryInterval 8
 
 Restart OMP or use `/freehand settings reload`. Discovery changes require restart. This package's manifest declares actual OMP plugin setting schema fields (not invented keys in core `config.yml`). `doctor` confirms whether the runtime consumes them through the exported native loader or the native `plugin config list ... --json` fallback. CLI fallback runs only at startup/reload, never on every turn. It uses a known `omp(.exe)` executable; an explicit `OMP_FREEHAND_NATIVE_CLI=1` opts into PATH fallback if necessary. For explicit `--profile` launches with uncertain CLI scope, that fallback is refused. No raw native lockfile edits.
 
-If neither native reader is available, V40 falls back to legacy profile/session controls; the native settings UI may still list settings but they **are not effective** until reader access is verified. Check `/freehand doctor`. The settings snapshot is reloaded on explicit request or startup, not live-polled. The settings command shows native navigation instructions; no unverified deep-link method is invoked.
+If neither native reader is available, V40 falls back to legacy profile/session controls; native settings may still be listed but cannot be applied through Freehand. Check `/freehand doctor`. The settings snapshot is not live-polled.
 
 | Preference | Default | Purpose |
 |---|---|---|
-| preset | inherit | Preserve V36 saved preferences. native / balanced / autonomous / raw / off are explicit presets. |
-| promptMode | inherit | normal / minimal / freehand / raw override. Explicit native template takes precedence. |
+| preset | inherit | Preserve V36 saved preferences. native / balanced / autonomous / raw / freehand / hybrid / off are explicit presets. |
+| promptMode | inherit | normal / minimal / freehand / raw / descriptive override. Explicit native template takes precedence. |
 | toolProfile | inherit | native / hybrid / bash / off. Existing restricted legacy toolset cannot be silently widened. Exact custom lists remain legacy/session. |
-| skillMode | inherit | catalog / full |
+| skillMode | inherit | catalog / full / off (off applies to the descriptive prompt) |
 | memoryMode | inherit | native / lean; only hybrid tool exposure; native backend untouched |
-| telemetry | inherit | manual / auto / ui. UI-only has no additional model context. |
-| telemetryInterval | 8 | Integer 1–128 observed completed turns |
+| telemetry | inherit | manual / auto / adaptive / ui / meter. Adaptive adds a pulse only on a trigger; UI-only adds no model context; meter adds one neutral line, no advice. |
+| telemetryInterval | 8 | Integer 1–128 observed completed turns (meter defaults to 1 unless set) |
+| promptProjectContext | true | Descriptive prompt keeps project/user context (AGENTS, rules, workstation, memories) |
+| cues | inherit (on) | off: no appended Freehand policy line and no advice in pulses |
+| contextAccess | inherit (tool) | tool: `freehand_context` only · file: editable transcript file only (tool hidden) · both |
+| transcriptScope | inherit (safe) | safe: shorten/drop tool results, omit whole tool-call groups, notes · full: also shorten user/assistant text and move notes |
+| compaction | inherit (native) | last-resort: defer OMP threshold/idle auto-compaction below `compactionReserve` |
+| compactionReserve | 95 | Context percent (50–99) at which last-resort lets OMP compact |
 | contextEditing | inherit | enabled / paused; originals retained |
 | discovery | inherit | essential / discoverable (startup). Env 1/0 wins. |
 | statusIndicator | true | Compact UI-only status |
@@ -79,7 +87,8 @@ Add `--apply` only after reviewing the preview and verifying native plugin link.
 | Command | Function |
 |---|---|
 | `/freehand doctor` | Native API availability, settings transport, profile location, discovery request |
-| `/freehand settings` | Native settings navigation |
+| `/freehand settings` | Open the interactive persistent plugin settings editor |
+| `/freehand settings status` | Show applied settings and diagnostics without opening the editor |
 | `/freehand settings reload` | Explicit saved/native settings reload |
 | `/freehand configure` | Native choices for session preferences and explicit effort grants |
 | `/freehand preset balanced` | Minimal prompt, native tools, catalog skills, compact auto telemetry; no new effort grant |
@@ -90,21 +99,45 @@ Add `--apply` only after reviewing the preview and verifying native plugin link.
 | `/freehand telemetry ui` | Widget only; no model-facing pulse |
 | `/freehand telemetry interval 8` | Session cadence |
 | `/freehand statusbar off` | Hide Freehand status |
-| `/freehand perf` | Local prompt cache and scan counters, not token savings |
+| `/freehand perf` | Local prompt/cache work, tool calls, and unresolved cleanup episodes; not token savings |
 | `/freehand effort max` | Explicit exact-model permission; no automatic effort change, no cost cap |
 | `/freehand assistant off` | Experimental assistant overlays remain off |
-| `/freehand profile save model` | Preserve legacy exact-model binding if desired |
+| `/freehand profile save model` | Bind the current session settings to this exact model; other models stay stock OMP |
+| `/freehand preset freehand` | Descriptive prompt, bash only, transcript file, meter, no cues, last-resort compaction |
+| `/freehand preset hybrid` | Same with the hybrid tool profile and both tool and file context access |
+| `/freehand prompt descriptive` · `prompt context on/off` · `skills off` | Descriptive prompt controls |
+| `/freehand access tool/file/both` · `transcript` · `transcript safe/full` | Context surface and transcript scope/status |
+| `/freehand telemetry meter` · `cues on/off` | Neutral meter; policy line and advice on/off |
+| `/freehand compaction native/last-resort` · `compaction reserve 90` · `compaction` | Compaction policy and status (deferrals, last trigger) |
 
 For your previously successful L-like configuration, use `balanced` and `auto` telemetry, then explicitly grant effort if desired. UI-only telemetry is an alternative for user visibility, **not** equivalent to the L benchmark condition.
+
+### Giving the model a useful cue
+
+Choose **Tool discovery → Essential** and restart OMP if discovery changed. `/freehand discovery` reports the registered mode and whether OMP selected the tool; it does not prove the provider received it as a direct tool. **Discoverable** asks OMP to put it behind native tool discovery, which adds a lookup. In the main session, choose **Telemetry → Adaptive** to send an actionable cue only when pressure, a cold-cache model switch, or large reclaimable output warrants it. **UI only** shows a widget but does not cue the model; **Manual** waits for an explicit request.
+
+For a trial, use similar sessions with the same model and tool exposure, vary adaptive vs. manual telemetry, and review `/freehand perf` for read-only calls and unresolved cleanup episodes. A `pulse`, `help`, or `inspect` is useful but does not reclaim context. Repeated observations of one actionable backlog count once, including when auto-compaction checks it. A cue never edits results on its own, and no counter establishes why the model skipped it or how many tokens an edit would save.
+
+### Freehand mode (descriptive prompt, transcript file, meter)
+
+Modelled on [microsoft/FreeHand](https://github.com/microsoft/FreeHand): a short runtime-only prompt, a shell, a history the model edits as a file, and a neutral meter. Every piece is a separate setting; `/freehand preset freehand` (or `hybrid`) turns them on together. The FreeHand paper reports stock harnesses ahead on lower-tier models and FreeHand ahead on frontier models, so bind it per model: switch to a strong model, apply the preset, run `/freehand profile save model` (or use **Model binding** in `/freehand settings`). Unbound models keep stock OMP; subagents are opt-in through `agents` (default `main`).
+
+`agents` accepts `main`, `all`, or comma-separated subagent names such as `task`, `scout`, and `reviewer`; `/freehand agents <list>` overrides it for this OMP process. Out-of-scope sessions stay stock OMP: no Freehand tool, overlays, meter, or UI, and inherited prompt-setting overrides are neutralized for them.
+
+- **Prompt** (`promptMode=descriptive`): replaces OMP's harness rules with a ~200-word runtime description; project/user context and the skill catalog are kept unless switched off. In descriptive mode the plugin writes `freehand-system-prompt.md` beside the transcript and registers one exact `systemPromptTemplates` entry (the lowercased `provider/id`), merged into the current record so other model templates survive; the override is restored on off/shutdown. If the native registry or template write is unavailable it falls back to per-turn replacement, and `/freehand status` or `doctor` names the active route. An unrecognized base prompt is left unchanged (`/freehand prompt` shows the status). `skills off` adds a session-only native `skillful=false` override (skills stay loadable via `skill://`); OMP applies it at the next base-prompt rebuild.
+- **Transcript file** (`contextAccess=file|both`): written after every turn beside the session's other artifacts and named in the prompt as `local://freehand-transcript.json` (a temp path is used only when the session has no artifacts dir, e.g. `--no-session`). Edits are adopted before the next request and at turn end, journaled as reversible overlays (originals kept), and survive restart. Invalid edits are rejected whole and reported in the meter line; the file is then rewritten to the current state. Real messages are never reordered; tool calls and their results are omitted together.
+- **Meter** (`telemetry=meter`): one neutral line per interval (`[meter] turn 12 | ctx 84k/1M (8.4%) | tok 1.2M cached 71% | $0.84 | 6m12s`), delivered through OMP's native `tool_result` additionalContext channel and deduplicated by the host to one developer message per batch. The turn number comes from the native `turn_start`/`turn_end` index and elapsed time from the session header timestamp.
+- **Compaction** (`compaction=last-resort`): session-only native overrides set `compaction.thresholdPercent` to `compactionReserve` and disable `compaction.idleEnabled`; a fixed `compaction.thresholdTokens` or enabled per-model thresholds are neutralized for the session so the percent governs. Manual `/compact` and overflow recovery stay native (`compaction.enabled` is untouched). All overrides are restored on plugin off, mode change or session shutdown.
+- **Reminders** (`reminders=native|off`): `off` sets a session-only native `todo.reminders=false` override; `native` leaves OMP todo reminders on. The `freehand` and `hybrid` presets set it to `off`.
 
 ## Performance and scope
 
 - Exact one-entry prompt projection cache (bounded input/skill snapshots; compares values, never just object identity). Mutated base/skill text invalidates the hit. Cache miss cost and hit rate are workload-dependent. No provider prompt-cache claims.
 - One pass through active messages; combined branch ambiguity/edit scan; skip assistant transformation pass when no candidates. No cached mutable session journal, no polling.
 - Read-only help, prompt, skills, breakdown, pulse, models and effort avoid branch reads. Heavy tree accounting remains on demand. Native status update is deduplicated; UI-only telemetry does no work in headless mode.
-- No change to OMP compaction, provider permissions, native memory backend, user/project rules, task scaffold or billing. Recursive usage coverage remains incomplete where OMP/provider journals lack data. Native Shake remains upstream-blocked.
+- Session-only native overrides (compaction threshold/idle, prompt skill listing, descriptive `systemPromptTemplates`, todo reminders) are restored on plugin off, mode change or session shutdown; no persisted OMP setting is written. Provider permissions, native memory backend, user/project rules, task scaffold and billing are unchanged. Recursive usage coverage remains incomplete where OMP/provider journals lack data. Native Shake remains upstream-blocked.
 
-Run `npm test` (44 automated local tests, exact V36 parity and mock host); `npm run bench:local` (synthetic local CPU only). See `docs/local-perf-results.json`. These are not live OMP, provider, Windows TUI or RPC integration tests. The included acceptance checklist is `docs/LIVE_TEST.md`; upstream contract drafts are `docs/UPSTREAM.md` (not submitted). No statistically valid model performance claim is made.
+Run `npm test` (131 automated local tests, exact V36 parity and mock host); `npm run bench:local` (synthetic local CPU only). See `docs/local-perf-results.json`. These are not live OMP, provider, Windows TUI or RPC integration tests. The included acceptance checklist is `docs/LIVE_TEST.md`; upstream contract drafts are `docs/UPSTREAM.md` (not submitted). No statistically valid model performance claim is made.
 
 ## Standalone and rollback
 

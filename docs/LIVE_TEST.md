@@ -4,8 +4,8 @@ The included automated tests are local mocks/pure-function tests, not OMP integr
 
 ## Native installation and settings
 1. Close all OMP instances. Back up the legacy standalone outside extension discovery. Extract to a stable folder and run `omp plugin link <absolute-package-folder>`. `omp plugin list` should show one Freehand plugin.
-2. Run `omp plugin config list omp-freehand --json` and verify the schema. Open `/settings`, navigate to Plugins, and inspect Freehand. If the UI location is different, use the native CLI. Set `preset` to `balanced` and `telemetry` to `ui`; restart OMP or `/freehand settings reload`.
-3. `/freehand doctor` must report `nativeSettings.status: native`, plus `transport: native-api` or `native-cli` and the intended preference values. If unavailable, use legacy settings/session commands; do not assume the settings are effective. A direct deep link is not used until a stable native API is verified.
+2. With a disposable OMP config root, run `omp plugin config list omp-freehand --json` and verify the schema. In Tern, run `/freehand settings`. Verify that `preset` shows all six choices when expanded; if collapsed, click its `+2` button. Click `balanced` and `telemetry` → `ui`, submit the form, and confirm. Read both values back with the native CLI in the disposable root. Freehand should reload without an OMP restart.
+3. `/freehand doctor` must report `nativeSettings.status: native`, plus `transport: native-api` or `native-cli` and the intended preference values. If unavailable, use legacy settings/session commands; do not assume the settings are effective.
 4. Inspect `/freehand status`, `/freehand settings status` and `/freehand discovery`. Confirm the legacy exact-model binding is intact. If your saved legacy profile is `off` or restricted, native preset does not silently widen it.
 5. `/freehand` opens the menu. Test cancel, status, session configure, a preset and statusbar toggle. Verify UI mode does not inject model-facing telemetry. If OMP is in print/RPC mode, `/freehand` should fall back to status; no dialog/widget is attempted.
 

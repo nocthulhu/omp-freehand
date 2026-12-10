@@ -18,10 +18,12 @@
           "balanced",
           "autonomous",
           "raw",
-          "off"
+          "off",
+          "freehand",
+          "hybrid"
         ],
         "default": "inherit",
-        "description": "Autonomy preset; inherit keeps the saved profile. Presets never create grants. Run /freehand settings reload after edits."
+        "description": "Autonomy preset; inherit keeps the saved profile. Presets never create grants. In Tern, open /freehand settings to choose and save a preset."
       },
       "promptMode": {
         "type": "enum",
@@ -30,10 +32,16 @@
           "normal",
           "minimal",
           "freehand",
+          "descriptive",
           "raw"
         ],
         "default": "inherit",
         "description": "Prompt style override. An explicit --system-prompt-template still takes precedence."
+      },
+      "promptProjectContext": {
+        "type": "boolean",
+        "default": true,
+        "description": "Descriptive mode only: keep the project/user context (AGENTS.md, project-context, user rules, workstation info) after the runtime description."
       },
       "toolProfile": {
         "type": "enum",
@@ -47,15 +55,21 @@
         "default": "inherit",
         "description": "Native tool selection profile. Never widens a restricted or off profile; dynamic grants stay explicit."
       },
+      "agents": {
+        "type": "string",
+        "default": "main",
+        "description": "Where Freehand applies: comma-separated main, all (every subagent), or subagent names such as task, scout, reviewer."
+      },
       "skillMode": {
         "type": "enum",
         "values": [
           "inherit",
           "catalog",
-          "full"
+          "full",
+          "off"
         ],
         "default": "inherit",
-        "description": "Verified skill catalog (compact) or full native skill descriptions."
+        "description": "Verified skill catalog (compact), full native skill descriptions, or off to omit skills from the descriptive prompt and disable OMP's prompt skill listing for the session (skill:// stays available)."
       },
       "memoryMode": {
         "type": "enum",
@@ -74,10 +88,70 @@
           "manual",
           "auto",
           "adaptive",
-          "ui"
+          "ui",
+          "meter"
         ],
         "default": "inherit",
-        "description": "auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request."
+        "description": "auto: periodic pulse; adaptive: silent until pressure, bloat, or cold-cache model switch; ui: Tern/TUI widget only; manual: on request; meter: one neutral meter line per interval, no advice."
+      },
+      "cues": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "on",
+          "off"
+        ],
+        "default": "inherit",
+        "description": "off removes the appended Freehand policy line and advice text from pulses; the tool and data sources stay available."
+      },
+      "reminders": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "off"
+        ],
+        "default": "inherit",
+        "description": "off disables OMP todo reminders for this session; native leaves them on."
+      },
+      "contextAccess": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "tool",
+          "file",
+          "both"
+        ],
+        "default": "inherit",
+        "description": "tool exposes freehand_context only; file exposes the editable transcript file only; both exposes both."
+      },
+      "transcriptScope": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "safe",
+          "full"
+        ],
+        "default": "inherit",
+        "description": "safe allows text edits, dropping whole tool-call/result groups, notes and images; full also allows reordering messages."
+      },
+      "compaction": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "last-resort"
+        ],
+        "default": "inherit",
+        "description": "native leaves compaction policy untouched; last-resort sets the session threshold to compactionReserve and disables idle compaction. Manual /compact and overflow recovery stay native."
+      },
+      "compactionReserve": {
+        "type": "number",
+        "min": 50,
+        "max": 99,
+        "step": 1,
+        "default": 95,
+        "description": "Native compaction threshold percent used by last-resort mode (50-99)."
       },
       "contextEditing": {
         "type": "enum",
@@ -133,7 +207,7 @@
     }
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test": "node --experimental-strip-types --import ./tests/host-hooks.mjs --test tests/*.test.mjs",
     "bench:local": "node --experimental-strip-types scripts/perf.mjs"
   }
 }

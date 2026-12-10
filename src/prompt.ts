@@ -334,5 +334,414 @@ export function prepareFreehand(base:string[], mode:"freehand"|"raw"="freehand")
   return finish("rewritten");
 }
 
+// Descriptive mode: a runtime-only description plus the user/project context
+// the stock prompt already carries. This is additive; every existing prompt
+// mode above keeps its exact verified behavior.
+export type DescriptiveOptions = {
+  transcriptPath:string|null;
+  contextAccess:"tool"|"file"|"both";
+  meter:boolean;
+  projectContext:boolean;
+  skills:"off"|"catalog"|"full";
+  skillBlocks?:string[];
+  transcriptScope?:"safe"|"full";
+};
+export type DescriptiveReport = {mode:"descriptive";status:string;keptSections:string[];originalChars:number;preparedChars:number};
+
+const DESCRIPTIVE_PREFIX="You are a coding agent running in OMP.";
+const DESCRIPTIVE_CONTEXT_TAGS=[
+  "project-context","workstation","repo-rules","dir-context","workspace-tree","workspace-roots",
+  "memory-context","memories","user-instructions","user-constraints","user-rules","project-rules",
+  "repo-context","generic-rules","domain-rules","system-reminder","attention"
+] as const;
+const DESCRIPTIVE_EXTRACT_TAGS=[
+  "generic-rules","domain-rules","project-context","workstation","repo-rules","dir-context","workspace-tree",
+  "workspace-roots","file","memory-context","memories","user-instructions","user-constraints","user-rules",
+  "project-rules","repo-context","system-reminder","attention"
+] as const;
+const DESCRIPTIVE_HARNESS_STARTS:Record<string,true>={
+  "# Engineering":true,"### Engineering":true,"# Documentation":true,"### Documentation":true,
+  "# Personality":true,"⁂ Runtime":true,"### Runtime":true,"# Runtime":true,"⁂ Tool Policy":true,
+  "# Tool Policy":true,"# General":true,"# Tool I/O":true,"# Specialized Tools":true,"# Exploration":true,
+  "# Separate checkouts":true,"# Delegation":true,"### Delegation":true,"## Delegation gates":true,
+  "⁂ Workflow":true,"# Workflow":true,"### Workflow":true,"# 1. Before Editing":true,"# 2. Verify":true,
+  "# 2. Hand-off":true,"# 3. Cleanup":true,"⁂ Delivery":true,"⁂ Critical":true,"# Internal URLs":true,
+  "# Tool Inventory":true,"# Tool Commands":true,"⁂ Scratchpad":true,"# Skills & Rules":true
+};
+// Only the model-facing runtime, in the spirit of FreeHand's prompt.md. No
+// workflow, delegation, verification or other behavioral rules belong here.
+function descriptiveText(transcriptPath:string|null,contextAccess:"tool"|"file"|"both",meter:boolean,scope:"safe"|"full"="safe"):string {
+  const out=[
+    "You are a coding agent running in OMP. One loop sends this conversation to the model, executes the tools the model calls, and appends their results in order; the next request contains that updated conversation. Nothing else chooses the approach for you, and there is no hidden planner or separate task policy beyond that loop. The tools available are whatever is active in this session, with bash as the primary shell; call them directly when useful."
+  ];
+  if(contextAccess==="tool")out.push("Tool calls run when the model emits them; each result is appended with the call that produced it, so the next request sees both the call and its result. Results remain in the conversation until they are shortened, dropped, or the framework compacts them.");
+  if(contextAccess!=="tool"){
+    const path=typeof transcriptPath==="string"&&transcriptPath.trim()?transcriptPath.trim():"the session transcript";
+    const allowed=scope==="full"?"shorten or drop tool results, omit whole tool-call groups, shorten user and assistant text, and add or move notes":"shorten or drop tool results, omit whole tool-call groups, and add notes";
+    out.push(`Your editable context is stored at ${path}. The framework writes it after every turn; its instructions field describes the format. You can ${allowed}. If the file changes, your version is what gets sent on the next request. Originals are retained and can be recovered, so edits are reversible. Invalid edits are ignored${meter?" and reported in the meter line":""}. Good context management reduces overhead and removes irrelevant information so you can stay focused and do better work.`);
+  }
+  if(contextAccess!=="file")out.push("The freehand_context tool can inspect, shorten, drop, or recall recorded tool results.");
+  if(meter)out.push("After each turn the framework appends one line with the turn number, current context size, token usage including the cached share, cost so far, and elapsed time.");
+  out.push("When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.");
+  return out.join("\n\n");
+}
+
+// Recognize only the stock OMP main prompt: role, runtime heading and the
+// policy body that follows it. A project note quoting one of these lines must
+// not become a replacement target.
+function descriptiveNative(text:string):boolean {
+  const role=/^You are omp's trusted coding assistant\.\s*$/m.test(text);
+  const runtime=/^⁂ Runtime\s*$/m.test(text);
+  const policy=/^⁂ Tool Policy\s*$/m.test(text);
+  return role&&runtime&&policy;
+}
+
+function descriptiveTagBlock(text:string,tag:string):{block:string|null;rest:string} {
+  const pattern=new RegExp(`(^|\\r?\\n)([ \\t]*)<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>[ \\t]*\\r?(?=\\n|$)`);
+  const match=pattern.exec(text);
+  if(!match)return {block:null,rest:text};
+  const start=match.index+(match[1]?match[1].length:0);
+  return {block:text.slice(start,match.index+match[0].length).trim(),rest:(text.slice(0,start)+text.slice(match.index+match[0].length)).replace(/\n{3,}/g,"\n\n")};
+}
+
+// Keep the native header and skill-use instruction with the listing. Rules
+// that follow the listing are extracted independently so skills:off does not
+// remove project rules. Both the XML listing and the Markdown native template
+// are recognized, matching prepareCatalog.
+function descriptiveSkillsSection(text:string):{block:string|null;rest:string} {
+  const lines=text.split(/\r?\n/);
+  const xml=lines.findIndex(line=>line.trim()==="<skills>");
+  const anchor=xml<0?lines.findIndex(line=>/^Matching skill\s*→\s*MUST read skill:\/\/\S*\s+first\.?$/.test(line.trim())):-1;
+  const open=xml>=0?xml:anchor;
+  if(open<0)return {block:null,rest:text};
+  const prefix=lines.slice(0,open).join("\n");
+  for(const tag of ["project-context","repo-rules","project-rules","user-instructions","system-reminder","file"]){
+    if(prefix.lastIndexOf(`<${tag}`)>prefix.lastIndexOf(`</${tag}>`))return {block:null,rest:text};
+  }
+  let close=-1;
+  if(xml>=0){
+    for(let j=open+1;j<lines.length;j++)if(lines[j].trim()==="</skills>"){close=j;break;}
+    if(close<0)return {block:null,rest:text};
+  }else{
+    close=anchor;
+    for(let j=anchor+1;j<lines.length;j++){
+      const line=lines[j].trim();
+      if(!line)continue;
+      if(/^[-*]\s+\S/.test(line)||/^[A-Za-z0-9_.-]+:\s+\S/.test(line)){close=j;continue;}
+      break;
+    }
+  }
+  let start=xml>=0?open:anchor;
+  for(let j=start-1;j>=0&&j>=start-4;j--)if(lines[j].trim()==="# Skills & Rules"){start=j;break;}
+  if(start===open&&open>0&&/^Matching skill\s*→\s*MUST read/.test(lines[open-1].trim()))start=open-1;
+  const block=lines.slice(start,close+1).join("\n").trim();
+  const rest=lines.slice(0,start).concat(lines.slice(close+1)).join("\n").replace(/\n{3,}/g,"\n\n");
+  return {block,rest};
+}
+
+function descriptiveUserSection(text:string):{block:string|null;rest:string} {
+  const match=/(^|\r?\n)#{1,2} User Instructions[ \t]*\r?(?=\n|$)/.exec(text);
+  if(!match)return {block:null,rest:text};
+  const start=match.index+(match[1]?match[1].length:0);
+  const close=text.indexOf("</project-context>",start);
+  const end=close>=0?close:text.length;
+  const block=text.slice(start,end).trim();
+  return {block:block||null,rest:(text.slice(0,start)+text.slice(end)).replace(/\n{3,}/g,"\n\n")};
+}
+
+function descriptiveTags(text:string):string[] {
+  const out:string[]=[];
+  for(const tag of DESCRIPTIVE_CONTEXT_TAGS)if(new RegExp(`<${tag}(?:\\s|>)`).test(text))out.push(tag);
+  if(/<file(?:\s|>)/.test(text)&&!out.includes("repo-rules"))out.push("repo-rules");
+  if(/^#{1,2} User Instructions[ \t]*\r?$/m.test(text)&&!out.includes("user-instructions"))out.push("user-instructions");
+  return out;
+}
+
+function descriptiveContextBlock(text:string):boolean {
+  const trimmed=text.trimStart();
+  return DESCRIPTIVE_CONTEXT_TAGS.some(tag=>new RegExp(`^<${tag}(?:\\s|>)`).test(trimmed))||
+    /^<file(?:\s|>)/.test(trimmed)||/^#{1,2} User Instructions[ \t]*\r?$/m.test(trimmed);
+}
+
+function descriptiveHarnessBlock(text:string):boolean {
+  if(descriptiveContextBlock(text)||/<skills>/.test(text))return false;
+  const first=text.trimStart().split(/\r?\n/,1)[0].trim();
+  return first.startsWith("You are omp's trusted coding assistant")||DESCRIPTIVE_HARNESS_STARTS[first]===true;
+}
+
+// Native descriptive template. OMP renders this file as block 0; the per-turn
+// builder still filters the blocks OMP appends. The body is plain text, so a
+// stray `{{`/`{%` in an address or option is a hard error rather than silently
+// turning into a template expression. The copied stock skills loop is the one
+// intentional template construct, and only for full/catalog.
+export const DESCRIPTIVE_TEMPLATE_FILENAME = "freehand-system-prompt.md";
+const STOCK_SKILLS_LOOP = `{% if skills %}
+# Skills & Rules
+Matching skill → MUST read skill://<name> first.
+<skills>
+{% for skill in skills %}
+- {{ skill.name }}: {{ skill.description }}
+{% endfor %}
+</skills>
+{% endif %}`;
+
+function templateSafe(text:string):void {
+  if(/\{\{|\{%/.test(text))throw new Error("Descriptive prompt text contains template syntax ({{ or {%); refusing to bake it");
+}
+
+export function descriptiveTemplateText(opts:DescriptiveOptions):string {
+  if(!opts||typeof opts!=="object")throw new Error("Descriptive template options are required");
+  const body=descriptiveText(opts.transcriptPath,opts.contextAccess,opts.meter,opts.transcriptScope==="full"?"full":"safe");
+  templateSafe(body);
+  const withSkills=opts.skills==="full"||opts.skills==="catalog";
+  return withSkills?`${body}\n\n${STOCK_SKILLS_LOOP}\n`:`${body}\n`;
+}
+
+export type DescriptiveTemplateWrite = {status:"written"|"unchanged";path:string;chars:number};
+
+export function writeDescriptiveTemplate(path:string,opts:DescriptiveOptions):DescriptiveTemplateWrite {
+  if(typeof path!=="string"||!path.length||!isAbsolute(path))throw new Error("Template path must be absolute");
+  const content=descriptiveTemplateText(opts);
+  const dir=dirname(path);
+  mkdirSync(dir,{recursive:true,mode:0o700});
+  try {
+    const stat=lstatSync(path);
+    if(!stat.isFile()||stat.isSymbolicLink())throw new Error("Refusing to write a prompt template through a non-regular path");
+    if(readFileSync(path,"utf8")===content)return {status:"unchanged",path,chars:content.length};
+  } catch(e:any) {
+    if(e?.code!=="ENOENT")throw e;
+  }
+  const temp=join(dir,`.freehand-system-prompt-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp,content,{encoding:"utf8",mode:0o600,flag:"wx"});
+    renameSync(temp,path);
+  } finally {
+    try{unlinkSync(temp);}catch(e:any){if(e?.code!=="ENOENT")throw e;}
+  }
+  return {status:"written",path,chars:content.length};
+}
+
+function descriptiveUnknownLabel(text:string,index:number):string {
+  const tag=/<\s*([A-Za-z][\w-]*)(?:\s|>)/.exec(text);
+  if(tag)return `unknown:<${tag[1]}>`;
+  const heading=/^(?:#{1,6}\s+|⁂\s+)(.+)$/m.exec(text);
+  if(heading)return `unknown:${heading[1].trim()}`;
+  return `unknown-block-${index+1}`;
+}
+
+// Remove only the stock project footer. User-authored <critical> content is
+// left intact because it does not carry the native verification footer lines.
+function descriptiveCriticalFree(text:string):string {
+  const without=text.replace(/<critical>([\s\S]*?)<\/critical>/g,(all,body)=>
+    /Each response MUST advance the task|Before yielding, MUST verify every code change|A reply to a code change MUST name the checks/i.test(body)?"":all
+  );
+  return without.replace(/(^|\r?\n)⁂ Critical[ \t]*\r?(?=\n|$)/g,"$1").trim();
+}
+
+function descriptiveSkillRegistry(blocks:string[]):SkillRow[] {
+  const rows:SkillRow[]=[],seen=new Set<string>();
+  for(const block of blocks)for(const line of block.split(/\r?\n/)){
+    const match=/^\s*(?:[-*]\s+)?([A-Za-z0-9_.-]+):\s*(.+?)\s*$/.exec(line);
+    if(!match||seen.has(match[1]))continue;
+    seen.add(match[1]);rows.push({name:match[1],description:match[2]});
+  }
+  return rows;
+}
+
+function descriptiveSkillLines(blocks:string[]):boolean {
+  const lines=blocks.flatMap(block=>block.split(/\r?\n/)).map(line=>line.trim()).filter(Boolean);
+  return lines.length>0&&lines.every(line=>/^[-*]?\s*[A-Za-z0-9_.-]+:\s+\S/.test(line));
+}
+
+function descriptiveSkillSource(blocks:string[]):string[] {
+  if(blocks.some(block=>/<skills>/.test(block)))return blocks.slice();
+  const rows=blocks.flatMap(block=>block.split(/\r?\n/)).map(line=>line.trim()).filter(Boolean).map(line=>/^[-*]\s+/.test(line)?line:`- ${line}`);
+  return rows.length?[`<skills>\n${rows.join("\n")}\n</skills>`]:[];
+}
+
+// skillBlocks may be full prompt blocks (XML or Markdown) or plain
+// "name: description" registry rows. Catalog mode uses row-shaped input as the
+// verified registry for the base skills section, and wraps row-only input into
+// a listing when the base carries no section.
+function descriptiveSkills(sections:string[],supplied:string[]|undefined,mode:"off"|"catalog"|"full"):{blocks:string[];status:string} {
+  if(mode==="off")return {blocks:[],status:"skills-off"};
+  const original=sections.filter(section=>typeof section==="string"&&section.trim());
+  const extra=Array.isArray(supplied)?supplied.filter(section=>typeof section==="string"&&section.trim()):[];
+  if(mode==="full"){
+    // The host's own listing wins; supplied rows only stand in when it is absent.
+    const blocks=original.length?original:descriptiveSkillLines(extra)?descriptiveSkillSource(extra):extra;
+    return {blocks,status:blocks.length?"skills-full":"skills-absent"};
+  }
+  let source=original;
+  let registry:SkillRow[]=[];
+  if(extra.length){
+    if(descriptiveSkillLines(extra)){
+      registry=descriptiveSkillRegistry(extra);
+      if(!source.length)source=descriptiveSkillSource(extra);
+    }else{
+      source=extra;
+      registry=descriptiveSkillRegistry(extra);
+    }
+  }
+  if(!source.length)return {blocks:[],status:"skills-absent"};
+  if(!registry.length)registry=descriptiveSkillRegistry(source);
+  if(!registry.length)return {blocks:source,status:"catalog-fallback:empty-registry"};
+  const prepared=prepareCatalog(source,registry);
+  if(prepared.status!=="prepared")return {blocks:source,status:`catalog-fallback:${prepared.status}`};
+  return {blocks:prepared.blocks,status:"skills-catalog"};
+}
+
+// Apply the residual semantics to blocks that are not the stock base: extract
+// project context, strip only the stock critical footer, drop known harness
+// blocks, compress skills in catalog mode, and keep unrecognized extension
+// blocks. `offsets` preserves the original block number for unknown labels.
+function descriptiveResidualBlocks(blocks:string[],opts:DescriptiveOptions,kept:string[],offsets:number[]):string[] {
+  const out:string[]=[];
+  for(let n=0;n<blocks.length;n++){
+    let block=blocks[n];
+    const skills=descriptiveSkillsSection(block);
+    if(skills.block){
+      const result=descriptiveSkills([skills.block],opts.skillBlocks,opts.skills);
+      for(const skillBlock of result.blocks){
+        const clean=skillBlock.trim();
+        if(!clean)continue;
+        out.push(clean);
+        if(!kept.includes("skills"))kept.push("skills");
+      }
+      block=skills.rest;
+    }
+    for(const tag of DESCRIPTIVE_EXTRACT_TAGS){
+      const taken=descriptiveTagBlock(block,tag);
+      if(!taken.block)continue;
+      block=taken.rest;
+      if(!opts.projectContext)continue;
+      const text=descriptiveCriticalFree(taken.block);
+      if(!text)continue;
+      out.push(text);
+      for(const found of descriptiveTags(taken.block))if(!kept.includes(found))kept.push(found);
+    }
+    block=descriptiveCriticalFree(block);
+    if(!block.trim())continue;
+    if(descriptiveContextBlock(block)){
+      if(opts.projectContext){
+        out.push(descriptiveCriticalFree(block));
+        for(const found of descriptiveTags(block))if(!kept.includes(found))kept.push(found);
+      }
+      continue;
+    }
+    if(descriptiveHarnessBlock(block))continue;
+    out.push(block);
+    const label=descriptiveUnknownLabel(block,offsets[n]??n);
+    if(!kept.includes(label))kept.push(label);
+  }
+  return out;
+}
+
+export function buildDescriptivePrompt(base:string[],opts:DescriptiveOptions):{blocks:string[];report:DescriptiveReport} {
+  const originalChars=Array.isArray(base)&&base.every(block=>typeof block==="string")?base.join("\n").length:0;
+  const fallback=(status:string):{blocks:string[];report:DescriptiveReport}=>({
+    blocks:Array.isArray(base)?base:[],
+    report:{mode:"descriptive",status,keptSections:[],originalChars,preparedChars:originalChars}
+  });
+  try{
+    if(!Array.isArray(base)||base.some(block=>typeof block!=="string"))return fallback("invalid-base");
+    if(!opts||typeof opts!=="object")return fallback("invalid-options");
+    if(opts.contextAccess!=="tool"&&opts.contextAccess!=="file"&&opts.contextAccess!=="both")return fallback("invalid-context-access");
+    if(opts.skills!=="off"&&opts.skills!=="catalog"&&opts.skills!=="full")return fallback("invalid-skills-mode");
+    if(typeof opts.meter!=="boolean"||typeof opts.projectContext!=="boolean")return fallback("invalid-options");
+    if(opts.transcriptPath!==null&&typeof opts.transcriptPath!=="string")return fallback("invalid-transcript-path");
+    if(opts.skillBlocks!==undefined&&(!Array.isArray(opts.skillBlocks)||opts.skillBlocks.some(block=>typeof block!=="string")))return fallback("invalid-skill-blocks");
+    if(!base.length||!base.some(block=>block.trim()))return fallback("empty-base");
+    if(base[0].trimStart().startsWith(DESCRIPTIVE_PREFIX)){
+      const kept:string[]=[];
+      const out:string[]=[base[0]];
+      const expected=descriptiveText(opts.transcriptPath,opts.contextAccess,opts.meter,opts.transcriptScope==="full"?"full":"safe");
+      // OMP renders the copied skills loop into block 0. Keep the body exact and
+      const head=base[0].replace(/\r\n/g,"\n").trimStart();
+      if(head.startsWith(expected)){
+        const tail=head.slice(expected.length).trim();
+        if(tail){
+          out[0]=expected;
+          out.push(...descriptiveResidualBlocks([tail],opts,kept,[0]));
+        }
+      }
+      out.push(...descriptiveResidualBlocks(base.slice(1),opts,kept,base.map((_,index)=>index).slice(1)));
+      return {blocks:out,report:{mode:"descriptive",status:"already-descriptive",keptSections:kept,originalChars,preparedChars:out.join("\n").length}};
+    }
+    const candidates=base.map((block,index)=>({block,index})).filter(({block})=>descriptiveNative(block));
+    if(!candidates.length)return fallback("native-prompt-not-found");
+    if(candidates.length>1)return fallback("ambiguous-native-prompt");
+
+    const stockIndex=candidates[0].index;
+    let stock=base[stockIndex];
+    const skillSections:string[]=[];
+    const stockSkills=descriptiveSkillsSection(stock);
+    if(stockSkills.block){skillSections.push(stockSkills.block);stock=stockSkills.rest;}
+    const contextPieces:Array<{text:string;tags:string[]}>=[];
+    for(const tag of DESCRIPTIVE_EXTRACT_TAGS){
+      const taken=descriptiveTagBlock(stock,tag);
+      if(!taken.block)continue;
+      stock=taken.rest;
+      if(opts.projectContext){
+        const text=descriptiveCriticalFree(taken.block);
+        if(text)contextPieces.push({text,tags:descriptiveTags(taken.block)});
+      }
+    }
+    const userTake=descriptiveUserSection(stock);
+    if(userTake.block){
+      stock=userTake.rest;
+      if(opts.projectContext){
+        const text=descriptiveCriticalFree(userTake.block);
+        if(text)contextPieces.push({text,tags:descriptiveTags(userTake.block)});
+      }
+    }
+
+    const cleaned=base.map((block,index)=>{
+      if(index===stockIndex)return "";
+      const skills=descriptiveSkillsSection(block);
+      if(skills.block){skillSections.push(skills.block);return skills.rest;}
+      return block;
+    });
+    const skillResult=descriptiveSkills(skillSections,opts.skillBlocks,opts.skills);
+    const out:string[]=[descriptiveText(opts.transcriptPath,opts.contextAccess,opts.meter,opts.transcriptScope==="full"?"full":"safe")];
+    const kept:string[]=[];
+    const add=(text:string,tags:string[]=[])=>{
+      const clean=text.trim();
+      if(!clean)return;
+      out.push(clean);
+      for(const tag of tags)if(!kept.includes(tag))kept.push(tag);
+    };
+    for(let i=0;i<base.length;i++){
+      if(i===stockIndex){
+        for(const piece of contextPieces)add(piece.text,piece.tags);
+        for(const block of skillResult.blocks)add(block,["skills"]);
+        continue;
+      }
+      let block=cleaned[i];
+      for(const tag of DESCRIPTIVE_EXTRACT_TAGS){
+        const taken=descriptiveTagBlock(block,tag);
+        if(!taken.block)continue;
+        block=taken.rest;
+        if(opts.projectContext){
+          const text=descriptiveCriticalFree(taken.block);
+          if(text)add(text,descriptiveTags(taken.block));
+        }
+      }
+      block=descriptiveCriticalFree(block);
+      if(!block.trim())continue;
+      if(descriptiveContextBlock(block)){
+        if(opts.projectContext)add(descriptiveCriticalFree(block),descriptiveTags(block));
+        continue;
+      }
+      if(descriptiveHarnessBlock(block))continue;
+      add(block,[descriptiveUnknownLabel(block,i)]);
+    }
+    const status=skillResult.status.startsWith("catalog-fallback")?"prepared-catalog-fallback":"prepared";
+    return {blocks:out,report:{mode:"descriptive",status,keptSections:kept,originalChars,preparedChars:out.join("\n").length}};
+  }catch{
+    return fallback("internal-error");
+  }
+}
+
 // Fixed, read-only settings registry queries. Do not enumerate settings or
 // return credentials, arbitrary objects, rule content, or user prompt text.

@@ -4,8 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirS
 import { tmpdir, homedir } from "node:os";
 import { join, isAbsolute, dirname } from "node:path";
 
-import { effectiveUi } from "./settings.ts";
-import type { SettingsSnapshot } from "./settings.ts";
+import type { SettingsSnapshot, UiPreferences, CueMode, ContextAccess, TranscriptScope, CompactionMode, RemindersMode } from "./settings.ts";
 import { DEFAULT_PROFILE_PATH } from "./compat.ts";
 import type { PromptCache } from "./perf.ts";
 
@@ -16,7 +15,7 @@ export const TOOL = "freehand_context";
 // surfaced (direct schema, mounted command, etc.); selection is unchanged.
 
 export const ENTRY = "local.omp-freehand.context-edit.v1"; // compatible with v1 edits
-export const KEEP = new Set(["bash", "task", "wait", "write", "out", "read", "grep", "context_notes", "new_context", "checkpoint", "rewind"]);
+export const KEEP = new Set(["bash", "task", "wait", "yield", "write", "out", "read", "grep", "context_notes", "new_context", "checkpoint", "rewind"]);
 // Preserve only native memory tools that were already in the session selection.
 // This is exposure, not permission, backend configuration, or a memory policy.
 export const MEMORY_TOOLS = new Set(["recall", "retain", "reflect", "memory_edit", "learn", "manage_skill"]);
@@ -32,8 +31,7 @@ export type Edit = { id: string; replacement: string | null };
 export type Result = { role: "toolResult"; toolCallId: string; toolName: string; content: unknown[]; details?:unknown };
 export type Sample = { quality: "reported" | "partial" | "zero-or-unreported" | "missing"; turn: number; at: number; provider: string | null; model: string | null; usage: { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null; reportedCostUSD: number | null } | null };
 export type SkillRow = {name:string; description:string};
-export type PromptMode = "normal" | "minimal" | "freehand" | "raw";
-export type TacticsReport = {mode:PromptMode|"native-minimal";status:string;sections:string[];savedChars:number;diagnostics?:{boundary:string;skippedNativeBlocks:number;matchedLines:number;blockedSection?:string;blockedTag?:string;line?:number;rewrittenCriticalBlocks?:number;projectFooter?:string;rawMatchedLines?:number}};
+export type PromptMode = "normal" | "minimal" | "freehand" | "descriptive" | "raw";
 export type PromptReport = {tactics?:TacticsReport;mode:"full"|"catalog"; status:string; skills:number; originalChars:number; preparedChars:number; savedChars:number; diagnostics?:{registrySize:number;xmlOpen:number;xmlClose:number;markdownAnchors:number;matchedRows:number;format:string}};
 export const BATCH_ENTRY = "local.omp-freehand.context-batch.v1";
 export const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
@@ -53,16 +51,24 @@ export type ContextLayout = {messageCount:number; positions:Map<string,number[]>
 export type AssistantRow = {id:string; fingerprint:string; activeFingerprint?:string; text:string; index:number; blockIndex:number};
 export type DynamicGrant = {model:string; names:string[]; added:Set<string>; revoked?:boolean};
 export type InterventionEvent = "ttsr_triggered" | "todo_reminder" | "auto_compaction_start" | "auto_retry_start";
-export type State = {profileLocation?:{path:string|null;source:string};nativeSettings?:SettingsSnapshot;uiPrefs?:ReturnType<typeof effectiveUi>;uiStatusKnown?:boolean;uiStatus?:string;lastUiPulse?:number;coldCachePending?:boolean;lastAlertKey?:string;editedIds?:Set<string>;promptCache?:PromptCache;perf?:{promptHits:number;promptMisses:number;promptBypasses:number;contextScans:number;contextMessages:number;branchEntries:number;actions?:Record<string,number>;lastAction?:string;lastActionTurn?:number;missedOpportunities?:number;peakReclaimableChars?:number;peakContextPercent?:number};interventionCounts?:Partial<Record<InterventionEvent,number>>;dynamicGrant?:DynamicGrant; dynamicBusy?:boolean;assistantGrant?:string; assistantRows?:AssistantRow[]; assistantReplay?:any; assistantDiagnostics?:Record<string,number>; assistantApplied?:number; assistantRecovery?:string; editsPaused?:boolean; ambiguousIds?:Set<string>; layout?:ContextLayout;lastModel?:string|null; savedScope?:SavedProfile; customTools?:string[];memoryMode:MemoryMode; effortGrant?:EffortGrant; promptMode:PromptMode;transcript?:TranscriptWorkspace; transcriptBusy?:boolean;skillMode:"full"|"catalog"; catalog:SkillRow[]; promptReport?:PromptReport;  profile: Profile; original: string[]; active: Result[]; started: number; samples: Sample[]; observedTurns: number; autoTelemetry: boolean; telemetryPrepared: number; lastFooter?: {turnCount: number; text: string}; };
+export type State = {profileLocation?:{path:string|null;source:string};nativeSettings?:SettingsSnapshot;uiPrefs?:UiPreferences;uiStatusKnown?:boolean;uiStatus?:string;lastUiPulse?:number;coldCachePending?:boolean;cleanupOpportunityOpen?:boolean;lastAlertKey?:string;editedIds?:Set<string>;promptCache?:PromptCache;perf?:{promptHits:number;promptMisses:number;promptBypasses:number;contextScans:number;contextMessages:number;branchEntries:number;actions?:Record<string,number>;lastAction?:string;lastActionTurn?:number;missedOpportunities?:number;peakReclaimableChars?:number;peakContextPercent?:number};interventionCounts?:Partial<Record<InterventionEvent,number>>;dynamicGrant?:DynamicGrant; dynamicBusy?:boolean;assistantGrant?:string; assistantRows?:AssistantRow[]; assistantReplay?:unknown; assistantDiagnostics?:Record<string,number>; assistantApplied?:number; assistantRecovery?:string; editsPaused?:boolean; ambiguousIds?:Set<string>; layout?:ContextLayout;lastModel?:string|null; savedScope?:SavedProfile; customTools?:string[];memoryMode:MemoryMode; effortGrant?:EffortGrant; promptMode:PromptMode;transcript?:TranscriptWorkspace; transcriptBusy?:boolean;skillMode:"full"|"catalog"|"off"; catalog:SkillRow[]; promptReport?:PromptReport;  profile: Profile; original: string[]; active: Result[]; started: number; samples: Sample[]; observedTurns: number; autoTelemetry: boolean; telemetryPrepared: number; lastFooter?: {turnCount: number; text: string}; cues?:CueMode; meter?:boolean; contextAccess?:ContextAccess; transcriptScope?:TranscriptScope; compactionMode?:CompactionMode; compactionReserve?:number; promptProjectContext?:boolean; reminders?:RemindersMode; nativeStatus?:{available:boolean;reason?:string;applied:string[];cleared:string[]}; promptTemplate?:{pattern:string;path:string}|null; promptTemplateReason?:string; };
 // Explicit user-saved preferences only. Never save history, credentials,
 // context text, or usage. No changes to the OMP configuration file.
 
-export type SavedProfile = {version:1;profile:Profile;memoryMode:MemoryMode;promptMode:PromptMode;skillMode:"full"|"catalog";autoTelemetry:boolean;effortGrant:EffortGrant|null; onlyModel?:string; customTools?:string[]; modelProfiles?:SavedProfile[]};
+export type SavedProfile = {version:1;profile:Profile;memoryMode:MemoryMode;promptMode:PromptMode;skillMode:"full"|"catalog"|"off";autoTelemetry:boolean;effortGrant:EffortGrant|null; onlyModel?:string; customTools?:string[]; modelProfiles?:SavedProfile[]; cues?:CueMode; meter?:boolean; contextAccess?:ContextAccess; transcriptScope?:TranscriptScope; compactionMode?:CompactionMode; compactionReserve?:number; promptProjectContext?:boolean; reminders?:RemindersMode};
 export function validateProfile(value:unknown, nested=false):SavedProfile {
   const p=value as Partial<SavedProfile>|null;
   if(!p||p.version!==1||!(["off","context","hybrid","bash","custom"] as unknown[]).includes(p.profile)||
-    !(["lean","native"] as unknown[]).includes(p.memoryMode)||!(["normal","minimal","freehand","raw"] as unknown[]).includes(p.promptMode)||
-    !(["full","catalog"] as unknown[]).includes(p.skillMode)||typeof p.autoTelemetry!=="boolean") throw new Error("Invalid or unsupported Freehand profile format");
+    !(["lean","native"] as unknown[]).includes(p.memoryMode)||!(["normal","minimal","freehand","descriptive","raw"] as unknown[]).includes(p.promptMode)||
+    !(["full","catalog","off"] as unknown[]).includes(p.skillMode)||typeof p.autoTelemetry!=="boolean") throw new Error("Invalid or unsupported Freehand profile format");
+  if(p.cues!==undefined&&p.cues!=="on"&&p.cues!=="off")throw new Error("Invalid saved cue mode");
+  if(p.meter!==undefined&&typeof p.meter!=="boolean")throw new Error("Invalid saved meter flag");
+  if(p.contextAccess!==undefined&&!(["tool","file","both"] as unknown[]).includes(p.contextAccess))throw new Error("Invalid saved context access");
+  if(p.transcriptScope!==undefined&&!(["safe","full"] as unknown[]).includes(p.transcriptScope))throw new Error("Invalid saved transcript scope");
+  if(p.compactionMode!==undefined&&!(["native","last-resort"] as unknown[]).includes(p.compactionMode))throw new Error("Invalid saved compaction mode");
+  if(p.compactionReserve!==undefined&&(typeof p.compactionReserve!=="number"||!Number.isInteger(p.compactionReserve)||p.compactionReserve<50||p.compactionReserve>99))throw new Error("Invalid saved compaction reserve");
+  if(p.promptProjectContext!==undefined&&typeof p.promptProjectContext!=="boolean")throw new Error("Invalid saved project-context flag");
+  if(p.reminders!==undefined&&p.reminders!=="native"&&p.reminders!=="off")throw new Error("Invalid saved reminders mode");
   const grant=p.effortGrant;
   if(grant!==null && (!grant||typeof grant.modelKey!=="string"||!grant.modelKey.includes("/")||grant.modelKey.length>300||!isEffort(grant.ceiling))) throw new Error("Invalid saved effort permission");
   if(p.onlyModel!==undefined && (typeof p.onlyModel!=="string"||!p.onlyModel.includes("/")||p.onlyModel.length>300||!p.onlyModel.trim())) throw new Error("Invalid saved model scope");
@@ -75,8 +81,7 @@ export function validateProfile(value:unknown, nested=false):SavedProfile {
     const keys=[p.onlyModel,...modelProfiles.map(row=>row.onlyModel)];
     if(keys.some(key=>!key)||new Set(keys).size!==keys.length) throw new Error("Model profiles require unique exact model IDs");
   }
-  // Explicit projection: ignore unknown fields; never apply arbitrary settings.
-  return {version:1,profile:p.profile!,memoryMode:p.memoryMode!,promptMode:p.promptMode!,skillMode:p.skillMode!,autoTelemetry:p.autoTelemetry,effortGrant:grant===null||p.profile==="off"?null:{modelKey:grant!.modelKey,ceiling:grant!.ceiling},...(p.onlyModel!==undefined?{onlyModel:p.onlyModel}:{}),...(customTools?{customTools}:{}),...(modelProfiles?.length?{modelProfiles}:{})};
+  return {version:1,profile:p.profile!,memoryMode:p.memoryMode!,promptMode:p.promptMode!,skillMode:p.skillMode!,autoTelemetry:p.autoTelemetry,effortGrant:grant===null||p.profile==="off"?null:{modelKey:grant!.modelKey,ceiling:grant!.ceiling},...(p.onlyModel!==undefined?{onlyModel:p.onlyModel}:{}),...(customTools?{customTools}:{}),...(modelProfiles?.length?{modelProfiles}:{}),...(p.cues!==undefined?{cues:p.cues}:{}),...(p.meter!==undefined?{meter:p.meter}:{}),...(p.contextAccess!==undefined?{contextAccess:p.contextAccess}:{}),...(p.transcriptScope!==undefined?{transcriptScope:p.transcriptScope}:{}),...(p.compactionMode!==undefined?{compactionMode:p.compactionMode}:{}),...(p.compactionReserve!==undefined?{compactionReserve:p.compactionReserve}:{}),...(p.promptProjectContext!==undefined?{promptProjectContext:p.promptProjectContext}:{}),...(p.reminders!==undefined?{reminders:p.reminders}:{})};
 }
 export function readProfile(profilePath:string|null=DEFAULT_PROFILE_PATH):SavedProfile|null {
   if(!profilePath)return null;

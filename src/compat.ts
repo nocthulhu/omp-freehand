@@ -1,14 +1,15 @@
 import {homedir} from "node:os";
 import {join,isAbsolute} from "node:path";
 export const DEFAULT_PROFILE_PATH=join(homedir(),".omp","agent","freehand-profile.json");
-export async function resolveProfilePath():Promise<{path:string|null;source:string}> {
+// `getAgentDir` is OMP's own resolver (pi-utils dirs), passed in by the plugin
+// entry through a static import that OMP maps to its live module.
+export async function resolveProfilePath(getAgentDir?:()=>unknown):Promise<{path:string|null;source:string}> {
   try {
-    const mod=await import("@oh-my-pi/pi-utils/dirs");
-    if(typeof mod.getAgentDir==="function"){
-      const dir=mod.getAgentDir();
+    if(typeof getAgentDir==="function"){
+      const dir=getAgentDir();
       if(typeof dir==="string"&&isAbsolute(dir))return {path:join(dir,"freehand-profile.json"),source:"native-agent-dir"};
     }
-  } catch {/* optional native export */}
+  } catch {/* resolver unavailable in this host */}
   const profile=(process.env.OMP_PROFILE??process.env.PI_PROFILE??"").trim();
   if((profile&&profile!=="default")||process.argv.some(a=>a==="--profile"||a.startsWith("--profile="))||process.env.PI_CONFIG_DIR||process.env.XDG_DATA_HOME||process.env.XDG_STATE_HOME)return {path:null,source:"native-agent-dir-unavailable-nondefault-scope"};
   const dir=process.env.PI_CODING_AGENT_DIR;

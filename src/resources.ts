@@ -203,10 +203,11 @@ export type ReclaimableSummary = { eligibleCount: number; reclaimableChars: numb
 
 export function reclaimableSummary(s:State,edits?:Map<string,string>):ReclaimableSummary {
   const rec:ReclaimableSummary={eligibleCount:0,reclaimableChars:0,top:[]};
+  if(s.editsPaused)return rec;
   for(const m of eligible(s)) {
-    const skipped=edits?edits.has(m.toolCallId):!!s.editedIds?.has(m.toolCallId);
-    const visible=edits?.get(m.toolCallId)?.length ?? textOf(m).length;
-    if(skipped||visible<=120)continue;
+    if(edits?edits.has(m.toolCallId):s.editedIds?.has(m.toolCallId))continue;
+    const visible=textOf(m).length;
+    if(visible<=120)continue;
     rec.eligibleCount++;
     rec.reclaimableChars+=visible;
     rec.top.push({id:m.toolCallId,tool:m.toolName,chars:visible});
@@ -240,6 +241,54 @@ export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Ma
   const alert=shouldAlertPulse(s,pressure,rec,opts?.coldCache);
   if(!alert.triggered)return `${base} Estimates/partial ledger; no action needed.`;
   const topList=rec.top.map(r=>`${r.id}(${r.tool}:${r.chars})`).join(", ");
-  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s) [${topList}]${alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:""}. Optional: drop (supports ids[]) or shorten stale IDs, or ignore if still needed.`;
+  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:""}. Review: freehand_context(action="inspect"). If results are stale, use action="drop" with exact ids[]; shorten useful evidence instead. Keep what you still need. Candidates: [${topList}].`;
+}
+
+// One neutral, model-facing resource line. Values only: no advice or candidates.
+function compactCount(value:number|null):string {
+  if(value===null||!Number.isFinite(value))return "?";
+  const abs=Math.abs(value);
+  if(abs<999.5)return String(Math.round(value));
+  if(abs<999_500)return `${fixed(value/1_000,1)}k`;
+  return `${fixed(value/1_000_000,1)}M`;
+}
+function fixed(value:number,digits:number):string {
+  return value.toFixed(digits).replace(/\.0+$/,"").replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,"");
+}
+function elapsedText(started:unknown):string {
+  if(typeof started!=="number"||!Number.isFinite(started))return "?";
+  const seconds=Math.max(0,Math.floor((Date.now()-started)/1_000));
+  if(seconds<60)return `${seconds}s`;
+  if(seconds<3_600)return `${Math.floor(seconds/60)}m${seconds%60}s`;
+  return `${Math.floor(seconds/3_600)}h${Math.floor((seconds%3_600)/60)}m`;
+}
+type MeterContext = { sessionManager?: { getHeader?: () => { timestamp?: unknown } | null } };
+// Prefer the native session header timestamp (persists across resume) over the
+// plugin's in-memory load time; fall back to it only when the host omits one.
+function sessionStarted(ctx: MeterContext | null | undefined, s: State): unknown {
+  try {
+    const raw = ctx?.sessionManager?.getHeader?.()?.timestamp;
+    const parsed = typeof raw === "string" ? Date.parse(raw) : typeof raw === "number" ? raw : Number.NaN;
+    if (Number.isFinite(parsed)) return parsed;
+  } catch { /* fall back to the in-memory start */ }
+  return s?.started;
+}
+export async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:string|null}):Promise<string> {
+  let context:any;
+  try { context=await ctx?.getContextUsage?.(); } catch { /* unavailable */ }
+  const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
+  const reported=finite(context?.percent);
+  const pressure=reported!==null?reported:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
+  const ledger=resourceLedger(ctx);
+  const recorded="recordedUSD" in ledger?finite(ledger.recordedUSD?.total):null;
+  const total="recordedTokens" in ledger?finite(ledger.recordedTokens?.total):null;
+  const cache="recordedCachedInputShare" in ledger?finite(ledger.recordedCachedInputShare):null;
+  const cost=recorded===null?"?":`$${recorded.toFixed(2)}`;
+  const cached=cache===null?"?":`${fixed(cache*100,1)}%`;
+  const observed=finite(s?.observedTurns);
+  const turn=finite(opts?.turn)??observed;
+  const status=typeof opts?.transcriptStatus==="string"?opts.transcriptStatus.replace(/\s+/g," ").trim():"";
+  const line=`[meter] turn ${turn===null?"?":Math.floor(turn)} | ctx ${compactCount(tokens)}/${compactCount(window)} (${pressure===null?"?":`${fixed(pressure,1)}%`}) | tok ${compactCount(total)} cached ${cached} | ${cost} | ${elapsedText(sessionStarted(ctx,s))}`;
+  return status?`${line} | ${status}`:line;
 }
 
