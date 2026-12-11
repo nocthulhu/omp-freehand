@@ -50,12 +50,12 @@ test('presets freehand and freehand-core map to the documented runtime shape',()
   assert.equal(PRESETS.freehand.ttsr,'off');
   assert.equal(PRESETS.freehand.intentTracing,'off');
   assert.equal(PRESETS.freehand.bashOutput,'raw');
-  assert.equal(PRESETS.freehand.autoPrune,'native');
+  assert.equal(resolveModeSettings({preset:'freehand'}).autoPrune,'native');
   assert.equal(PRESETS.freehand.meterStyle,'freehand');
-  assert.equal(PRESETS.freehand.editTiming,'immediate');
+  assert.equal(resolveModeSettings({preset:'freehand'}).editTiming,'immediate');
   assert.equal(PRESETS.freehand.cues,'off');
   assert.equal(PRESETS.freehand.contextAccess,'file');
-  assert.equal(PRESETS.freehand.transcriptScope,'safe');
+  assert.equal(resolveModeSettings({preset:'freehand'}).transcriptScope,'safe');
   assert.equal(PRESETS.unchained.skillMode,'off');
   assert.equal(PRESETS.unchained.transcriptScope,'full');
   assert.equal(PRESETS.unchained.autoPrune,'off');
@@ -68,19 +68,19 @@ test('presets freehand and freehand-core map to the documented runtime shape',()
   assert.equal(freehand.ttsr,'off');
   assert.equal(freehand.intentTracing,'off');
   assert.equal(freehand.bashOutput,'raw');
-  assert.equal(freehand.autoPrune,'native');
+  assert.equal(resolveModeSettings({preset:'freehand'}).autoPrune,'native');
   assert.equal(freehand.meterStyle,'freehand');
-  assert.equal(freehand.editTiming,'immediate');
+  assert.equal(resolveModeSettings({preset:'freehand'}).editTiming,'immediate');
   assert.equal(freehand.promptMode,'descriptive');
-  assert.equal(freehand.meter,true);
+  assert.equal(resolveModeSettings({preset:'freehand'}).meter,true);
   assert.equal(freehand.cues,'off');
   assert.equal(freehand.contextAccess,'file');
-  assert.equal(freehand.transcriptScope,'safe');
+  assert.equal(resolveModeSettings({preset:'freehand'}).transcriptScope,'safe');
   assert.equal(freehand.effortGrant,null);
   const core=mergePreferences(legacy,false,{preset:'freehand-core'});
   assert.equal(core.profile,'hybrid');
   assert.equal(core.contextAccess,'both');
-  assert.equal(core.compactionReserve,95);
+  assert.equal(resolveModeSettings({preset:'freehand-core'}).compactionReserve,95);
   assert.deepEqual(mergePreferences(legacy,false,{}),legacy);
 });
 
@@ -94,7 +94,7 @@ test('freehand-omp, headless, lite and worker resolve to their stated settings a
   assert.equal(freehandOmp.telemetry,'meter');
   assert.equal(freehandOmp.cues,'off');
   assert.equal(freehandOmp.contextAccess,'both');
-  assert.equal(freehandOmp.transcriptScope,'safe');
+  assert.equal(resolveModeSettings({preset:'freehand-omp'}).transcriptScope,'safe');
   assert.equal(freehandOmp.compactionMode,'native');
   assert.equal(freehandOmp.reminders,'native');
   assert.equal(freehandOmp.ttsr,'native');
@@ -109,8 +109,8 @@ test('freehand-omp, headless, lite and worker resolve to their stated settings a
   assert.equal(headless.memoryMode,'native');
   assert.equal(headless.autoTelemetry,false);
   assert.equal(headless.cues,'off');
-  assert.equal(headless.contextAccess,'tool');
-  assert.equal(headless.compactionMode,'native');
+  assert.equal(resolveModeSettings({preset:'headless'}).contextAccess,'tool');
+  assert.equal(resolveModeSettings({preset:'headless'}).compactionMode,'native');
   assert.equal(headless.editTiming,'cache-aware');
   assert.equal(resolveModeSettings({preset:'headless'}).meter,false);
   assert.equal(effectiveSettingValue({preset:'headless'},'telemetry'),'manual');
@@ -124,10 +124,10 @@ test('freehand-omp, headless, lite and worker resolve to their stated settings a
   assert.equal(lite.memoryMode,'lean');
   assert.equal(lite.autoTelemetry,false);
   assert.equal(lite.cues,'off');
-  assert.equal(lite.contextAccess,'tool');
-  assert.equal(lite.compactionMode,'native');
-  assert.equal(lite.reminders,'native');
-  assert.equal(lite.ttsr,'native');
+  assert.equal(resolveModeSettings({preset:'lite'}).contextAccess,'tool');
+  assert.equal(resolveModeSettings({preset:'lite'}).compactionMode,'native');
+  assert.equal(resolveModeSettings({preset:'lite'}).reminders,'native');
+  assert.equal(resolveModeSettings({preset:'lite'}).ttsr,'native');
   assert.equal(resolveReminderSettings({preset:'lite'}).progressUpdates,'off');
   assert.equal(resolveReminderSettings({preset:'lite'}).contextReminders,'periodic');
   assert.equal(resolveReminderSettings({preset:'lite'}).contextReminderInterval,8);
@@ -138,8 +138,8 @@ test('freehand-omp, headless, lite and worker resolve to their stated settings a
   assert.equal(worker.memoryMode,'lean');
   assert.equal(worker.autoTelemetry,false);
   assert.equal(worker.cues,'off');
-  assert.equal(worker.contextAccess,'tool');
-  assert.equal(worker.compactionMode,'native');
+  assert.equal(resolveModeSettings({preset:'worker'}).contextAccess,'tool');
+  assert.equal(resolveModeSettings({preset:'worker'}).compactionMode,'native');
   assert.equal(resolveReminderSettings({preset:'worker'}).progressUpdates,'off');
   assert.equal(resolveReminderSettings({preset:'worker'}).contextReminders,'off');
   for(const base of ['freehand-omp','headless','lite','worker']){
@@ -199,7 +199,7 @@ test('reminder settings follow the preset matrix, explicit overrides, bounds and
   assert.equal(PRESETS.unchained.contextReminders,'off');
   assert.equal(PRESETS.lite.contextReminders,'periodic');
   assert.equal(PRESETS.autonomous.contextReminders,'periodic');
-  assert.equal(PRESETS.worker.contextReminders,'off');
+  assert.equal(presetBaseValue('worker','contextReminders'),'off');
   assert.equal(presetBaseValue('guided','progressUpdates'),'on');
   assert.equal(presetBaseValue('guided','contextReminders'),'adaptive');
   assert.equal(presetBaseValue('unchained','progressUpdates'),'off');
@@ -223,35 +223,33 @@ test('reminder settings follow the preset matrix, explicit overrides, bounds and
   assert.deepEqual(inactiveSettings({contextReminders:'periodic',contextReminderInterval:9}),[]);
 });
 
-test('built-in presets pin the reminder, telemetry, edit-timing and progress matrix',()=>{
-  // [preset, telemetry, editTiming, progressUpdates, contextReminders, contextReminderInterval]
+test('built-in presets pin every varying axis of the resolved matrix',()=>{
+  const keys=['promptMode','toolProfile','skillMode','memoryMode','cues','reminders','ttsr','intentTracing','bashOutput','autoPrune','telemetry','meterStyle','editTiming','contextAccess','transcriptScope','compaction','progressUpdates','contextReminders','contextReminderInterval'];
   const matrix=[
-    ['unchained','meter','immediate','off','off',16],
-    ['freehand','meter','immediate','on','adaptive',16],
-    ['freehand-core','meter','immediate','on','adaptive',16],
-    ['freehand-omp','meter','cache-aware','on','adaptive',16],
-    ['raw','auto','immediate','off','adaptive',16],
-    ['autonomous','adaptive','cache-aware','off','periodic',16],
-    ['headless','manual','cache-aware','off','adaptive',16],
-    ['lite','manual','immediate','off','periodic',8],
-    ['worker','manual','immediate','off','off',16],
-    ['balanced','auto','cache-aware','on','adaptive',16],
-    ['guided','adaptive','immediate','on','adaptive',16],
-    ['native','ui','immediate','off','adaptive',16],
-    ['stock','manual','immediate','off','off',16],
-    ['off','manual','immediate','off','off',16],
+    ['unchained','descriptive','bash','off','lean','off','off','off','off','raw','off','meter','freehand','immediate','file','full','freehand','off','off',16],
+    ['freehand','descriptive','bash','catalog','lean','off','off','off','off','raw','native','meter','freehand','immediate','file','safe','freehand','on','adaptive',16],
+    ['freehand-core','descriptive','hybrid','catalog','lean','off','off','off','off','raw','native','meter','freehand','immediate','both','safe','freehand','on','adaptive',16],
+    ['freehand-omp','descriptive','native','catalog','native','off','native','native','native','native','native','meter','freehand','cache-aware','both','safe','native','on','adaptive',16],
+    ['raw','raw','native','catalog','native','off','native','native','native','native','native','auto','percent','immediate','tool','safe','last-resort','off','adaptive',16],
+    ['autonomous','freehand','native','catalog','native','on','native','native','native','native','native','adaptive','percent','cache-aware','tool','safe','native','off','periodic',16],
+    ['headless','freehand','native','catalog','native','off','native','native','native','native','native','manual','percent','cache-aware','tool','safe','native','off','adaptive',16],
+    ['lite','minimal','hybrid','off','lean','off','native','native','native','native','native','manual','percent','immediate','tool','safe','native','off','periodic',8],
+    ['worker','minimal','native','catalog','lean','off','native','native','native','native','native','manual','percent','immediate','tool','safe','native','off','off',16],
+    ['balanced','minimal','native','catalog','native','on','native','native','native','native','native','auto','percent','cache-aware','tool','safe','native','on','adaptive',16],
+    ['guided','normal','native','full','native','on','native','native','native','native','native','adaptive','percent','immediate','tool','safe','native','on','adaptive',16],
+    ['native','normal','native','full','native','on','native','native','native','native','native','ui','percent','immediate','tool','safe','native','off','adaptive',16],
+    ['stock','normal','native','full','native','on','native','native','native','native','native','manual','percent','immediate','tool','safe','native','off','off',16],
+    ['off','normal','off','full','native','on','native','native','native','native','native','manual','percent','immediate','tool','safe','native','off','off',16],
   ];
-  for(const [preset,telemetry,editTiming,progressUpdates,contextReminders,contextReminderInterval] of matrix){
-    assert.equal(effectiveSettingValue({preset},'telemetry'),telemetry,preset);
-    assert.equal(effectiveSettingValue({preset},'editTiming'),editTiming,preset);
-    const reminders=resolveReminderSettings({preset});
-    assert.equal(reminders.progressUpdates,progressUpdates,preset);
-    assert.equal(reminders.contextReminders,contextReminders,preset);
-    assert.equal(reminders.contextReminderInterval,contextReminderInterval,preset);
+  for(const [preset,...values] of matrix){
+    assert.equal(values.length,keys.length,preset);
+    keys.forEach((key,index)=>assert.equal(effectiveSettingValue({preset},key),values[index],`${preset} ${key}`));
   }
-  assert.deepEqual([...new Set(matrix.map(row=>row[1]))].sort(),['adaptive','auto','manual','meter','ui']);
-  assert.deepEqual([...new Set(matrix.map(row=>row[4]))].sort(),['adaptive','off','periodic']);
-  assert.deepEqual([...new Set(matrix.map(row=>row[2]))].sort(),['cache-aware','immediate']);
+  const covered=key=>[...new Set(matrix.map(row=>row[1+keys.indexOf(key)]))].sort();
+  assert.deepEqual(covered('telemetry'),['adaptive','auto','manual','meter','ui']);
+  assert.deepEqual(covered('contextReminders'),['adaptive','off','periodic']);
+  assert.deepEqual(covered('editTiming'),['cache-aware','immediate']);
+  assert.deepEqual(covered('compaction'),['freehand','last-resort','native']);
 });
 
 test('no two built-in presets resolve to identical effective settings',()=>{

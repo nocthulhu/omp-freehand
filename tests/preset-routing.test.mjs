@@ -101,14 +101,14 @@ test('specific presets beat defined global fields while unspecified fields and o
   assert.equal(specific.preset,'freehand');
   assert.equal(specific.promptMode,undefined);
   assert.equal(specific.compaction,'native');
-  assert.equal(specific.editTiming,undefined);
+  assert.equal(specific.editTiming,'cache-aware','freehand leaves edit timing unset, so the global field fills it');
   assert.equal(specific.telemetry,undefined);
   assert.equal(specific.toolProfile,'off');
   const selected=mergePreferences(null,false,specific);
   assert.equal(selected.profile,'off');
   assert.equal(selected.promptMode,'descriptive');
   assert.equal(selected.compactionMode,'native');
-  assert.equal(selected.editTiming,'immediate');
+  assert.equal(selected.editTiming,'cache-aware');
 
   const balanced=resolvedPresetPreferences({preset:'raw',promptMode:'raw',toolProfile:'off',telemetry:'ui',editTiming:'cache-aware',compactionReserve:83}, {preset:'balanced',source:'agent'});
   assert.equal(balanced.promptMode,undefined);

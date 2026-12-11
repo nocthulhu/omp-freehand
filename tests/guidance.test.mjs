@@ -126,7 +126,7 @@ test('bash-only with transcript access and cache-aware timing gets both checks',
     preferences:{preset:'freehand',editTiming:'cache-aware'},
     active:{...freehandBash,editTiming:'cache-aware'},
   });
-  assert.match(text,/^- Edit timing: Cache-aware instead of Immediate\. Saved editTiming=cache-aware is a global setting/m);
+  assert.match(text,/^- Edit timing: Cache-aware instead of Immediate\. Saved editTiming=cache-aware fills a field the Pure Freehand preset leaves unset\./m);
   assert.match(text,/^- Check that Bash covers file operations/m);
   assert.match(text,/check that bash alone can reach the transcript file/);
   assert.match(text,/^- Check for held transcript edits/m);

@@ -64,6 +64,31 @@ Two presets were removed in an earlier release and migrate automatically when se
 
 Presets are capability tradeoffs to choose by what you want in a session, not rankings for any particular model. Reminder defaults follow the preset table in `/freehand guide`: progress updates are on for `freehand`, `freehand-core`, `freehand-omp`, `balanced` and `guided`, and off for the rest. Context reminders are adaptive for those five plus `headless`, `raw` and `native`, periodic for `autonomous` and `lite`, and off for the rest.
 
+### How presets are built
+
+Every setting in a preset follows one rule based on the preset's place on the Freehand to OMP spectrum, its scenario (interactive and watched, long unattended, headless, small model, or subagent), or both:
+
+| Setting | Rule |
+|---|---|
+| Tool access | `bash` on Unchained and Pure Freehand; `hybrid` on Freehand + Basic Tools and for small models; `native` everywhere else. |
+| Prompt style | `descriptive` on the four Freehand rungs; `raw` on Raw; `freehand` for long unattended and headless runs; `minimal` for small models, subagents and Balanced; `normal` from Guided on. |
+| Skill list | `off` on Unchained and for small models; `catalog` before Guided; `full` from Guided on. |
+| Memory tools | `lean` on the pure Freehand rungs and for small models and subagents; `native` from Freehand + OMP Tools on. |
+| Context access | Transcript file where tools are bash only; tool plus file on Freehand + Basic Tools and Freehand + OMP Tools; tool everywhere else. |
+| Transcript scope | `full` only on Unchained; `safe` everywhere else. |
+| Auto-prune | `off` only on Unchained; `native` everywhere else. |
+| Compaction | `freehand` on Unchained, Pure Freehand and Freehand + Basic Tools; `last-resort` on Raw; `native` everywhere else. The reserve stays at the default 95. |
+| Todo reminders, TTSR, intent tracing, shell output | Off on the pure Freehand rungs (shell output raw there); native from Freehand + OMP Tools on. |
+| Policy cues | Off on the Freehand and Raw rungs and where the scenario is headless, a small model or a subagent; on everywhere else. |
+| Telemetry | `meter` on the four Freehand rungs; `auto` on Raw and Balanced; `adaptive` for long unattended runs and on Guided; `ui` on Native; `manual` where the scenario is headless, a small model or a subagent. |
+| Meter style | `freehand` where telemetry is meter; `percent` everywhere else. |
+| Edit timing | `cache-aware` on Freehand + OMP Tools, for long unattended and headless runs, and on Balanced; `immediate` everywhere else. |
+| Progress updates | On where a person watches an interactive session (Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Balanced, Guided); off everywhere else. Silent thresholds stay at the defaults. |
+| Context reminders | `adaptive` in every main-session preset; `periodic` for long unattended runs (every 16 rounds) and small models (every 8 rounds); off on Unchained, Subagent Worker, Full OMP and Off. |
+| All other settings | Schema defaults in every preset: project context kept, context edits enabled, essential discovery, pulse interval 8, pressure threshold 60, status bar on. |
+
+Preset entries always name the profile fields (tool access, prompt style, skill list, memory tools and the telemetry carrier) and otherwise set a field only when it differs from the resolver default, except that Freehand + OMP Tools restates the native values to cancel the pure Freehand settings it builds on. In the telemetry carrier, `telemetry=meter` stands alone, auto presets set `autoTelemetry` only, and manual, adaptive and ui presets set `autoTelemetry=false` so a saved auto profile cannot leak through. Saved profiles and explicit settings still win over unset fields, so a preset is a starting point, not a lock.
+
 ## Settings workspace and precedence
 
 Bare `/freehand` (alias: `/freehand settings`) opens a fullscreen workspace with four tabs (**1 Targets**, **2 Presets**, **3 Config**, **4 Advanced**) and keeps the selected target and active-session summary visible throughout. In 1 Targets you pick an OMP model role or an exact model; 2 Presets lists the built-ins and your saved custom presets, with **Edit current config** first. Applying a preset only opens a draft in 3 Config, and nothing is saved until you review and confirm it there. 4 Advanced holds this-session actions (meter details, transcript review and rollback, completion check), diagnostics, raw settings and routing rules, reload, and reset of all model and role configs. `/freehand menu` opens the same session actions as a quick menu. Where the interactive screen is unavailable, RPC hosts get native dialogs with the same actions and headless sessions get text status.
