@@ -7,9 +7,10 @@ import {pathToFileURL,fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import freehand from '../src/core.ts';
 import plugin from '../src/index.ts';
-import {validateNativePreferences,mergePreferences,readNativeSettings,writeNativeSetting,SETTINGS_SCHEMA,loadMode,effectiveUi,PRESETS} from '../src/settings.ts';
+import {validateNativePreferences,mergePreferences,readNativeSettings,writeNativeSetting,SETTINGS_SCHEMA,loadMode,effectiveUi,PRESETS,parseCustomPresets} from '../src/settings.ts';
 import {SETTING_DOCS} from '../src/setting-docs.ts';
 import {resolveProfilePath,compatibility} from '../src/compat.ts';
+import {TRANSCRIPT_TRANSACTION_ENTRY,stageTranscriptTransaction} from '../src/transcript-journal.ts';
 import {readProfile,saveProfile,validateProfile,normalizeUsage,ENTRY,BATCH_ENTRY} from '../src/common.ts';
 import {scanContextBranch,readEdits,historySearch,contextGroups,outputDiscovery,textOf,eligible} from '../src/context.ts';
 import {prepareCatalog,prepareSelectedTactics} from '../src/prompt.ts';
@@ -21,6 +22,7 @@ import {readInterventionSettings} from '../src/interventions.ts';
 const DETAIL=(key,value)=>`  ${SETTING_DOCS[key].choices?.[value]?.detail??SETTING_DOCS[key].help}`;
 test('every setting and choice is documented, and the manifest carries the full text',()=>{
   const m=JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url)));
+  assert.equal(m.version, "0.40.1");
   for(const [key,field] of Object.entries(SETTINGS_SCHEMA)){
     const doc=SETTING_DOCS[key];
     assert.ok(doc?.label&&doc.help.length>=40,`${key} needs a label and a real explanation`);
@@ -47,16 +49,17 @@ const zNode={optional(){return this}},z=new Proxy({}, {get:()=>()=>zNode});
 async function host(t,opt={}){
   const dir=temp(t),profilePath=path.join(dir,'freehand-profile.json');if(opt.saved)saveProfile(opt.saved,profilePath);
   const events={},commands={},tools={},notifications=[],status=[],widgets=[],dialogs=[],queue=[],confirmQueue=[],writes=[],forms=[],formQueue=[];
-  let native=['bash','read','grep','task','context_notes','new_context','recall','edit','write'];
+  let native=opt.nativeTools??['bash','read','grep','task','context_notes','new_context','recall','edit','write'];
   let selection=native.slice(),effort='high',sets=0,branchReads=0,ledgerReads=0,settingsReads=0,config=opt.config??{};
   const setConfig=x=>config=x;
   const branch=sample(),journal=()=>branch;
   const formDialog=opt.form===false?undefined:async(html,options)=>{forms.push({html,options});const q=formQueue.shift();return typeof q==='function'?q(html,options):q;};
   const ctx={agent:{kind:'main'},cwd:dir,model:{...model},hasUI:!!opt.ui,waitForIdle:async()=>{},skills:[],getContextUsage:()=>({tokens:1234,contextWindow:10000}),models:{list:()=>[model],current:()=>model},sessionManager:{getSessionId:()=> 'root',getBranch:()=>{branchReads++;return journal();},getUsageStatistics:()=>{ledgerReads++;return {cost:2,subagentCost:0,input:1,output:5,cacheRead:9,cacheWrite:1,totalTokens:16};}},ui:{notify:(x,type)=>notifications.push({x,type}),setStatus:(k,v)=>status.push({k,v}),setWidget:(k,v)=>widgets.push({k,v}),formDialog,select:async(title,options)=>{dialogs.push({title,options});const q=queue.shift();return typeof q==='function'?q(options,title):typeof q==='number'?options[q]:q;},confirm:async(title,message)=>{dialogs.push({title,message});return confirmQueue.shift()??false;},input:async(title,placeholder)=>{dialogs.push({title,placeholder});return queue.shift();}}};
+  if(opt.custom)ctx.ui.custom=opt.custom;
 
   const pi={zod:z,on:(name,fn)=>events[name]=fn,registerTool:def=>tools[def.name]=def,registerCommand:(name,def)=>commands[name]=def,getActiveTools:()=>selection.slice(),getAllTools:()=>[...new Set([...native,...Object.keys(tools),...(opt.duplicate?['freehand_context']:[])])].map(name=>({name})),setActiveTools:async names=>{sets++;selection=names.slice()},getThinkingLevel:()=>effort,setThinkingLevel:x=>{effort=x},appendEntry:async(customType,data)=>branch.push({type:'custom',customType,data})};
   const writeSetting=opt.writeSetting??(async(name,cwd,key,value)=>{writes.push({name,cwd,key,value});setConfig({...config,[key]:value});});
-  const f=opt.factory??freehand;f(pi,{nativeSettings:!!opt.native,readSettings:async()=>{settingsReads++;if(config instanceof Error)throw config;return config;},writeSetting,resolvePath:async()=>({path:opt.noScope?null:profilePath,source:'test-scope'}),...(opt.nativeAdapter?{nativeAdapter:opt.nativeAdapter}:{})});
+  const f=opt.factory??freehand;f(pi,{nativeSettings:!!opt.native,readSettings:async()=>{settingsReads++;if(config instanceof Error)throw config;return config;},writeSetting,resolvePath:async()=>({path:opt.noScope?null:profilePath,source:'test-scope'}),...(opt.nativeAdapter?{nativeAdapter:opt.nativeAdapter}:{}),host:opt.host});
   if(!opt.defer)await events.session_start({},ctx);
   const execute=async(params,other=ctx,signal)=>{const r=await tools.freehand_context.execute('call',params,signal,undefined,other);return r.content[0].text;};
   const run=async cmd=>{await commands.freehand.handler(cmd,ctx);return notifications.at(-1)?.x??''};
@@ -116,6 +119,7 @@ function assertNativeForm(html,current){
   assert(inherit,'preset offers inherit');
   assert.match(inherit.text,/saved profile/i);
   for(const [key,field] of Object.entries(SETTINGS_SCHEMA)){
+    if(key==='targetConfigs'){assert.ok(!controls.has(key),'target configs are kept out of the raw form');continue;}
     const control=controls.get(key);assert(control,`form includes ${key}`);
     assert(labels.get(key),`form labels ${key}`);
     const expected=String(current[key]??field.default);
@@ -125,13 +129,17 @@ function assertNativeForm(html,current){
       assert.equal(control.kind,'input');assert.equal(control.type,'text');assert.equal(control.value,expected);
     } else {
       const choice=formChoice(control);
-      assert.deepEqual([...choice.options].sort(),[...(field.type==='boolean'?['true','false']:field.values)].sort());
+      const offered=field.type==='boolean'?['true','false']:field.values.filter(value=>!(key==='toolProfile'&&value==='off'&&expected!=='off'));
+      assert.deepEqual([...choice.options].sort(),[...offered].sort());
       assert.equal(choice.selected,expected);
       if(field.type==='enum')for(const option of control.options)assert(option.text.length>option.value.length,`${key}=${option.value} explains its wire value`);
     }
   }
 }
 const j=JSON.parse;
+const transactionEntries=h=>h.branch.filter(e=>e.customType===TRANSCRIPT_TRANSACTION_ENTRY);
+const transactionCommits=h=>transactionEntries(h).filter(e=>e.data?.kind==='commit');
+const transactionRollbacks=h=>transactionEntries(h).filter(e=>e.data?.kind==='rollback');
 // Original source hash, plus pure-function parity against the exact V36 source.
 test('source is exact prior V36 benchmark hash',()=>assert.equal(createHash('sha256').update(fs.readFileSync(new URL('./fixtures/v36.ts',import.meta.url))).digest('hex'),'1cd025b70f31d3e065ea8c19943db90c65560d89eceacd19ad00991a88015726'));
 test('manifest matches native preference schema',()=>{const m=j(fs.readFileSync(new URL('../package.json',import.meta.url)));assert.deepEqual(Object.keys(m.omp.settings).sort(),Object.keys(SETTINGS_SCHEMA).sort());for(const [k,s] of Object.entries(SETTINGS_SCHEMA)){const x=m.omp.settings[k];assert.equal(x.type,s.type);assert.equal(x.default,s.default);if(s.type==='enum')assert.deepEqual(x.values,s.values);if(s.type==='number'){assert.equal(x.min,s.min);assert.equal(x.max,s.max);}}});
@@ -148,11 +156,11 @@ test('history bounds and cancellation',()=>{const r=historySearch([msg('h','user
 test('exact prompt cache hit, detects text or registry mutation',()=>{let n=0;const s={promptMode:'minimal',skillMode:'catalog'},b=['<skills>\nfoo: a detailed description here\n</skills>'],skills=[{name:'foo',description:'a detailed description here'}];const go=()=>prepareCached(s,b,skills,()=>{n++;const prepared=prepareCatalog(b,skills);return {prepared,tactics:prepareSelectedTactics(prepared.blocks,s.promptMode),report:{}}});assert.deepEqual(go(),go());assert.equal(n,1);skills[0].description='changed';go();assert.equal(n,2);b[0]+='!';go();assert.equal(n,3);s.promptMode='raw';go();assert.equal(n,4);});
 test('cache bounded and switchable, copies aliased host arrays',()=>{const s={promptMode:'normal',skillMode:'full'},b=['original'];const a=prepareCached(s,b,null,()=>({prepared:{blocks:b},tactics:{blocks:b}}));b[0]='modified';assert.equal(a.tactics.blocks[0],'original');assert.equal(promptCacheKey(['x'.repeat(524289)],[], 'normal','full'),null);s.uiPrefs={promptCache:false};prepareCached(s,b,[],()=>({prepared:{blocks:b},tactics:{blocks:b}}));assert.equal(s.promptCache,undefined);});
 test('pure V36 parity: profiles, help, history, groups, output, prompts, usage',async t=>{const d=temp(t),p=path.join(d,'baseline.ts');fs.writeFileSync(p,fs.readFileSync(new URL('./fixtures/v36.ts',import.meta.url),'utf8')+'\nexport {validateProfile,normalizeUsage,prepareCatalog,prepareSelectedTactics,operationHelp,historySearch,contextGroups,outputDiscovery,usageFrom,resourceLedger};\n');const old=await import(pathToFileURL(p));assert.deepEqual(validateProfile(legacy),old.validateProfile(legacy));for(const u of [undefined,{},usage(),{input:1},{input:0,output:0,cacheRead:0,cacheWrite:0,cost:{total:0}}])assert.deepEqual(normalizeUsage(u),old.normalizeUsage(u));const b=sample();assert.deepEqual(historySearch(b,'[abc]',0),old.historySearch(b,'[abc]',0));const active=b.filter(x=>x.message?.role==='toolResult').map(x=>x.message);const s={active,layout:{messageCount:b.length,positions:new Map(active.map((x,i)=>[x.toolCallId,[i]]))}};assert.deepEqual(contextGroups(s,b,new Map(),'turn',undefined,0),old.contextGroups(s,b,new Map(),'turn',undefined,0));assert.deepEqual(outputDiscovery(s,b,'a',undefined),old.outputDiscovery(s,b,'a',undefined));const ctxHelp=operationHelp('context'),oldCtxHelp=old.operationHelp('context');assert.equal(ctxHelp.topic,oldCtxHelp.topic);assert.deepEqual({...ctxHelp.actions,drop:oldCtxHelp.actions.drop},oldCtxHelp.actions);assert.match(ctxHelp.actions.drop,/ids/);assert.deepEqual(usageFrom(b),old.usageFrom(b));for(const m of ['normal','minimal','freehand','raw']){for(const p of [['base'],['You are a coding agent working in OMP.\nFreehand native-minimal template v30.']])assert.deepEqual(prepareSelectedTactics(p,m),old.prepareSelectedTactics(p,m));}const skills=[{name:'foo',description:'detailed explanation that is long enough to compress '.repeat(12)}];const base=[`<skills>\nfoo: ${skills[0].description.trim()}\n</skills>`];assert.deepEqual(prepareCatalog(base,skills),old.prepareCatalog(base,skills));});
-test('headless startup: native selection, no dialogs/widgets, no precompact hook',async t=>{const h=await host(t,{saved:legacy});assert(h.selection.includes('freehand_context'));assert(h.selection.includes('task'));assert.equal(h.events.session_before_compact,undefined);assert.equal(h.status.length,0);await h.run('');assert.equal(h.dialogs.length,0);assert.equal(h.widgets.length,0);assert.match(h.notifications.at(-1).x,/v40/);});
+test('headless startup: native selection, no dialogs/widgets, no precompact hook',async t=>{const h=await host(t,{saved:legacy});assert(h.selection.includes('freehand_context'));assert(h.selection.includes('task'));assert.equal(h.events.session_before_compact,undefined);assert.equal(h.status.length,0);await h.run('');assert.equal(h.dialogs.length,0);assert.equal(h.widgets.length,0);assert.match(h.notifications.at(-1).x,/^Freehand 0\.40\.1:/);});
 test('duplicate tool fails closed with selection unchanged',async t=>{const h=await host(t,{duplicate:true});assert.equal(h.sets,0);assert(!h.tools.freehand_context);assert.match(h.notifications.at(-1).x,/Duplicate/);});
 test('subagent cannot initialize or invoke Freehand',async t=>{const h=await host(t,{defer:true});await h.events.session_start({}, {...h.ctx,agent:{kind:'sub'}});assert(!h.tools.freehand_context);await h.events.session_start({},h.ctx);assert.match(await h.execute({action:'help'},{...h.ctx,agent:{kind:'sub'}}),/disabled/);});
 test('native settings apply, no writes or grants, manual reload only',async t=>{const h=await host(t,{native:true,config:{preset:'balanced',telemetryInterval:3,discovery:'discoverable',effortGrant:{modelKey:'test/model',ceiling:'max'}}});assert.equal(h.tools.freehand_context.loadMode,'discoverable');assert.match(await h.run('status'),/prompt=minimal/);assert.match(await h.run('status'),/effort=off/);await h.prep();await h.prep();assert.equal(h.settingsReads,1);assert(!fs.existsSync(h.profilePath));h.setConfig({preset:'raw',telemetry:'manual'});await h.run('settings reload');assert.match(await h.run('status'),/prompt=raw/);assert.equal(h.settingsReads,2);assert.equal(h.tools.freehand_context.loadMode,'discoverable');});
-test('settings read failure falls back to legacy and reload retains live',async t=>{const h=await host(t,{native:true,saved:legacy,config:Error('unavailable')});assert.match(await h.run('status'),/prompt=minimal/);await h.run('prompt raw');await h.run('settings reload');assert.match(await h.run('status'),/prompt=raw/);});
+test('unavailable native settings leave inherit stock and reload preserves a session preset',async t=>{const h=await host(t,{native:true,saved:legacy,config:Error('unavailable')});assert.equal(h.tools.freehand_context,undefined);assert.match(await h.run('status'),/stock OMP for this session/);await h.run('preset raw');assert.match(await h.run('status'),/preset=raw;/);await h.run('settings reload');assert.match(await h.run('status'),/preset=raw;/);});
 test('unmatched saved model remains off even with native preset',async t=>{const h=await host(t,{native:true,saved:{...legacy,onlyModel:'test/other'},config:{preset:'raw'}});assert(!h.selection.includes('freehand_context'));assert.equal(await h.prep(),undefined);h.ctx.model={...model,id:'other'};assert((await h.prep()).systemPrompt.length>0);assert(h.selection.includes('freehand_context'));});
 test('legacy saved exact effort grant cannot cross model boundary',async t=>{const h=await host(t,{saved:{...legacy,effortGrant:{modelKey:'test/model',ceiling:'max'}}});assert.equal(j(await h.execute({action:'effort'})).enabled,true);h.ctx.model={...model,id:'other'};assert.equal(j(await h.execute({action:'effort'})).enabled,false);});
 test('UI status deduplicates, clears on shutdown, no duplicate resource scans',async t=>{const h=await host(t,{ui:true,saved:legacy});assert.equal(h.status.length,1);await h.turn();await h.turn();assert.equal(h.status.length,1);assert.equal(h.ledgerReads,0);await h.run('statusbar off');assert.equal(h.status.at(-1).v,undefined);await h.events.session_shutdown({},h.ctx);assert.equal(h.status.at(-1).v,undefined);});
@@ -167,9 +175,9 @@ test('batch tampering rejects entire transaction and discards on demand',async t
 test('duplicate result and non-text edits refused',async t=>{const h=await host(t);h.branch.push({id:'dup',type:'message',message:result('a','read','duplicate')});h.observe();assert.match(await h.execute({action:'shorten',id:'a',summary:'short'}),/unambiguous/);assert.match(await h.execute({action:'recall',id:'a'}),/Ambiguous/);});
 test('pause bypasses edits and assistant grant remains off',async t=>{const h=await host(t);h.observe();await h.execute({action:'shorten',id:'a',summary:'summary'});await h.run('edits pause');assert.equal(h.observe(),undefined);assert.match(await h.execute({action:'shorten',id:'b',summary:'short'}),/paused/);await h.run('edits resume');assert(h.observe().messages.find(x=>x.toolCallId==='a').content[0].text.includes('summary'));assert.equal(j(await h.execute({action:'assistant_inspect'})).enabled,false);});
 test('effort exact user ceiling and native setter retained',async t=>{const h=await host(t);assert.match(await h.execute({action:'effort',level:'max'}),/off/);await h.run('effort high');assert.equal(j(await h.execute({action:'effort',level:'max'})).changed,false);assert.equal(j(await h.execute({action:'effort',level:'medium'})).changed,true);assert.equal(h.effort,'medium');});
-test('native tool narrowing, exact dynamic user grant and revoke',async t=>{const h=await host(t);await h.run('tools bash');assert.deepEqual(h.selection,['bash','freehand_context']);assert.equal(j(await h.execute({action:'tools',id:'read'})).changed,false);await h.run('dynamic allow read');assert.equal(j(await h.execute({action:'tools',id:'read'})).changed,true);assert(h.selection.includes('read'));await h.run('dynamic off');assert(!h.selection.includes('read'));await h.run('tools native');assert(h.selection.includes('task'));});
+test('native tool narrowing, exact dynamic user grant and revoke',async t=>{const h=await host(t);await h.run('tools bash');assert.deepEqual(h.selection,['bash','task','recall','freehand_context']);await h.run('memory lean');assert.deepEqual(h.selection,['bash','task','freehand_context']);assert.equal(j(await h.execute({action:'tools',id:'read'})).changed,false);await h.run('dynamic allow read');assert.equal(j(await h.execute({action:'tools',id:'read'})).changed,true);assert(h.selection.includes('read'));await h.run('dynamic off');assert(!h.selection.includes('read'));await h.run('tools native');assert(h.selection.includes('task'));});
 test('session preset no new permission, native baseline preserved',async t=>{const h=await host(t,{ui:true});await h.run('preset balanced');assert.match(await h.run('status'),/prompt=minimal/);assert.equal(j(await h.execute({action:'effort'})).enabled,false);assert(h.selection.includes('task'));assert(!fs.existsSync(h.profilePath));});
-test('native control center selection and cancel',async t=>{const h=await host(t,{ui:true});h.queue.push('Change session preset',o=>o.find(x=>x.startsWith('raw — ')));h.confirmQueue.push(false);await h.run('');assert.match(await h.run('status'),/prompt=normal/);h.queue.push('Change session preset',o=>o.find(x=>x.startsWith('raw — ')));h.confirmQueue.push(true);await h.run('');assert.match(await h.run('status'),/prompt=raw/);});
+test('native control center selection and cancel',async t=>{const h=await host(t,{ui:true});const notices=h.notifications.length;await h.run('');assert.equal(h.notifications.length,notices);h.queue.push('Change session preset',o=>o.find(x=>x.startsWith('raw — ')));h.confirmQueue.push(false);await h.run('');assert.match(await h.run('status'),/prompt=normal/);h.queue.push('Change session preset',o=>o.find(x=>x.startsWith('raw — ')));h.confirmQueue.push(true);await h.run('');assert.match(await h.run('status'),/prompt=raw/);});
 test('effort dialog explicit consent',async t=>{const h=await host(t,{ui:true});h.queue.push('Effort grant','max');h.confirmQueue.push(false);await h.run('configure');assert.equal(j(await h.execute({action:'effort'})).enabled,false);h.queue.push('Effort grant','max');h.confirmQueue.push(true);await h.run('configure');assert.equal(j(await h.execute({action:'effort'})).enabled,true);});
 test('session configure shows what each value does',async t=>{const h=await host(t,{ui:true});h.queue.push('Prompt style',o=>o.find(x=>x.startsWith('raw — ')));await h.run('configure');const pick=h.dialogs.at(-1);assert.match(pick.title,/^Prompt style — How Freehand changes OMP's system prompt/);assert(pick.options.includes('minimal — One tactics paragraph replaced'));assert(pick.options.includes('descriptive — Short runtime description replaces the prompt'));assert.match(await h.run('status'),/prompt=raw/);h.queue.push('Context editing',o=>o.find(x=>x.startsWith('pause — ')));await h.run('configure');assert(h.dialogs.at(-1).options.includes('resume — Apply saved edits'));assert.match(await h.run('status'),/overlay=paused/);});
 test('context explorer browse and confirmed exact restoration',async t=>{const h=await host(t,{ui:true});h.observe();await h.execute({action:'shorten',id:'a',summary:'summary'});h.observe();h.queue.push('Group by batch',0,0);await h.run('explore');assert.match(h.notifications.at(-1).x,/Recorded original/);h.queue.push('Restore saved overlay',0);h.confirmQueue.push(false);await h.run('explore');assert.equal(readEdits(h.branch).size,1);h.queue.push('Restore saved overlay',0);h.confirmQueue.push(true);await h.run('explore');assert.equal(readEdits(h.branch).size,0);});
@@ -177,7 +185,7 @@ test('statusbar sanitizes control characters and user-specific model grant',()=>
 test('native settings status is read-only and avoids unverified deep-link methods',async t=>{const h=await host(t,{ui:true,native:true,config:{preset:'balanced'}});let called=0;h.ctx.ui.openPluginSettings=async()=>{called++;throw Error('unverified API')};const st=j(await h.run('settings status'));assert.equal(st.settings.preferences.preset,'balanced');assert.equal(st.live.prompt,'minimal');assert.match(await h.run('status'),/prompt=minimal/);assert.equal(called,0);assert.equal(h.dialogs.length,0);assert.equal(h.writes.length,0);assert.equal(h.settingsReads,1);});
 test('profile save refuses unavailable scope instead of global fallback',async t=>{const h=await host(t,{noScope:true});assert.match(await h.run('profile save'),/refusing to write/);assert(!fs.existsSync(h.profilePath));});
 test('native ledger unknown and recursive missing usage not treated as zero',()=>{assert.equal(resourceLedger({sessionManager:{}}).status,'unavailable');assert.equal(usageFrom([msg('a','assistant',[],{usage:{input:0,output:0}})]).reportedCostUSD,null);assert.equal(treeResources({agent:{kind:'main'},sessionManager:{}}).status,'unavailable');});
-test('standalone module loads and behaves like plugin core with native disabled',async t=>{const standalone=(await import('../dist/omp-freehand-v40.ts')).default;const a=await host(t,{factory:standalone,saved:legacy}),b=await host(t,{saved:legacy});assert.deepEqual(a.selection,b.selection);assert.deepEqual(await a.prep(['base']),await b.prep(['base']));assert.deepEqual(j(await a.execute({action:'help'})),j(await b.execute({action:'help'})));});
+test('standalone bundle and core both leave an unassigned native inherit session on stock OMP',async t=>{const standalone=(await import('../dist/omp-freehand-v40.ts')).default;for(const factory of [standalone,freehand]){const h=await host(t,{factory,native:true,config:{preset:'inherit'}});assert.equal(h.tools.freehand_context,undefined);assert.equal(h.sets,0);assert.deepEqual(await h.prep(['base']),undefined);assert.match(await h.run('status'),/stock OMP for this session/);}});
 test('plugin entrypoint src/index.ts wires native settings mode',async t=>{const events={},tools={},commands={};let active=['read','bash'];const pi={zod:z,on:(n,f)=>events[n]=f,registerTool:d=>tools[d.name]=d,registerCommand:(n,d)=>commands[n]=d,getActiveTools:()=>active.slice(),getAllTools:()=>active.map(name=>({name})),setActiveTools:async a=>{active=a.slice()},getThinkingLevel:()=>'high',setThinkingLevel:()=>{},appendEntry:async()=>{}};plugin(pi);assert.equal(typeof events.session_start,'function');assert.equal(typeof commands.freehand?.handler,'function');});
 test('adaptive telemetry and pressureThreshold validation and effectiveUi',()=>{const ok=validateNativePreferences({telemetry:'adaptive',pressureThreshold:75});assert.equal(ok.status,'native');assert.deepEqual(ok.ignored,[]);assert.equal(effectiveUi(ok.preferences).adaptiveTelemetry,true);assert.equal(effectiveUi(ok.preferences).uiTelemetry,false);assert.equal(effectiveUi(ok.preferences).pressureThreshold,75);assert.equal(mergePreferences(legacy,false,ok.preferences).autoTelemetry,false);assert.equal(validateNativePreferences({pressureThreshold:0}).ignored.length,0);assert.equal(validateNativePreferences({pressureThreshold:95}).ignored.length,0);assert.deepEqual(validateNativePreferences({pressureThreshold:-1}).ignored,['pressureThreshold']);assert.deepEqual(validateNativePreferences({pressureThreshold:96}).ignored,['pressureThreshold']);});
 test('headless RPC safety without ctx.ui or waitForIdle and Tern agent_view_changed',async t=>{const h=await host(t,{ui:true});const cap=compatibility(h.pi,h.ctx);assert.equal(cap.notify,true);assert.equal(cap.waitForIdle,true);assert.equal(cap.agentViewEvents,true);h.events.agent_view_changed({agentId:'sub-1'},h.ctx);assert.equal(h.status.at(-1).v,undefined);h.events.agent_view_changed({},h.ctx);assert.match(h.status.at(-1).v,/^FH:/);const bareCtx={...h.ctx,hasUI:false,ui:undefined,waitForIdle:undefined};assert.doesNotThrow(()=>notifyUI(bareCtx,'ok','info'));await assert.doesNotReject(async()=>{await h.commands.freehand.handler('status',bareCtx);await h.commands.freehand.handler('telemetry adaptive',bareCtx);await h.commands.freehand.handler('perf',bareCtx);await h.events.turn_end({message:{role:'assistant',usage:usage()}},bareCtx);});});
@@ -330,18 +338,19 @@ test('cold-only cleanup episode counts once at low pressure and compaction does 
   assert.equal(p.usageSummary.cleanupOpportunityOpen, true);
 });
 test('settings editor accepts confirmation, writes one exact value, and reloads before status', async t => {
-  const h = await host(t, {ui:true, form:false, native:true, config:{preset:'inherit'}});
+  const h = await host(t, {ui:true, form:false, native:true, config:{preset:'native'}});
   assert.equal(h.settingsReads, 1);
   assert.match(await h.run('status'), /prompt=normal/);
-  h.queue.push(options => options.find(option => option.startsWith('preset · ')), options => options.find(option => option.startsWith('balanced — ')));
+  h.queue.push(options => options.find(option => option.startsWith('All settings')), options => options.find(option => option.startsWith('Preset · ')), options => options.find(option => option.startsWith('balanced — ')));
   h.confirmQueue.push(true);
-  const message = await h.run('settings');
-  assert.equal(h.dialogs[0].title, 'Freehand plugin settings');
-  assert(h.dialogs[0].options.includes('preset · inherit'));
-  assert.match(h.dialogs[1].title, /^Freehand · Preset — A bundle of the settings below/);
-  assert(h.dialogs[1].options.includes('stock — Freehand stays out completely'));
-  assert(h.dialogs[1].options.includes('balanced — Slightly shorter prompt, periodic pulse'));
-  assert.equal(h.dialogs[2].title, 'Save Freehand plugin setting');
+  const message = await h.run('settings advanced');
+  assert.equal(h.dialogs[0].title, 'Freehand · Edit saved features');
+  assert.equal(h.dialogs[1].title, 'Freehand · All settings');
+  assert(h.dialogs[1].options.includes('Preset · Native'));
+  assert.match(h.dialogs[2].title, /^Freehand · Preset — The global Preset is built-in only/);
+  assert(h.dialogs[2].options.some(option=>option.startsWith('stock —')));
+  assert(h.dialogs[2].options.some(option=>option.startsWith('balanced —')));
+  assert.equal(h.dialogs[3].title, 'Save Freehand plugin setting');
   assert.deepEqual(h.writes, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
   assert.equal(h.config.preset, 'balanced');
   assert.equal(h.settingsReads, 3);
@@ -354,35 +363,68 @@ test('settings editor accepts confirmation, writes one exact value, and reloads 
 });
 
 test('settings editor decline writes nothing and keeps live and cached settings', async t => {
-  const h = await host(t, {ui:true, form:false, native:true, config:{preset:'inherit'}});
-  h.queue.push(options => options.find(option => option.startsWith('promptMode · ')), options => options.find(option => option.startsWith('raw — ')));
+  const h = await host(t, {ui:true, form:false, native:true, config:{preset:'native'}});
+  h.queue.push(options => options.find(option => option.startsWith('All settings')), options => options.find(option => option.startsWith('Prompt style · ')), options => options.find(option => option.startsWith('raw — ')));
   h.confirmQueue.push(false);
-  await h.run('settings');
+  await h.run('settings advanced');
   assert.equal(h.writes.length, 0);
-  assert.deepEqual(h.config, {preset:'inherit'});
+  assert.deepEqual(h.config, {preset:'native'});
   assert.equal(h.settingsReads, 2);
-  assert.equal(h.dialogs[2].title, 'Save Freehand plugin setting');
+  assert.equal(h.dialogs[3].title, 'Save Freehand plugin setting');
   assert.match(await h.run('status'), /prompt=normal/);
   assert.equal(j(await h.run('settings status')).live.prompt, 'normal');
 });
 
 test('settings writer failure warns and never applies or reloads', async t => {
   const attempts = [];
-  const h = await host(t, {ui:true, form:false, native:true, config:{preset:'inherit'}, writeSetting:async (name,cwd,key,value) => {
+  const h = await host(t, {ui:true, form:false, native:true, config:{preset:'native'}, writeSetting:async (name,cwd,key,value) => {
     attempts.push({name,cwd,key,value});
     throw new Error('disk full');
   }});
-  h.queue.push(options => options.find(option => option.startsWith('preset · ')), options => options.find(option => option.startsWith('balanced — ')));
+  h.queue.push(options => options.find(option => option.startsWith('All settings')), options => options.find(option => option.startsWith('Preset · ')), options => options.find(option => option.startsWith('balanced — ')));
   h.confirmQueue.push(true);
-  const message = await h.run('settings');
+  const message = await h.run('settings advanced');
   assert.deepEqual(attempts, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
   assert.equal(h.writes.length, 0);
-  assert.equal(h.config.preset, 'inherit');
+  assert.equal(h.config.preset, 'native');
   assert.equal(h.settingsReads, 2);
   assert.match(message, /could not save preset/i);
   assert.match(message, /disk full/);
   assert.match(await h.run('status'), /prompt=normal/);
-  assert.equal(j(await h.run('settings status')).settings.preferences.preset, 'inherit');
+  assert.equal(j(await h.run('settings status')).settings.preferences.preset, 'native');
+});
+
+test('guided setup previews a goal and trials it only after confirmation, with saved settings untouched', async t => {
+  const config={preset:'freehand',promptMode:'freehand',toolProfile:'hybrid'};
+  const h=await host(t,{native:true,ui:true,config});
+  const explanation=await h.run('explain');
+  assert.match(explanation,/global/i);
+  assert.match(explanation,/hybrid/i);
+  assert.match(explanation,/prompt/i);
+  const pickShell=options=>options.find(option=>/freehand/i.test(option)&&/shell|bash/i.test(option));
+  h.queue.push(pickShell);
+  h.confirmQueue.push(false);
+  await h.run('guide');
+  assert.match(await h.run('status'),/presetSource=global; prompt=freehand/);
+  h.queue.push(options=>options.find(option=>option.startsWith('Try a preset for this session')),pickShell);
+  h.confirmQueue.push(true);
+  await h.run('settings');
+  assert.match(await h.run('status'),/presetSource=session; prompt=descriptive/);
+  assert.deepEqual(h.selection,['bash','task']);
+  assert.deepEqual(h.writes,[]);
+  assert.deepEqual(h.config,config);
+  await h.run('preset auto');
+  assert.match(await h.run('status'),/presetSource=global; prompt=freehand/);
+});
+
+test('headless explanation reports stock without opening UI or changing tools', async t => {
+  const h=await host(t,{native:true,config:{preset:'stock'}});
+  const original=h.selection.slice();
+  assert.match(await h.run('explain'),/stock/i);
+  await h.run('guide');
+  assert.equal(h.dialogs.length,0);
+  assert.deepEqual(h.selection,original);
+  assert.deepEqual(h.writes,[]);
 });
 
 test('headless settings falls back to read-only diagnostics', async t => {
@@ -391,7 +433,7 @@ test('headless settings falls back to read-only diagnostics', async t => {
   assert.equal(snapshot.settings.preferences.promptMode, 'raw');
   assert.equal(snapshot.live.prompt, 'raw');
   assert.equal(snapshot.live.interval, 3);
-  assert.match(snapshot.note, /interactive OMP/);
+  assert.match(snapshot.note, /\/freehand opens the settings workspace.*\/freehand explain shows the active settings/);
   assert.equal(h.dialogs.length, 0);
   assert.equal(h.writes.length, 0);
   assert.equal(h.settingsReads, 1);
@@ -401,9 +443,9 @@ test('numeric settings accept integer boundaries through native input', async t 
   const h = await host(t, {ui:true, form:false, native:true, config:{telemetryInterval:8, pressureThreshold:60}});
   const picks = [['telemetryInterval','1'], ['telemetryInterval','128'], ['pressureThreshold','0'], ['pressureThreshold','95']];
   for (const [field, value] of picks) {
-    h.queue.push(options => options.find(option => option.startsWith(`${field} · `)), value);
+    h.queue.push(options => options.find(option => option.startsWith('All settings')), options => options.find(option => option.startsWith(({telemetryInterval:'Pulse interval',pressureThreshold:'Pressure threshold'})[field] + ' · ')), value);
     h.confirmQueue.push(true);
-    await h.run('settings');
+    await h.run('settings advanced');
   }
   assert.deepEqual(h.writes.map(write => [write.key, write.value]), picks.map(([key,value]) => [key, Number(value)]));
   assert.equal(h.config.telemetryInterval, 128);
@@ -417,8 +459,8 @@ test('numeric settings reject non-integer and out-of-range input without writing
   const h = await host(t, {ui:true, form:false, native:true, config:{telemetryInterval:8, pressureThreshold:60}});
   const rejected = [['telemetryInterval','0'], ['telemetryInterval','129'], ['telemetryInterval','2.5'], ['pressureThreshold','-1'], ['pressureThreshold','96'], ['pressureThreshold','2.5'], ['telemetryInterval','abc']];
   for (const [field, value] of rejected) {
-    h.queue.push(options => options.find(option => option.startsWith(`${field} · `)), value);
-    await h.run('settings');
+    h.queue.push(options => options.find(option => option.startsWith('All settings')), options => options.find(option => option.startsWith(({telemetryInterval:'Pulse interval',pressureThreshold:'Pressure threshold'})[field] + ' · ')), value);
+    await h.run('settings advanced');
   }
   assert.equal(h.writes.length, 0);
   assert.deepEqual(h.config, {telemetryInterval:8, pressureThreshold:60});
@@ -441,37 +483,39 @@ test('writeNativeSetting rejects invalid enum and unknown key before the injecte
 
 test('settings apply warns when reread value is masked by a project override', async t => {
   const writes = [];
-  const h = await host(t, {ui:true, form:false, native:true, config:{preset:'inherit'}, writeSetting:async (name,cwd,key,value) => {
+  const h = await host(t, {ui:true, form:false, native:true, config:{preset:'native'}, writeSetting:async (name,cwd,key,value) => {
     writes.push({name,cwd,key,value});
   }});
-  h.queue.push(options => options.find(option => option.startsWith('preset · ')), options => options.find(option => option.startsWith('balanced — ')));
+  h.queue.push(options => options.find(option => option.startsWith('All settings')), options => options.find(option => option.startsWith('Preset · ')), options => options.find(option => option.startsWith('balanced — ')));
   h.confirmQueue.push(true);
-  const message = await h.run('settings');
+  const message = await h.run('settings advanced');
   assert.deepEqual(writes, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
   assert.match(message, /Saved preset = balanced/);
-  assert.match(message, /Effective preset is still inherit; check project overrides/);
+  assert.match(message, /Effective preset is still native; check project overrides/);
   assert.equal(h.settingsReads, 3);
   assert.match(await h.run('status'), /prompt=normal/);
 });
 
 test('native settings form lists every schema field, current values, and all preset choices', async t => {
-  const config = {preset:'inherit', telemetry:'ui', telemetryInterval:3, statusIndicator:false, discovery:'discoverable'};
+  const config = {preset:'native', telemetry:'ui', telemetryInterval:3, statusIndicator:false, discovery:'discoverable'};
   const h = await host(t, {ui:true, native:true, config});
   h.formQueue.push(() => undefined);
+  h.queue.push(options => options.find(option => option.startsWith('Advanced —')),options=>options.find(option=>option.startsWith('All settings')));
   await h.run('settings');
   assert.equal(h.forms.length, 1);
   assertNativeForm(h.forms[0].html, config);
   assert.equal(h.writes.length, 0);
   assert.equal(h.confirmQueue.length, 0);
   assert.equal(h.settingsReads, 2);
-  assert.equal(h.dialogs.length, 0);
+  assert.equal(h.dialogs.length, 2);
 });
 
 test('native settings form saves one changed field after one exact confirmation', async t => {
   const h = await host(t, {ui:true, native:true, config:{preset:'inherit'}});
   h.formQueue.push({data:{preset:'balanced'}});
   h.confirmQueue.push(true);
-  const message = await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  const message = await h.run('settings advanced');
   assert.equal(h.forms.length, 1);
   assert.deepEqual(h.writes, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
   assert.equal(h.config.preset, 'balanced');
@@ -487,29 +531,46 @@ test('native settings form saves one changed field after one exact confirmation'
 test('native settings form cancellation and unchanged submissions write nothing', async t => {
   const h = await host(t, {ui:true, native:true, config:{preset:'inherit', telemetryInterval:8}});
   h.formQueue.push(undefined);
-  await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  await h.run('settings advanced');
   h.formQueue.push({data:{preset:'balanced'}, timedOut:true});
-  await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  await h.run('settings advanced');
   h.formQueue.push({data:{preset:'inherit', telemetryInterval:8}});
-  await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  await h.run('settings advanced');
   assert.equal(h.forms.length, 3);
   assert.equal(h.writes.length, 0);
-  assert.equal(h.dialogs.length, 0);
+  assert.equal(h.dialogs.length, 3);
   assert.equal(h.confirmQueue.length, 0);
   assert.equal(h.settingsReads, 4);
   assert.deepEqual(h.config, {preset:'inherit', telemetryInterval:8});
   assert.match(await h.run('status'), /prompt=normal/);
 });
 
+test('a section form treats blank number inputs as unchanged and saves the edited field', async t => {
+  const h = await host(t, {ui:true, native:true, config:{telemetryInterval:12}});
+  h.formQueue.push({data:{telemetry:'ui', telemetryInterval:'', pressureThreshold:'  '}});
+  h.confirmQueue.push(true);
+  h.queue.push(options => options.find(option => option.startsWith('Telemetry & display')));
+  await h.run('settings advanced');
+  assert.deepEqual(h.writes.map(({key,value}) => [key, value]), [['telemetry', 'ui']]);
+  assert.equal(h.config.telemetryInterval, 12);
+  assert.doesNotMatch(h.forms[0].html, /name="preset"/);
+  assert.match(h.forms[0].html, /name="telemetryInterval"/);
+});
+
 test('native settings form rejects every change when one companion field is invalid', async t => {
   const h = await host(t, {ui:true, native:true, config:{preset:'inherit', telemetryInterval:8}});
   h.formQueue.push({data:{preset:'balanced', telemetryInterval:129}});
-  const message = await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  const message = await h.run('settings advanced');
   h.formQueue.push({data:{preset:'bogus', telemetryInterval:3}});
-  await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  await h.run('settings advanced');
   assert.equal(h.forms.length, 2);
   assert.equal(h.writes.length, 0);
-  assert.equal(h.dialogs.length, 0);
+  assert.equal(h.dialogs.length, 2);
   assert.equal(h.settingsReads, 3);
   assert.deepEqual(h.config, {preset:'inherit', telemetryInterval:8});
   assert.match(await h.run('status'), /prompt=normal/);
@@ -519,7 +580,8 @@ test('native settings form saves multiple valid values in schema order and reloa
   const h = await host(t, {ui:true, native:true, config:{preset:'inherit', telemetryInterval:8}});
   h.formQueue.push({data:{telemetryInterval:3, telemetry:'ui', preset:'balanced'}});
   h.confirmQueue.push(true);
-  const message = await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  const message = await h.run('settings advanced');
   assert.deepEqual(h.writes.map(({key,value}) => [key, value]), [['preset', 'balanced'], ['telemetry', 'ui'], ['telemetryInterval', 3]]);
   assert.equal(h.config.preset, 'balanced');
   assert.equal(h.config.telemetry, 'ui');
@@ -543,7 +605,8 @@ test('native settings confirmation keeps non-default previous values exact', asy
   const h = await host(t, {ui:true, native:true, config:{preset:'balanced', telemetry:'manual', telemetryInterval:12}});
   h.formQueue.push({data:{preset:'inherit', telemetry:'inherit', telemetryInterval:8}});
   h.confirmQueue.push(true);
-  await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  await h.run('settings advanced');
   const confirms = h.dialogs.filter(dialog => dialog.title.startsWith('Save Freehand plugin setting'));
   assert.equal(confirms.length, 1);
   assert.equal(confirms[0].title, 'Save Freehand plugin settings');
@@ -555,6 +618,7 @@ test('native settings confirmation keeps non-default previous values exact', asy
     DETAIL('telemetry','inherit'),
     'Pulse interval: 12 → 8',
     DETAIL('telemetryInterval',8),
+    'Pulse interval = 8 is saved, but applies only when Telemetry is Auto, UI only, or Meter.',
     'Reloading replaces session-only Freehand changes; discovery changes require restart.'
   ]);
   assert.deepEqual(h.writes.map(({key,value}) => [key, value]), [['preset', 'inherit'], ['telemetry', 'inherit'], ['telemetryInterval', 8]]);
@@ -568,7 +632,8 @@ test('native settings form reports first writer failure without reload or succes
   }});
   h.formQueue.push({data:{preset:'balanced', telemetryInterval:3}});
   h.confirmQueue.push(true);
-  const message = await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  const message = await h.run('settings advanced');
   assert.deepEqual(attempts, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
   assert.equal(h.writes.length, 0);
   assert.equal(h.settingsReads, 2);
@@ -588,7 +653,8 @@ test('native settings form reports later writer failure, stops, and reloads save
   }});
   h.formQueue.push({data:{telemetryInterval:3, telemetry:'ui', preset:'balanced'}});
   h.confirmQueue.push(true);
-  const message = await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  const message = await h.run('settings advanced');
   assert.deepEqual(attempts.map(({key,value}) => [key, value]), [['preset', 'balanced'], ['telemetry', 'ui']]);
   assert.equal(h.settingsReads, 3);
   assert.equal(h.config.preset, 'balanced');
@@ -603,19 +669,20 @@ test('native settings form reports later writer failure, stops, and reloads save
 
 test('native settings form reports a project override after saving and reloading', async t => {
   const writes = [];
-  const h = await host(t, {ui:true, native:true, config:{preset:'inherit'}, writeSetting:async (name,cwd,key,value) => {
+  const h = await host(t, {ui:true, native:true, config:{preset:'native'}, writeSetting:async (name,cwd,key,value) => {
     writes.push({name,cwd,key,value});
   }});
   h.formQueue.push({data:{preset:'balanced'}});
   h.confirmQueue.push(true);
-  const message = await h.run('settings');
+  h.queue.push(options => options.find(option => option.startsWith('All settings')));
+  const message = await h.run('settings advanced');
   assert.deepEqual(writes, [{name:'omp-freehand', cwd:h.dir, key:'preset', value:'balanced'}]);
   assert.equal(h.settingsReads, 3);
   assert.match(message, /Saved preset = balanced/);
-  assert.match(message, /Effective preset is still inherit; check project overrides/);
+  assert.match(message, /Effective preset is still native; check project overrides/);
   assert.match(await h.run('status'), /prompt=normal/);
 });
-test('freehand preset: exact-model binding gives bash-only file access; other models stay stock',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'},saved:{...legacy,onlyModel:'test/model'}});assert.deepEqual(h.selection,['bash']);const prompt=await h.prep();assert(!prompt.systemPrompt.some(b=>/Freehand is optional/.test(b)));h.ctx.model={...model,id:'other'};assert.equal(await h.prep(),undefined);assert(h.selection.includes('read'));assert(!h.selection.includes('freehand_context'));});
+test('freehand preset: exact-model binding gives shell-first file access; other models stay stock',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'},saved:{...legacy,onlyModel:'test/model'}});assert.deepEqual(h.selection,['bash','task']);const prompt=await h.prep();assert(!prompt.systemPrompt.some(b=>/Freehand is optional/.test(b)));h.ctx.model={...model,id:'other'};assert.equal(await h.prep(),undefined);assert(h.selection.includes('read'));assert(!h.selection.includes('freehand_context'));});
 test('transcript file: shorten and group omission are adopted, journaled and projected',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'}});await h.prep();const status=JSON.parse(await h.run('transcript'));assert(status.path&&fs.existsSync(status.path));const doc=JSON.parse(fs.readFileSync(status.path,'utf8'));const a=doc.entries.find(e=>e.id==='a');a.text='summary of A';const cGroup=doc.entries.find(e=>e.id==='c').group;doc.entries=doc.entries.filter(e=>e.group!==cGroup);fs.writeFileSync(status.path,JSON.stringify(doc));await h.turn();const msgs=h.observe().messages;const ra=msgs.find(m=>m.toolCallId==='a');assert.match(ra.content[0].text,/summary of A/);assert(!msgs.some(m=>m.toolCallId==='c'));assert(!msgs.some(m=>m.role==='assistant'&&m.content.some(b=>b.type==='toolCall'&&b.id==='c')));assert(msgs.some(m=>m.toolCallId==='b'));const again=JSON.parse(fs.readFileSync(status.path,'utf8'));assert(!again.entries.some(e=>e.id==='c'));});
 test('transcript file: invalid edit is rejected whole and reported by the meter',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'}});await h.prep();const {path:p}=JSON.parse(await h.run('transcript'));const doc=JSON.parse(fs.readFileSync(p,'utf8'));doc.entries.find(e=>e.id==='a').id='fabricated';fs.writeFileSync(p,JSON.stringify(doc));const before=h.branch.length;h.events.turn_start({turnIndex:9},h.ctx);const r=await h.toolResult({toolName:'write'});assert.ok(r&&/^\[harness\] .*transcript edit rejected/.test(r.additionalContext));assert.equal(h.branch.length,before);await h.events.turn_end({turnIndex:9,message:{role:'assistant',usage:usage()},toolResults:[h.branch.find(e=>e.id==='r3').message]},h.ctx);assert.equal(h.branch.length,before);assert.equal(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='fabricated'),undefined);});
 test('meter: one neutral line per turn via tool_result additionalContext; cues off removes policy',async t=>{const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:3}});assert(h.selection.includes('freehand_context'));const p=await h.prep();assert(!p.systemPrompt.some(b=>/Freehand is optional/.test(b)));const end=i=>h.events.turn_end({turnIndex:i,message:{role:'assistant',content:[{type:'toolCall',id:'c'+i,name:'bash',arguments:{}}],usage:usage()},toolResults:[]},h.ctx);h.events.turn_start({turnIndex:1},h.ctx);const r1=await h.toolResult();const r2=await h.toolResult({toolName:'bash'});assert.ok(r1&&r1.additionalContext);assert.match(r1.additionalContext,/^\[harness\] turn 1 \| context /);assert.doesNotMatch(r1.additionalContext,/freehand_context|drop|shorten|no action/);assert.equal(r2.additionalContext,r1.additionalContext);await end(1);h.events.turn_start({turnIndex:2},h.ctx);assert.equal(await h.toolResult(),undefined);await end(2);h.events.turn_start({turnIndex:3},h.ctx);assert.equal(await h.toolResult(),undefined);await end(3);h.events.turn_start({turnIndex:4},h.ctx);const r4=await h.toolResult();assert.match(r4.additionalContext,/^\[harness\] turn 4 \| context /);});
@@ -751,12 +818,12 @@ test('transcript file: a rejection-like provider error reverts the adoption exac
   target.text='summary of A';
   fs.writeFileSync(p,JSON.stringify(doc));
   await h.prep();
-  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,1,'adoption journaled');
+  assert.equal(transactionCommits(h).length,1,'adoption journaled');
   assert.match(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text,/summary of A/);
   await h.events.turn_end({turnIndex:10,message:{role:'assistant',stopReason:'error',errorMessage:'400 Bad Request: invalid request: messages with role tool must be followed by tool_calls',usage:usage()},toolResults:[]},h.ctx);
-  const batches=h.branch.filter(e=>e.customType===BATCH_ENTRY);
-  assert.equal(batches.length,2,'one adoption plus one exact inverse');
-  assert.deepEqual(batches[1].data.edits,[{id:'a',replacement:null}]);
+  const rollbacks=transactionRollbacks(h);
+  assert.equal(rollbacks.length,1,'one exact inverse');
+  assert.deepEqual(rollbacks[0].data.revert,[{entryType:BATCH_ENTRY,payload:{edits:[{id:'a',replacement:null}]}}]);
   assert.equal(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text,original,'file restored');
   h.events.turn_start({turnIndex:11},h.ctx);
   const meter=await h.toolResult({toolName:'write'});
@@ -790,16 +857,16 @@ test('transcript file: cache-aware timing defers a warm-cache break, leaves the 
   const doc=JSON.parse(fs.readFileSync(p,'utf8'));
   doc.entries.find(e=>e.id==='a').text='summary of A';
   fs.writeFileSync(p,JSON.stringify(doc));
-  const before=h.branch.filter(e=>e.customType===BATCH_ENTRY).length;
+  const before=transactionCommits(h).length;
   await h.prep();
-  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,before,'warm cache defers');
+  assert.equal(transactionCommits(h).length,before,'warm cache defers');
   assert.match(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text,/summary of A/,'model content untouched');
   h.events.turn_start({turnIndex:5},h.ctx);
   const meter=await h.toolResult({toolName:'write'});
   assert.match(meter.additionalContext,/transcript edit deferred \(cache, ~\d+ calls to break even\)/);
   h.ctx.model={...model,id:'other'};
   await h.prep();
-  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,before+1,'cold cache applies');
+  assert.equal(transactionCommits(h).length,before+1,'cold cache applies');
   const applied=JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text;
   assert.match(applied,/^\[FH a; recall\]\nsummary of A$/);
 });
@@ -812,7 +879,7 @@ test('transcript file: cache-aware timing applies a warm-cache edit inside the l
   doc.entries.find(e=>e.id==='c').text='summary of C';
   fs.writeFileSync(p,JSON.stringify(doc));
   await h.prep();
-  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,1);
+  assert.equal(transactionCommits(h).length,1);
   assert.match(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='c').text,/^\[FH c; recall\]\nsummary of C$/);
 });
 
@@ -825,6 +892,427 @@ test('transcript file: immediate timing applies the same warm-cache edit',async 
   doc.entries.find(e=>e.id==='a').text='summary of A';
   fs.writeFileSync(p,JSON.stringify(doc));
   await h.prep();
-  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,1);
+  assert.equal(transactionCommits(h).length,1);
   assert.match(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='a').text,/^\[FH a; recall\]\nsummary of A$/);
+});
+
+// ---- Preset manager (Settings › Manage presets, /freehand presets)
+const pickStart = prefix => options => options.find(option => option.startsWith(prefix));
+
+test('preset manager rename retargets every rule that names the preset, in a valid order', async t => {
+  const h = await host(t, {ui:true, native:true, config:{customPresets:'fh=freehand+compaction:native;x=hybrid', agents:'main=fh,task', models:'*opus*=fh,*gpt*=x'}});
+  h.queue.push(pickStart('fh · yours'), 'Rename', 'shell');
+  h.confirmQueue.push(true);
+  await h.run('presets');
+  assert.deepEqual(h.writes.map(({key,value}) => [key, value]), [
+    ['customPresets', 'fh=freehand+compaction:native;shell=freehand+compaction:native;x=hybrid'],
+    ['agents', 'main=shell,task'],
+    ['models', '*opus*=shell,*gpt*=x'],
+    ['customPresets', 'shell=freehand+compaction:native;x=hybrid'],
+  ]);
+  for (let i = 1; i <= h.writes.length; i++) {
+    const state = Object.fromEntries(h.writes.slice(0, i).map(({key,value}) => [key, value]));
+    assert.equal(validateNativePreferences({customPresets:'fh=freehand+compaction:native;x=hybrid', agents:'main=fh,task', models:'*opus*=fh,*gpt*=x', ...state}).ignored.length, 0, `step ${i} leaves valid settings`);
+  }
+});
+
+test('preset manager refuses to delete a preset that rules still use, and deletes an unused one', async t => {
+  const h = await host(t, {ui:true, native:true, config:{customPresets:'fh=freehand+compaction:native;spare=hybrid', models:'*opus*=fh'}});
+  h.queue.push(pickStart('fh · yours'), 'Delete');
+  await h.run('presets');
+  assert.equal(h.writes.length, 0);
+  assert.ok(h.notifications.some(({x,type}) => type === 'warning' && /still used by Models rule \*opus\*=fh/.test(x)));
+  h.queue.push(pickStart('spare · yours'), 'Delete');
+  h.confirmQueue.push(true);
+  await h.run('presets');
+  assert.deepEqual(h.writes.map(({key,value}) => [key, value]), [['customPresets', 'fh=freehand+compaction:native']]);
+});
+
+
+
+
+test('the editor never offers toolProfile=off, but keeps an already saved off visible', async t => {
+  const h = await host(t, {ui:true, native:true, config:{}});
+  h.formQueue.push(() => undefined);
+  h.queue.push(options => options.find(option => option.startsWith('Tools & prompt')));
+  await h.run('settings advanced');
+  assert.doesNotMatch(h.forms[0].html, /<option value="off"[^>]*>Off — Older saved value/);
+  const saved = await host(t, {ui:true, native:true, config:{toolProfile:'off'}});
+  saved.formQueue.push(() => undefined);
+  saved.queue.push(options => options.find(option => option.startsWith('Tools & prompt')));
+  await saved.run('settings advanced');
+  assert.match(saved.forms[0].html, /<option value="off" selected>/);
+});
+
+test('edit timing also governs freehand_context edits: cache-aware holds a costly edit while the cache is warm', async t => {
+  const dropped = out => (out?.messages ?? []).find(m => m.toolCallId === 'a')?.content?.[0]?.text?.startsWith('[FH a;');
+  for (const timing of ['immediate', 'cache-aware']) {
+    const h = await host(t, {native:true, config:{editTiming:timing}});
+    h.branch.push(msg('u3', 'user', 'long follow-up ' + 'Z'.repeat(60000)));
+    h.observe();
+    await h.prep();
+    const reply = await h.execute({action:'drop', ids:['a']});
+    const out = await h.observe();
+    if (timing === 'immediate') {
+      assert.ok(dropped(out), 'immediate applies the drop at once');
+      assert.doesNotMatch(reply, /cache-aware/);
+    } else {
+      assert.ok(!dropped(out), 'cache-aware holds the drop while the cache is warm and the edit would not pay off');
+      assert.match(reply, /cache-aware/);
+      h.ctx.model = {...h.ctx.model, id:'other-model'};
+      assert.ok(dropped(await h.observe()), 'a cold cache (model switch) releases the held edit');
+    }
+  }
+});
+
+
+test('notes-backed OMP compaction keeps its baseline tools without affecting native delegation', async t => {
+  let notes = true;
+  const h = await host(t, {native:true, config:{preset:'freehand',compaction:'native'}, nativeAdapter:()=>({
+    async ompFlag(){return notes;}, async sync(){return {available:true,applied:[],cleared:[]};}, async clear(){return [];},
+    async resolveTranscript(ctx){return {path:path.join(ctx.cwd,'t.json'),location:'temp',address:'unused',root:null};},
+  })});
+  const needed=['context_notes','new_context','read','grep'];
+  assert.deepEqual(h.selection, ['bash','read','grep','task','context_notes','new_context']);
+  assert.ok(h.selection.includes('task'));
+  assert.equal(j(await h.run('compaction')).nativeContext.configured,true);
+  notes=false;
+  await h.prep();
+  assert.deepEqual(h.selection,['bash','task']);
+  notes=true;
+  await h.prep();
+  assert.ok(needed.every(t=>h.selection.includes(t)));
+  await h.run('tools custom bash');
+  assert.deepEqual(h.selection,['bash'], 'an explicit custom tool list is not widened');
+});
+
+test('memory visibility round-trips without losing the baseline in native tool access', async t => {
+  const h=await host(t,{native:true,config:{preset:'native', memoryMode:'lean'}});
+  assert.ok(!h.selection.includes('recall'));
+  await h.run('memory native');
+  assert.ok(h.selection.includes('recall'));
+  assert.ok(h.selection.includes('task'));
+});
+
+test('turning off cues does not turn off adaptive telemetry', async t => {
+  const h = await host(t, {native:true, config:{telemetry:'adaptive',cues:'off',pressureThreshold:50}});
+  h.branch.push({id:'r4',type:'message',message:result('huge','read','Z'.repeat(6000))});
+  h.observe();
+  h.ctx.getContextUsage = () => ({percent:80,tokens:8000,contextWindow:10000});
+  const {additionalContext}=await h.events.tool_result({toolName:'read'}, h.ctx);
+  assert.match(additionalContext,/^\[FH pulse\]/);
+  assert.doesNotMatch(additionalContext,/Review:|Candidates:/);
+});
+
+
+test('the shell-first preset preserves host session tools without retaining Bash-replaceable file tools', async t => {
+  const h=await host(t,{native:true,config:{preset:'freehand'},nativeTools:['bash','task','wait','yield','checkpoint','rewind','read','write','grep','edit']});
+  assert.deepEqual(h.selection,['bash','task','wait','yield','checkpoint','rewind']);
+  const status=j(await h.run('tools'));
+  assert.deepEqual(status.ompSessionTools,{coordination:['task','wait','yield'],investigation:['checkpoint','rewind'],context:[]});
+  const prompt=await h.prep();
+  assert.match(prompt.systemPrompt.join('\n'),/coordination \(task, wait, yield\); investigation checkpoints \(checkpoint, rewind\)/);
+  const noTask=await host(t,{native:true,config:{preset:'freehand'},nativeTools:['bash','wait','read','write']});
+  assert.deepEqual(noTask.selection,['bash','wait']);
+  assert.doesNotMatch((await noTask.prep()).systemPrompt.join('\n'),/coordination \(task|checkpoint, rewind/);
+});
+
+test('routing input keeps omitted text and clears only the rule explicitly set to none', async t => {
+  const config={preset:'native',agents:'main=raw,task=guided',models:'*model*=worker',customPresets:'worker=guided'};
+  const h=await host(t,{ui:true,native:true,config});
+  h.queue.push(pickStart('Presets & routing'));
+  h.formQueue.push({data:{agents:'',models:'none'}});
+  h.confirmQueue.push(true);
+  await h.run('settings advanced');
+  assert.deepEqual(h.writes.map(({key,value})=>[key,value]),[['models','']]);
+  assert.equal(h.config.agents,config.agents);
+  assert.equal(h.config.customPresets,config.customPresets);
+  const status=await h.run('status');
+  assert.match(status,/preset=raw;/);
+  assert.match(status,/presetSource=agent/);
+});
+test('settings RPC fallback exposes unified Presets, Models, and Roles routes', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'native',customPresets:'spare=guided'},host:{routingInventory:async()=>({models:['test/model'],roles:['smol'],roleModels:{smol:'test/model'}})}});
+  h.confirmQueue.push(true);
+  h.queue.push('Presets — built-in and saved combinations',pickStart('spare · yours'),'Use for this session');
+  await h.run('settings');
+  assert(h.dialogs[0].options.includes('Presets — built-in and saved combinations'));
+  const presetActions=h.dialogs.find(dialog=>dialog.title.startsWith('Freehand · Preset spare'));
+  assert.deepEqual(presetActions.options,['Use for this session','Rename','Delete']);
+  assert.equal(h.writes.length,0);
+  assert.match(await h.run('status'),/preset=spare;/);
+  h.queue.push('Targets — configure a Model or Role','Models — exact config for one model',options=>options.find(option=>option.startsWith('test/model')),undefined);
+  await h.run('settings');
+  const scopePicker=h.dialogs.find(dialog=>dialog.title==='Freehand · Configure');
+  assert.deepEqual(scopePicker?.options,['Roles — config for a model role','Models — exact config for one model']);
+  assert(h.dialogs.some(dialog=>dialog.options.includes('Models — exact config for one model')));
+  const modelPicker=h.dialogs.find(dialog=>dialog.title==='Freehand · Select model');
+  assert(modelPicker?.options.some(option=>option.startsWith('test/model')));
+  h.queue.push('Targets — configure a Model or Role','Roles — config for a model role',options=>options.find(option=>option.startsWith('smol')),undefined);
+  await h.run('settings');
+  assert(h.dialogs.some(dialog=>dialog.options.includes('Roles — config for a model role')));
+  const rolePicker=h.dialogs.find(dialog=>dialog.title==='Freehand · Select role');
+  assert(rolePicker?.options.some(option=>option.startsWith('smol')));
+});
+test('preset rename rejects reserved, duplicate, and malformed names without saving', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'native',customPresets:'fh=freehand;spare=guided'}});
+  h.queue.push(pickStart('spare · yours'),'Rename','freehand','fh','Bad Name!');
+  await h.run('presets');
+  assert.equal(h.writes.length,0);
+  const warnings=h.notifications.filter(({type})=>type==='warning').map(({x})=>x);
+  assert.equal(warnings.length,3);
+  assert.match(warnings[0],/built-in name/);
+  assert.match(warnings[1],/already exists/);
+  assert.match(warnings[2],/name/);
+});
+// ---- Native rows editor (ctx.ui.custom) driven like the TUI: factory(host, theme, keys, done).
+const EDITOR_KEYS={tab:'\t',backtab:'\x1b[Z',down:'\x1b[B',enter:'\r',esc:'\x1b'};
+function customEditor(){
+  const editor={component:undefined,options:undefined};
+  editor.ready=new Promise(resolve=>{editor.opened=resolve;});
+  editor.custom=(factory,options)=>{
+    editor.options=options;
+    return new Promise(resolve=>{
+      editor.component=factory({size:()=>({columns:100,rows:34}),requestRender:()=>{}},{fg:(_color,text)=>text,bold:text=>text},{},resolve);
+      editor.opened(editor.component);
+    });
+  };
+  editor.press=(...keys)=>{for(const key of keys)editor.component.handleInput(key);};
+  editor.frame=()=>editor.component.render(100);
+  return editor;
+}
+const editorOpened=(editor,run)=>Promise.race([editor.ready,run.then(()=>{throw new Error('the custom editor did not open');})]);
+const definitionOf=text=>parseCustomPresets(`working=${text}`).get('working');
+test('4-tab workspace loads a preset into Config, guards Esc, then saves only the selected model', async t => {
+  const editor=customEditor();
+  const targetConfigs=JSON.stringify({model:{'test/other':'balanced'},role:{}});
+  const config={preset:'native',customPresets:'portable=guided+compaction:last-resort',targetConfigs};
+  const h=await host(t,{ui:true,native:true,config,custom:editor.custom});
+  const run=h.run('');
+  await editorOpened(editor,run);
+  assert.ok(editor.frame().some(line=>line.includes('[1 Targets]')));
+  editor.press('m',EDITOR_KEYS.enter);
+  assert.ok(editor.frame().some(line=>line.includes('Selected: Model test/model')));
+  assert.ok(editor.frame().some(line=>line.includes('Active session:')));
+  assert.ok(editor.frame().some(line=>line.includes('[2 Presets]')));
+  editor.press('3');
+  assert.ok(editor.frame().some(line=>line.includes('[3 Config]')));
+  editor.press('2');
+  assert.ok(editor.frame().some(line=>line.includes('[2 Presets]')));
+  editor.press(EDITOR_KEYS.down,EDITOR_KEYS.enter);
+  assert.ok(editor.frame().some(line=>line.includes('[3 Config]')));
+  assert.ok(editor.frame().some(line=>line.includes('portable')));
+  assert.ok(editor.frame().some(line=>line.includes('[3 Config]')));
+  assert.ok(editor.frame().some(line=>line.includes('loaded portable')));
+  editor.press(EDITOR_KEYS.esc);
+  assert.ok(editor.frame().some(line=>line.includes('UNSAVED CHANGES')));
+  editor.press(EDITOR_KEYS.esc);
+  assert.ok(editor.frame().some(line=>line.includes('Based on guided')));
+  editor.press('s');
+  assert.ok(editor.frame().some(line=>line.includes('REVIEW')));
+  editor.press(EDITOR_KEYS.enter);
+  await run;
+  assert.equal(h.writes.length,1);
+  assert.equal(h.writes[0].key,'targetConfigs');
+  const saved=JSON.parse(h.config.targetConfigs);
+  assert.equal(saved.model['test/other'],'balanced');
+  assert.deepEqual(definitionOf(saved.model['test/model']),{base:'guided',overrides:{compaction:'last-resort'}});
+  assert.deepEqual(saved.role,{});
+  assert.equal(h.config.customPresets,config.customPresets);
+});
+
+test('workspace C saves a preset snapshot without assigning the target', async t => {
+  const editor=customEditor();
+  const h=await host(t,{ui:true,native:true,config:{preset:'native',customPresets:'spare=guided'},custom:editor.custom});
+  h.queue.push('portable-model');
+  h.confirmQueue.push(true);
+  const run=h.run('settings');
+  await editorOpened(editor,run);
+  editor.press('m',EDITOR_KEYS.enter,'3');
+  assert.ok(editor.frame().some(line=>line.includes('Selected: Model test/model')));
+  assert.ok(editor.frame().some(line=>line.includes('C Save as preset')));
+  editor.press('c');
+  await run;
+  assert.deepEqual(h.writes.map(({key})=>key),['customPresets']);
+  const library=parseCustomPresets(h.config.customPresets);
+  assert.equal(library.get('portable-model').base,'native');
+  assert.equal(library.get('spare').base,'guided');
+  assert.equal(h.config.targetConfigs,undefined);
+});
+
+test('transcript editor appends one atomic transaction, settles on evidence, and meter details stays user-only', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'freehand'}});
+  await h.prep();
+  const status=j(await h.run('transcript'));
+  const legacyBefore=h.branch.filter(e=>e.customType===BATCH_ENTRY).length;
+  let prefill='';
+  h.ctx.ui.editor=async(_title,text)=>{prefill=text;const doc=j(text);doc.entries.find(e=>e.id==='a').text='editor summary';return JSON.stringify(doc,null,2);};
+  h.confirmQueue.push(true);
+  const applied=await h.run('transcript edit');
+  assert.match(applied,/applied as one reversible transaction/);
+  assert.equal(transactionCommits(h).length,1);
+  assert.equal(h.branch.filter(e=>e.customType===BATCH_ENTRY).length,legacyBefore,'adoption is one transaction, not multi-entry');
+  assert.match(prefill,/"id": "a"/);
+  assert.match(readEdits(h.branch).get('a'),/^\[FH a; recall\]\neditor summary$/);
+  assert.match(fs.readFileSync(status.path,'utf8'),/editor summary/);
+  assert.equal(transactionEntries(h).some(e=>e.data?.kind==='settle'),false,'not settled before evidence');
+  await h.toolResult({toolName:'write'});
+  assert.equal(transactionEntries(h).some(e=>e.data?.kind==='settle'),true,'settled by a later tool result');
+  const insp=await h.execute({action:'meter'});
+  assert.doesNotMatch(insp,/childUsage|nativeLedger|overlay|latestRequest/,'model-facing meter has no details report');
+  const prompt=await h.prep();
+  assert(!prompt.systemPrompt.join('\n').includes('childUsage'),'prompt has no details report');
+  const details=j(await h.run('meter details'));
+  assert.equal(details.overlay.status,'measured');
+  assert(details.overlay.projection.delta<0);
+  assert.equal(details.overlay.afterRequestStatus,'pending');
+  h.branch.push({id:'a3',type:'message',message:{role:'assistant',provider:'test',model:'model',stopReason:'stop',timestamp:2,content:[text('later')],usage:usage()}});
+  const received=j(await h.run('meter details'));
+  assert.equal(received.overlay.afterRequestStatus,'received');
+  assert.equal(received.overlay.afterRequest.entryId,'a3');
+  assert.equal(received.estimate.tokens,1234);
+});
+
+test('transcript editor cancel, missing UI and validation leave no transaction', async t => {
+  const h=await host(t,{ui:true});
+  await h.prep();
+  h.ctx.ui.editor=async()=>undefined;
+  assert.match(await h.run('transcript edit'),/cancelled/);
+  assert.equal(transactionEntries(h).length,0);
+  delete h.ctx.ui.editor;
+  assert.match(await h.run('transcript edit'),/ctx\.ui\.editor/);
+  assert.equal(transactionEntries(h).length,0);
+  h.ctx.ui.editor=async(_title,text)=>text.replace('"id": "a"','"id": "forged"');
+  assert.match(await h.run('transcript edit'),/rejected/);
+  assert.equal(transactionEntries(h).length,0,'a stale or fabricated change is rejected whole');
+  h.ctx.ui.editor=async(_title,text)=>{const doc=j(text);doc.entries.find(e=>e.id==='a').text='short';return JSON.stringify(doc,null,2);};
+  const before=h.branch.length;
+  assert.match(await h.run('transcript edit'),/cancelled/);
+  assert.equal(h.branch.length,before,'declining the review writes nothing');
+});
+
+test('transcript range validates exact group ids and stages one transaction', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'freehand'}});
+  h.branch[1].message.content=h.branch[1].message.content.filter(block=>block.type!=='thinking');
+  h.branch.push(msg('u3','user','later request'));
+  await h.prep();
+  h.observe();
+  h.ctx.ui.editor=async()=> 'range summary';
+  assert.match(await h.run('transcript range turn:missing g:u1'),/not an exact group ID/);
+  assert.equal(transactionCommits(h).length,0);
+  h.confirmQueue.push(true);
+  assert.match(await h.run('transcript range g:u1 g:a1'),/applied as one reversible transaction/);
+  assert.equal(transactionCommits(h).length,1);
+  const projected=h.observe().messages;
+  assert(!projected.some(message=>message.toolCallId==='a'),'the whole group is omitted');
+  assert(projected.some(message=>message.role==='user'&&String(message.content).includes('range summary')),'the summary note is projected');
+});
+
+test('transcript range no-arg form lists groups, accepts exact ids and needs a summary', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'freehand'}});
+  h.branch[1].message.content=h.branch[1].message.content.filter(block=>block.type!=='thinking');
+  h.branch.push(msg('u3','user','later request'));
+  await h.prep();
+  h.observe();
+  h.ctx.ui.editor=async()=>undefined;
+  h.queue.push(options=>options.find(option=>option.startsWith('g:u1 ')),options=>options.find(option=>option.startsWith('g:a1 ')));
+  assert.match(await h.run('transcript range'),/no summary/);
+  assert.equal(transactionCommits(h).length,0);
+  h.ctx.ui.editor=async()=> 'interactive summary';
+  h.queue.push(options=>options.find(option=>option.startsWith('g:u1 ')),options=>options.find(option=>option.startsWith('g:a1 ')));
+  h.confirmQueue.push(true);
+  assert.match(await h.run('transcript range'),/applied as one reversible transaction/);
+  assert.equal(transactionCommits(h).length,1);
+});
+
+test('transcript rollback previews status and inverse and requires confirmation', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'freehand'}});
+  await h.prep();
+  h.ctx.ui.editor=async(_title,text)=>{const doc=j(text);doc.entries.find(e=>e.id==='a').text='rollback me';return JSON.stringify(doc,null,2);};
+  h.confirmQueue.push(true);
+  await h.run('transcript edit');
+  assert.equal(transactionCommits(h).length,1);
+  h.confirmQueue.push(false);
+  assert.match(await h.run('transcript rollback'),/cancelled/);
+  assert.equal(transactionRollbacks(h).length,0);
+  h.confirmQueue.push(true);
+  assert.match(await h.run('transcript rollback'),/rolled back exactly/);
+  assert.equal(transactionRollbacks(h).length,1);
+  assert.equal(readEdits(h.branch).has('a'),false);
+  const preview=h.dialogs.find(dialog=>dialog.title==='Roll back transcript transaction');
+  assert.match(preview.message,/Status: pending/);
+  assert.match(preview.message,/Recorded inverse:/);
+  assert.match(preview.message,/"replacement": null/);
+});
+
+test('resume reports an unproven transaction for review and never rolls it back automatically', async t => {
+  const h=await host(t,{defer:true,ui:true});
+  const tx=stageTranscriptTransaction('root',{
+    journal:[{entryType:BATCH_ENTRY,payload:{edits:[{id:'a',replacement:'short'}]}}],
+    revert:[{entryType:BATCH_ENTRY,payload:{edits:[{id:'a',replacement:null}]}}],
+  });
+  h.branch.push({type:'custom',customType:tx.entry.entryType,data:tx.entry.payload});
+  await h.events.session_start({},h.ctx);
+  assert.equal(transactionRollbacks(h).length,0);
+  assert(h.notifications.some(({x})=>/persisted but unproven/.test(x)),'the user is told to review');
+  assert.equal(readEdits(h.branch).get('a'),'short','the unproven edit remains in place');
+});
+
+test('completion check is off by default, confirmed by exact argv, delegated on stop, and cleared', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'balanced'}});
+  assert.equal(j(await h.run('completion')).enabled,false);
+  const calls=[];
+  h.pi.exec=async(command,args,options)=>{calls.push({command,args,options});return {stdout:'ok',stderr:'',code:0,killed:false};};
+  h.confirmQueue.push(true);
+  assert.match(await h.run('completion set ["node","-v"]'),/enabled for this session only/);
+  const dialog=h.dialogs.find(item=>item.title==='Enable completion check');
+  assert.match(dialog.message,/"node","-v"/);
+  const signal=new AbortController().signal;
+  const last={role:'assistant',content:[text('done')],stopReason:'stop',timestamp:2};
+  const stop={messages:[{role:'user',content:[text('go')],timestamp:1},last],last_assistant_message:last,signal};
+  assert.equal(await h.events.session_stop(stop,h.ctx),undefined);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].command,'node');
+  h.events.session_clear({},h.ctx);
+  assert.equal(await h.events.session_stop(stop,h.ctx),undefined);
+  assert.equal(calls.length,1,'session clear removes the check');
+  h.confirmQueue.push(true);
+  await h.run('completion set ["node","-v"]');
+  await h.events.session_shutdown({},h.ctx);
+  assert.equal(await h.events.session_stop(stop,h.ctx),undefined);
+  assert.equal(calls.length,1,'session shutdown removes the check');
+  await h.commands.freehand.handler('completion',{...h.ctx,agent:{kind:'sub'}});
+  assert.match(h.notifications.at(-1).x,/main-session only/);
+});
+
+test('image attach uses the native composer paste without reading the file', async t => {
+  const h=await host(t,{ui:true});
+  const pasted=[];
+  h.ctx.ui.supportsEditor=true;
+  h.ctx.ui.pasteToEditor=async pathValue=>pasted.push(pathValue);
+  h.confirmQueue.push(true);
+  assert.match(await h.run('image attach ./missing image.png'),/pasted into the native OMP composer/);
+  assert.deepEqual(pasted,['./missing image.png']);
+  h.queue.push('./input.png');
+  h.confirmQueue.push(true);
+  await h.run('image attach');
+  assert.equal(pasted.at(-1),'./input.png');
+  h.ctx.ui.supportsEditor=false;
+  h.confirmQueue.push(true);
+  assert.match(await h.run('image attach ./other.png'),/native image paste|composer attachment/);
+  assert.equal(pasted.length,2);
+  h.ctx.ui.supportsEditor=true;
+  h.confirmQueue.push(false);
+  await h.run('image attach ./cancel.png');
+  assert.equal(pasted.length,2,'a declined confirmation never reaches the composer');
+  assert.equal(h.branch.length,sample().length,'no model message or branch change');
+});
+
+test('workspace freehand-command forwards to the user command handler', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'native'}});
+  h.ctx.ui.custom=async()=>({kind:'freehand-command',command:'meter details'});
+  await h.run('settings');
+  const details=j(h.notifications.at(-1).x);
+  assert.equal(details.estimate.tokens,1234);
+  assert.equal(details.latestRequest.status,'recorded');
 });

@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirS
 import { tmpdir, homedir } from "node:os";
 import { join, isAbsolute, dirname } from "node:path";
 
-import { finite, normalizeUsage } from "./common.ts";
+import { finite, normalizeUsage, modelKey } from "./common.ts";
 import type { State } from "./common.ts";
 import { eligible, textOf } from "./context.ts";
 
@@ -234,14 +234,20 @@ export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Ma
   const cost=typeof recorded==="number"&&recorded>0?`$${recorded.toFixed(4)}`:"?";
   const share=typeof cache==="number"&&Number.isFinite(cache)?`${(100*cache).toFixed(1)}%`:"?";
   const elapsed=Math.max(0,Math.floor((Date.now()-s.started)/1000));
-  const base=`[FH pulse] ctx~${tokens??"?"}/${window??"?"} | recorded session cost~${cost} | cache~${share} | load elapsed=${elapsed}s | observed turns=${s.observedTurns}.`;
+  // Meter style formats every Freehand resource line: the FreeHand style gives pulses the
+  // same status line as the meter; Percent keeps the compact pulse line.
+  const base=s.meterStyle==="freehand"
+    ? `[FH pulse] ${freehandMeterLine(ctx,s,context,{turn:s.observedTurns},"")}.`
+    : `[FH pulse] ctx~${tokens??"?"}/${window??"?"} | recorded session cost~${cost} | cache~${share} | load elapsed=${elapsed}s | observed turns=${s.observedTurns}.`;
   const reportedPct=finite(context?.percent);
   const pressure=reportedPct!==null?reportedPct:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
   const rec=reclaimableSummary(s,opts?.edits);
   const alert=shouldAlertPulse(s,pressure,rec,opts?.coldCache);
+  if(s.cues==="off")return base;
   if(!alert.triggered)return `${base} Estimates/partial ledger; no action needed.`;
   const topList=rec.top.map(r=>`${r.id}(${r.tool}:${r.chars})`).join(", ");
-  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:""}. Review: freehand_context(action="inspect"). If results are stale, use action="drop" with exact ids[]; shorten useful evidence instead. Keep what you still need. Candidates: [${topList}].`;
+  const review=s.contextAccess==="file"?"Review the editable transcript and shorten or drop stale tool results there.":'Review: freehand_context(action="inspect"). If results are stale, use action="drop" with exact ids[]; shorten useful evidence instead.';
+  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:""}. ${review} Keep what you still need. Candidates: [${topList}].`;
 }
 
 // One neutral, model-facing resource line. Values only: no advice or candidates.
@@ -331,3 +337,234 @@ export async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptSt
   return status?`${line} | ${status}`:line;
 }
 
+// ---- On-demand measured detail ----
+// Explicit meter-details requests only. These helpers read existing ledgers when called
+// and collect nothing in the background. meterLine(), footer() and prompts never use
+// them, so the model-facing meter line, pulse cadence and prompt text are unchanged.
+const REQUEST_SCOPE = "Newest assistant response on the active branch only; never summed, averaged or replaced by an older response. Unknown fields are null, never zero. uncached is the provider's non-cached input count; input = uncached + cacheRead + cacheWrite, only when all three are known. Auxiliary model_usage calls and cost are excluded.";
+const PROJECTION_SCOPE = "UTF-8 bytes of visible text only: plain strings, text blocks, and summary or execution text. Excludes reasoning, tool-call arguments, signatures, images, IDs and provider wire framing. Not tokens.";
+const OVERLAY_SCOPE = "One context edit, before and after. Projection is UTF-8 bytes of visible text, not tokens. The post-edit request is measured only after a later response is recorded; requestDelta covers everything added in between, so it is not an isolated edit effect.";
+const DETAILS_SCOPE = "On-demand report. Recorded values are OMP's own measurements; the estimate is the host's context estimate and is kept separate. Never add the branch, nativeLedger, tree or overlay views together.";
+const CHILD_SCOPE = "Linked task child journals only. A total is reported only when every linked call reported that field and no task call, journal or record was left out; otherwise it is null. knownSubtotal sums only reported values and is not a total.";
+const CHILD_NOTES: Record<string, string> = {
+  "none-recorded": "No task calls or unlinked journals recorded; there is no child usage to add.",
+  "unknown": "Task calls or journals exist but no child is linked; child usage is unknown, not zero.",
+  "partial": "Some task calls, journals or records could not be linked or read; their usage is unknown, not zero.",
+  "linked-incomplete": "Linked child journals only; in-flight, unpersisted or evicted children may be absent.",
+  "unavailable": "Child usage is unknown, not zero.",
+};
+
+type Obj = Record<string, unknown>;
+function isObj(value: unknown): value is Obj {
+  return typeof value === "object" && value !== null;
+}
+function field(value: unknown, key: string): unknown {
+  return isObj(value) ? value[key] : undefined;
+}
+
+// Visible text only. Strings, text blocks and model-visible summary or execution text count;
+// reasoning, tool-call arguments, signatures, images, IDs and framing never do.
+function visibleTexts(message: unknown): string[] {
+  if (typeof message === "string") return [message];
+  if (!isObj(message)) return [];
+  const out: string[] = [];
+  const content = message.content;
+  if (typeof content === "string") out.push(content);
+  else if (Array.isArray(content)) {
+    for (const block of content) if (isObj(block) && block.type === "text" && typeof block.text === "string") out.push(block.text);
+  }
+  const role = message.role;
+  if ((role === "branchSummary" || role === "compactionSummary") && typeof message.summary === "string") out.push(message.summary);
+  if ((role === "bashExecution" || role === "pythonExecution") && message.excludeFromContext !== true) {
+    const source = role === "bashExecution" ? message.command : message.code;
+    if (typeof source === "string") out.push(source);
+    if (typeof message.output === "string") out.push(message.output);
+  }
+  return out;
+}
+function visibleSegments(messages: readonly unknown[]): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(messages)) return out;
+  for (const message of messages) for (const text of visibleTexts(message)) out.push(text);
+  return out;
+}
+function utf8Bytes(texts: readonly string[]): number {
+  let bytes = 0;
+  for (const text of texts) bytes += Buffer.byteLength(text, "utf8");
+  return bytes;
+}
+export type ContextEditProjection = {unit: "utf8-bytes"; scope: string; before: number; after: number; delta: number};
+// Undefined when the visible text sequence is unchanged. Otherwise UTF-8 byte counts only.
+export function measureContextEdit(before: readonly unknown[], after: readonly unknown[]): ContextEditProjection | undefined {
+  const a = visibleSegments(before), b = visibleSegments(after);
+  if (a.length === b.length && a.every((text, i) => text === b[i])) return undefined;
+  const beforeBytes = utf8Bytes(a), afterBytes = utf8Bytes(b);
+  return {unit: "utf8-bytes", scope: PROJECTION_SCOPE, before: beforeBytes, after: afterBytes, delta: afterBytes - beforeBytes};
+}
+
+export type RecordedRequestQuality = "reported" | "partial" | "zero-or-unreported" | "missing";
+export type RecordedRequest = {
+  status: "recorded" | "none" | "unavailable";
+  quality: RecordedRequestQuality | null;
+  reason: string | null;
+  entryId: string | null;
+  at: number | null;
+  provider: string | null;
+  model: string | null;
+  matchesCurrentModel: boolean | null;
+  stopReason: string | null;
+  usage: {uncached: number | null; cacheRead: number | null; cacheWrite: number | null; input: number | null; output: number | null};
+  coverage: {uncached: boolean; cacheRead: boolean; cacheWrite: boolean; input: boolean; output: boolean};
+  scope: string;
+};
+function noRequest(status: "none" | "unavailable", reason: string): RecordedRequest {
+  return {status, quality: null, reason, entryId: null, at: null, provider: null, model: null, matchesCurrentModel: null, stopReason: null,
+    usage: {uncached: null, cacheRead: null, cacheWrite: null, input: null, output: null},
+    coverage: {uncached: false, cacheRead: false, cacheWrite: false, input: false, output: false}, scope: REQUEST_SCOPE};
+}
+function epochMs(value: unknown): number | null {
+  const ms = typeof value === "string" ? Date.parse(value) : value;
+  return typeof ms === "number" && Number.isFinite(ms) ? ms : null;
+}
+function activeBranch(ctx: unknown): unknown[] | null {
+  const sessionManager = field(ctx, "sessionManager");
+  try {
+    const getBranch = field(sessionManager, "getBranch");
+    if (typeof getBranch !== "function") return null;
+    const branch: unknown = getBranch.call(sessionManager);
+    return Array.isArray(branch) ? branch : null;
+  } catch {
+    return null;
+  }
+}
+function projectRequest(ctx: unknown, entry: Obj, message: Obj): RecordedRequest {
+  const normalized = normalizeUsage(isObj(message.usage) ? message.usage : undefined);
+  const u = normalized.usage;
+  const uncached = u?.input ?? null, cacheRead = u?.cacheRead ?? null, cacheWrite = u?.cacheWrite ?? null, output = u?.output ?? null;
+  // Token fields decide quality field by field; a missing cost never makes known tokens partial.
+  const known = [uncached, cacheRead, cacheWrite, output].filter(v => v !== null).length;
+  const quality: RecordedRequestQuality = known === 4 ? "reported" : known > 0 ? "partial" : normalized.quality === "zero-or-unreported" ? "zero-or-unreported" : "missing";
+  const input = uncached !== null && cacheRead !== null && cacheWrite !== null ? uncached + cacheRead + cacheWrite : null;
+  const provider = typeof message.provider === "string" ? message.provider : null;
+  const model = typeof message.model === "string" ? message.model : null;
+  const current = modelKey(ctx);
+  return {
+    status: "recorded", quality, reason: null,
+    entryId: typeof entry.id === "string" ? entry.id : null,
+    at: epochMs(message.timestamp) ?? epochMs(entry.timestamp),
+    provider, model,
+    matchesCurrentModel: current !== null && provider !== null && model !== null ? current === `${provider}/${model}` : null,
+    stopReason: typeof message.stopReason === "string" ? message.stopReason : null,
+    usage: {uncached, cacheRead, cacheWrite, input, output},
+    coverage: {uncached: uncached !== null, cacheRead: cacheRead !== null, cacheWrite: cacheWrite !== null, input: input !== null, output: output !== null},
+    scope: REQUEST_SCOPE,
+  };
+}
+// Newest assistant response on the active branch. An unknown newest response stays unknown:
+// an older response is never substituted. model_usage rows are auxiliary calls, not requests.
+export function latestRecordedRequest(ctx: unknown): RecordedRequest {
+  const branch = activeBranch(ctx);
+  if (!branch) return noRequest("unavailable", "Active branch unavailable");
+  try {
+    for (let i = branch.length - 1; i >= 0; i--) {
+      const entry = branch[i];
+      const message = isObj(entry) ? entry.message : undefined;
+      if (isObj(entry) && entry.type === "message" && isObj(message) && message.role === "assistant") return projectRequest(ctx, entry, message);
+    }
+    return noRequest("none", "No assistant response on the active branch");
+  } catch {
+    return noRequest("unavailable", "Active branch read failed");
+  }
+}
+
+function branchUsage(ctx: unknown) {
+  const scope = "Own assistant responses on the active branch only.";
+  const branch = activeBranch(ctx);
+  if (!branch) return {status: "unavailable", reason: "Active branch unavailable", coverage: "unknown", scope};
+  try {
+    return usageFrom(branch);
+  } catch {
+    return {status: "unavailable", reason: "Branch usage read failed", coverage: "unknown", scope};
+  }
+}
+// Read-only view of the treeResources fields this report uses.
+type ChildView = {calls?: unknown; fieldCoverage?: Obj; recordedTokens?: Obj; reportedCostUSD?: unknown};
+type TreeView = {status?: unknown; reason?: unknown; diagnostics?: Obj; linkedTaskChildren?: ChildView};
+type ChildCoverage = {input: number; output: number; cacheRead: number; cacheWrite: number; reportedCostUSD: number};
+function childUsageReport(tree: TreeView) {
+  if (tree.status === "unavailable") return {status: "unavailable", reason: typeof tree.reason === "string" ? tree.reason : null, note: CHILD_NOTES.unavailable, scope: CHILD_SCOPE, linkedSessions: null, calls: null, unknownTaskCalls: null, unlinkedJournals: null, skippedFiles: null, invalidRecords: null, limitsReached: null, fieldCoverage: null, tokens: {input: null, output: null, cacheRead: null, cacheWrite: null}, reportedCostUSD: null, knownSubtotal: null};
+  const d: Obj = tree.diagnostics ?? {};
+  const children: ChildView = tree.linkedTaskChildren ?? {};
+  const cover: Obj = children.fieldCoverage ?? {};
+  const recorded: Obj = children.recordedTokens ?? {};
+  const count = (v: unknown): number => finite(v) ?? 0;
+  const taskCalls = count(d.taskCallIds), linked = count(d.linkedSessions), unmatched = count(d.unmatchedTaskCallIds);
+  const unlinked = count(d.unlinkedJournals), skipped = count(d.skippedFiles), invalid = count(d.invalidRecords);
+  const limits = d.limitsReached === true;
+  // Anything that may hold child usage but was not linked, read or counted makes totals unknown.
+  const incomplete = unmatched + unlinked + skipped + invalid + (limits ? 1 : 0);
+  const calls = count(children.calls);
+  const coverage: ChildCoverage = {input: count(cover.input), output: count(cover.output), cacheRead: count(cover.cacheRead), cacheWrite: count(cover.cacheWrite), reportedCostUSD: count(cover.reportedCostUSD)};
+  const subtotal = {input: finite(recorded.input), output: finite(recorded.output), cacheRead: finite(recorded.cacheRead), cacheWrite: finite(recorded.cacheWrite), reportedCostUSD: finite(children.reportedCostUSD)};
+  const exact = (k: keyof ChildCoverage) => calls > 0 && incomplete === 0 && coverage[k] === calls;
+  const status = taskCalls === 0 && incomplete === 0 ? "none-recorded" : linked === 0 ? "unknown" : incomplete > 0 ? "partial" : "linked-incomplete";
+  return {
+    status, note: CHILD_NOTES[status], scope: CHILD_SCOPE,
+    linkedSessions: linked, calls, unknownTaskCalls: unmatched, unlinkedJournals: unlinked, skippedFiles: skipped, invalidRecords: invalid, limitsReached: limits,
+    fieldCoverage: coverage,
+    tokens: {input: exact("input") ? subtotal.input : null, output: exact("output") ? subtotal.output : null, cacheRead: exact("cacheRead") ? subtotal.cacheRead : null, cacheWrite: exact("cacheWrite") ? subtotal.cacheWrite : null},
+    reportedCostUSD: exact("reportedCostUSD") ? subtotal.reportedCostUSD : null,
+    knownSubtotal: subtotal,
+  };
+}
+type AfterState = "not-applicable" | "pending" | "received" | "unverified" | "unavailable";
+function afterRequestState(before: RecordedRequest | null, after: RecordedRequest | null): AfterState {
+  if (!after || after.status === "none") return "pending";
+  if (after.status === "unavailable") return "unavailable";
+  if (before?.status === "none") return "received";
+  if (!before || before.entryId === null || after.entryId === null) return "unverified";
+  return before.entryId === after.entryId ? "pending" : "received";
+}
+function requestDelta(before: RecordedRequest | null, after: RecordedRequest) {
+  const change = (k: keyof RecordedRequest["usage"]): number | null => {
+    const a = before?.usage[k] ?? null, b = after.usage[k];
+    return a !== null && b !== null ? b - a : null;
+  };
+  return {uncached: change("uncached"), cacheRead: change("cacheRead"), cacheWrite: change("cacheWrite"), input: change("input"), output: change("output")};
+}
+function overlayReport(measurement?: ContextEditMeasurement) {
+  if (!measurement) return {status: "none", scope: OVERLAY_SCOPE, projection: null, beforeRequest: null, afterRequest: null, afterRequestStatus: "not-applicable", requestDelta: null};
+  const beforeRequest = measurement.beforeRequest ?? null, afterRequest = measurement.afterRequest ?? null;
+  if (!measurement.projection) return {status: "no-visible-text-change", scope: OVERLAY_SCOPE, projection: null, beforeRequest, afterRequest, afterRequestStatus: "not-applicable", requestDelta: null};
+  const afterRequestStatus = afterRequestState(beforeRequest, afterRequest);
+  return {status: "measured", scope: OVERLAY_SCOPE, projection: measurement.projection, beforeRequest, afterRequest, afterRequestStatus, requestDelta: afterRequestStatus === "received" && afterRequest ? requestDelta(beforeRequest, afterRequest) : null};
+}
+
+// The measured post-edit request stays apart from the host estimate. Pass beforeRequest
+// captured before the edit; afterRequest only once a later response has been recorded.
+export type ContextEditMeasurement = {
+  projection: ContextEditProjection | undefined;
+  beforeRequest: RecordedRequest;
+  afterRequest?: RecordedRequest;
+};
+export type MeterDetailsOptions = {signal?: AbortSignal; childOffset?: number};
+// Explicit details command only: treeResources walks linked journals, so never call this per request.
+export async function meterDetails(ctx: unknown, measurement?: ContextEditMeasurement, options: MeterDetailsOptions = {}) {
+  let context: unknown = undefined;
+  try {
+    const getUsage = field(ctx, "getContextUsage");
+    if (typeof getUsage === "function") context = await getUsage.call(ctx);
+  } catch { /* unavailable */ }
+  const offset = typeof options.childOffset === "number" && Number.isFinite(options.childOffset) ? Math.max(0, Math.floor(options.childOffset)) : 0;
+  const tree = treeResources(ctx, options.signal, offset);
+  return {
+    scope: DETAILS_SCOPE,
+    estimate: {source: "Host context estimate from getContextUsage(); not provider-measured.", tokens: finite(field(context, "tokens")), contextWindow: finite(field(context, "contextWindow")), percent: finite(field(context, "percent"))},
+    latestRequest: latestRecordedRequest(ctx),
+    branch: branchUsage(ctx),
+    nativeLedger: resourceLedger(ctx),
+    tree,
+    childUsage: childUsageReport(tree),
+    overlay: overlayReport(measurement),
+  };
+}

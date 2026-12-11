@@ -64,6 +64,8 @@ export type NativeAdapter = {
   clear(ctx: NativeContext): Promise<string[]>;
   isolate(ctx: NativeContext): Promise<{restored: string[]; promptAffected: boolean}>;
   resolveTranscript(ctx: NativeContext, sessionId: string): Promise<TranscriptLocation>;
+  /** Read-only view of an OMP feature flag Freehand must respect; null when unknown. */
+  ompFlag?(ctx: NativeContext, key: "compactionExperimentalContextManagement"): Promise<boolean | null>;
 };
 
 // Subagents can share their parent's local:// root, so each in-scope subagent
@@ -120,6 +122,7 @@ export type HostHandles = {
   skillful?: AnyHandle;
   todoReminders?: AnyHandle;
   systemPromptTemplates?: AnyHandle;
+  compactionExperimentalContextManagement?: AnyHandle;
   resolveLocalRoot?: (options: { getArtifactsDir?: () => string | null; getSessionId?: () => string | null }, platform?: string) => string;
 };
 
@@ -594,5 +597,20 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
     };
   };
 
-  return { sync, clear, isolate, resolveTranscript };
+  // Freehand never overrides these flags; it only adapts its own tool selection to them.
+  const ompFlag = async (ctx: NativeContext, key: "compactionExperimentalContextManagement"): Promise<boolean | null> => {
+    const h = await ensure();
+    if (!h) return null;
+    const settings = settingsFor(h, ctx);
+    const handle = h[key];
+    if (!settings || !handle || typeof handle.get !== "function") return null;
+    try {
+      const value = handle.get(settings);
+      return typeof value === "boolean" ? value : null;
+    } catch {
+      return null;
+    }
+  };
+
+  return { sync, clear, isolate, resolveTranscript, ompFlag };
 }

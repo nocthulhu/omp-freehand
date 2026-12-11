@@ -9,7 +9,7 @@ import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirS
 // fallback picker, and the manifest descriptions (`omp plugin config list`)
 // are all generated from this table. `description` is the short option label;
 // `detail` says exactly what the choice changes.
-type ChoiceDoc = {readonly name:string;readonly description:string;readonly detail:string};
+type ChoiceDoc = {readonly name:string;readonly description:string;readonly detail:string;readonly practical?:string};
 type SettingDoc = {readonly label:string;readonly help:string;readonly choices?:Readonly<Record<string,ChoiceDoc>>};
 
 const inherit = (fallback:string):ChoiceDoc => ({
@@ -21,26 +21,35 @@ const inherit = (fallback:string):ChoiceDoc => ({
 const SETTING_DOCS = {
   preset:{
     label:"Preset",
-    help:"A bundle of the settings below, applied to every agent Freehand runs in. Settings you set explicitly still override the preset. Agents and Models can give one agent or model its own preset; /freehand preset changes only the current session. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions.",
+    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions.",
     choices:{
-      inherit:{name:"Inherit",description:"Keep the saved profile",detail:"No preset: use your saved Freehand profile (/freehand profile save) and the individual settings below; with no saved profile, Freehand adds its freehand_context tool and leaves the stock prompt alone."},
-      stock:{name:"Stock OMP",description:"Freehand stays out completely",detail:"Freehand does nothing in the session: no freehand_context tool, no prompt changes, no meter or pulses, and no OMP setting overrides. The same as running without the plugin."},
-      native:{name:"Native",description:"Stock prompt plus the context tool",detail:"Stock OMP prompt and full skill list, plus the freehand_context tool for inspecting and trimming context. Pulses only when you ask (/freehand pulse)."},
-      balanced:{name:"Balanced",description:"Slightly shorter prompt, periodic pulse",detail:"Minimal prompt style (one stock tactics paragraph replaced), compact skill catalog, all native tools plus freehand_context, and a short resource pulse in the model's context every 8 turns."},
-      autonomous:{name:"Autonomous",description:"Neutral workflow rules, periodic pulse",detail:"Freehand prompt style (recognized stock workflow rules replaced with short neutral ones; project rules kept), compact skill catalog, all native tools plus freehand_context, and a periodic pulse."},
-      raw:{name:"Raw",description:"Fewest stock rules (experimental)",detail:"Like Autonomous, but the raw prompt style also shortens more stock policy lines. Experimental."},
-      off:{name:"Off",description:"Loaded but inactive this session",detail:"Freehand stays loaded but inactive: native tools, stock prompt, no overrides. Unlike Stock OMP, /freehand commands in the session still work, so you can switch it back on."},
-      freehand:{name:"Freehand",description:"FreeHand paper setup: bash and an editable transcript",detail:"The FreeHand paper setup. Only bash, wait and yield. OMP's prompt is replaced by a ~200-word runtime description (project context and skill catalog kept). The conversation is an editable transcript file. A neutral meter line each turn, no Freehand advice. Compaction only near the window limit (window minus 16,384 tokens). Todo reminders, TTSR and intent tracing off; raw bash output."},
-      hybrid:{name:"Hybrid",description:"Freehand with core tools and the context tool",detail:"Same as Freehand, but keeps the core tools (bash, read, grep, write, task, …) and the memory tools, and offers both the freehand_context tool and the transcript file."},
+      inherit:{name:"Inherit",description:"Unassigned: OMP's own rules, changed only by a saved profile or setting",detail:"A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only a saved profile or the settings you save explicitly change it."},
+      unchained:{name:"Unchained",description:"Pure Freehand with no skill list and full transcript edits",detail:"Pure Freehand plus skillMode=off (OMP's skillful=false, so no skill list in the prompt), transcriptScope=full (the transcript file may also shorten and move your and the model's text) and autoPrune=off (no automatic removal of stale tool output). The rest is Pure Freehand: toolProfile=bash, promptMode=descriptive, memoryMode=lean, meter telemetry with meterStyle=freehand, cues off, contextAccess=file, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, editTiming=immediate.",practical:"The most hands-off Freehand setting. The model works in a bare harness with Bash, a short runtime description and a meter line on each tool result, with no skill list and no workflow rules in the prompt. OMP no longer prunes old tool output on its own, so the model's transcript edits and compaction do all the tidying, and the model may also shorten your messages there. Watch the meter on long runs and review what it trims, because this setting trusts the model with more of the history."},
+      freehand:{name:"Pure Freehand",description:"Shell-first: Bash for files, editable transcript, neutral meter",detail:"toolProfile=bash: Bash for file and shell work, with OMP-native task, wait, yield and checkpoint/rewind kept when OMP enabled them. promptMode=descriptive: a ~200-word runtime description with no workflow rules. skillMode=catalog. memoryMode=lean. contextAccess=file: the transcript file only, no freehand_context tool. transcriptScope=safe. telemetry=meter with meterStyle=freehand, a meter line on tool results every Pulse interval turns. cues off. compaction=freehand. reminders, ttsr and intentTracing off. bashOutput=raw. autoPrune native. editTiming=immediate.",practical:"It feels like working in a terminal with a careful collaborator. The model reads, searches and edits through Bash, and the short prompt leaves more of the window for your work. Every tool result carries a quiet meter line with the turn number and the context size, so the window stays in view. When it nears the limit, OMP compacts just before it would overflow. Old tool results can be trimmed in the transcript file, while your messages and the model's own text stay exactly as written."},
+      "freehand-core":{name:"Freehand + Basic Tools",description:"Core file tools plus both context editors",detail:"toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=lean: OMP memory tools removed. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate.",practical:"The model gets a small, familiar toolbox. Read, grep and write sit beside Bash, so simple file work rarely needs improvised shell commands. It can trim its own context with freehand_context and also edit the transcript file, so there are two ways to make changes. OMP memory tools stay off, which keeps the tool list lean, while the meter and near-limit compaction work as in Pure Freehand."},
+      hybrid:{name:"Freehand + Core & Memory",description:"Basic tools with OMP memory kept",detail:"toolProfile=hybrid (the core tool list above, plus freehand_context), contextAccess=both and memoryMode=native, so OMP's memory tools stay. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate. The hybrid command name is retained for existing configurations.",practical:"It is Basic Tools with a memory. The model keeps the same small core toolbox, the freehand_context tool and the transcript file, and it can also reach OMP's memory tools to recall, retain and reflect on earlier work. Those few extra tools make the tool list a little longer than in the core variant. The meter and near-limit compaction behave as in Pure Freehand."},
+      "freehand-omp":{name:"Freehand + OMP Tools",description:"Freehand prompt and meter with every OMP tool",detail:"toolProfile=native: every OMP tool plus freehand_context. contextAccess=both. memoryMode=native. compaction=native, reminders=native, ttsr=native, intentTracing=native and bashOutput=native, so OMP's own settings apply. Freehand's descriptive prompt, skillMode=catalog, transcriptScope=safe, meter telemetry with meterStyle=freehand, cues off, editTiming=immediate and autoPrune=native stay in place.",practical:"This is OMP with Freehand's eyes. Every native tool stays, and so do OMP's own compaction, todo reminders, stream rules, intent labels and shell output handling. The prompt is Freehand's short descriptive runtime description, and a meter line rides on tool results so the window stays in view. The model can trim context both ways, with freehand_context and the transcript file, while OMP does the heavy lifting when the window fills."},
+      raw:{name:"Raw",description:"Fewest stock rules, quiet pulses (experimental)",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=raw: the Freehand prompt with more stock policy lines shortened (experimental). skillMode=catalog. memoryMode=native. telemetry=auto: a pulse every Pulse interval (8) turns, as plain numbers because cues are off. cues=off. reminders=off: todo.reminders=false and todo.midRunNudges=off. compaction=last-resort: thresholdPercent set to the Last-resort reserve (95% by default), with idle compaction and per-model thresholds off and cache warming pinned to keepalive.",practical:"Choose Raw when you want the model to receive the least instruction. Several stock policy lines are shortened, the guidance paragraph and todo reminders are off, and compaction waits until the window is nearly full. Pulses report plain numbers every few turns. Raw is experimental, so check that the model still follows your project rules on tasks that leaned on the stock wording."},
+      autonomous:{name:"Autonomous",description:"Neutral workflow rules with a periodic pulse",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=freehand: recognized stock workflow rules (exploration, delegation, verification, delivery) replaced with short neutral versions, project rules kept. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. Other settings stay at OMP defaults: cues on, compaction native, reminders native.",practical:"The model is asked to decide and act on its own judgement rather than follow a checklist. The stock workflow rules become short neutral ones, and skills appear as a compact list. It keeps every OMP tool, so delegation, verification and delivery work the way the model normally does. A short pulse arrives every few turns, so you can follow the window's growth without reading each tool result. A good default when you want the model to drive."},
+      balanced:{name:"Balanced",description:"Minimal prompt edit, compact skills, cache-aware edits",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. editTiming=cache-aware: while the cache is warm, an edit is held unless it touches only the last ~8k tokens or pays back the cache rebuild within 10 requests. Other settings stay at OMP defaults.",practical:"Balanced is the everyday choice. The prompt is almost stock, so the model still sounds like OMP, and the skill list is compact. Every few turns a small pulse shows the context size and cache share. Context edits are gentle: while the cache is warm, an edit that costs more than it saves waits until the cache cools or the edit pays for itself, so a small trim never forces a large cache rebuild."},
+      guided:{name:"Guided OMP",description:"Stock prompt with context tools and adaptive pulses",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full. memoryMode=native. contextAccess=tool: freehand_context only, no transcript file. cues=on: a guidance paragraph each request. telemetry=adaptive: a pulse only when context passes the Pressure threshold (60% by default), when large tool outputs accumulate, or when the cache goes cold after a model switch.",practical:"It looks and feels like stock OMP: the prompt, the full skill list and every tool stay as they are. What changes is that freehand_context is available to trim old results, and a short guidance paragraph explains how to use it. Pulses stay quiet until something matters, such as a full window, a build-up of large tool outputs or a cold cache after a model switch. A good starting point when you want OMP's guidance with a safety net."},
+      native:{name:"Native",description:"Stock prompt and skills plus the context tool",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full (OMP's skill section). memoryMode=native. telemetry=manual: pulses only on /freehand pulse or freehand_context action=pulse. Other settings stay at OMP defaults: cues on, contextAccess=tool, compaction native.",practical:"It feels like stock OMP. The prompt, skills and tools are what you would normally see, and the context tool is there when you want to trim or inspect the window. Nothing is printed unless you ask: type /freehand pulse to see the numbers. It is the gentlest way to try Freehand without changing the prompt."},
+      stock:{name:"Full OMP",description:"Freehand stays out completely",detail:"Freehand does nothing in the session: no freehand_context tool, no prompt changes, no meter or pulses, and no OMP setting overrides. The same as running without the plugin.",practical:"Nothing Freehand adds runs in this session: no context tool, no meter, no prompt edits and no setting overrides. Pick it for an agent or model that must behave exactly like stock OMP, such as a reviewer that should see the untouched prompt and tools."},
+      off:{name:"Off",description:"Loaded but inactive this session",detail:"Freehand stays loaded but inactive: native tools, stock prompt, no overrides. Unlike Full OMP, /freehand commands in the session still work, so you can switch it back on."},
     },
+  },
+  targetConfigs:{label:"Model and role config storage",help:"Exact OMP model and role configurations stored by Freehand. Model configs take precedence over role configs; unassigned targets inherit OMP rules."},
+  customPresets:{
+    label:"Custom presets",
+    help:"Define named variants with name=base+setting:value;other=base+setting:value, e.g. name=freehand+compaction:native;other=hybrid+meterStyle:percent. Bases are active built-ins, not Full OMP or Off; overrides are concrete setting values, not routing or discovery settings, and never grant permissions. Select names in Agents or Models, or with /freehand preset. Manage presets can delete saved entries individually. Type none here to clear the list when nothing refers to it.",
   },
   agents:{
     label:"Agents",
-    help:"Which agents Freehand runs in, comma-separated: main (your session), all (every subagent), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own preset, e.g. main=freehand,task=hybrid,scout=stock; a subagent without its own preset uses all=…, then the global Preset. /freehand agents overrides this until OMP restarts.",
+    help:"Which agents Freehand runs in, comma-separated: main (your session), all (every subagent except advisor unless explicitly named), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own built-in or customPresets name, e.g. main=freehand,task=hybrid,scout=stock; a subagent without its own preset uses all=…, then the global Preset. /freehand agents overrides this until OMP restarts.",
   },
   models:{
     label:"Models",
-    help:"Presets by model, comma-separated pattern=preset, e.g. *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. A pattern matches the whole provider/model or the model id alone, case-insensitive; * matches anything. The first matching rule wins and beats the agent's preset, but never brings in an agent that Agents leaves out. Switching models re-applies the rules at the next prompt. Empty means no model rules.",
+    help:"Presets by model, comma-separated pattern=preset, e.g. @default=balanced,@task=hybrid,*opus-5.5*=freehand. A pattern matches the whole provider/model or model id alone, case-insensitive; * matches anything. Or use native OMP role selectors, including @default, @task, @smol, @slow and @plan (and any other valid @role name), to match the model assigned to that role, not how the session was selected. The first matching rule wins over the agent preset and may use a customPresets name, but never brings in an agent that Agents leaves out. Switching models re-applies rules at the next prompt. Type none in the settings form to remove all model rules.",
   },
   promptMode:{
     label:"Prompt style",
@@ -56,30 +65,30 @@ const SETTING_DOCS = {
   },
   promptProjectContext:{
     label:"Project context",
-    help:"Descriptive prompt style only: whether your AGENTS.md, project context, user rules and workstation info stay in the prompt after the runtime description.",
+    help:"Whether recognized project and user context stays in the system prompt, across prompt styles. This does not control the harness style or skill list.",
     choices:{
-      "true":{name:"Keep",description:"Keep project and user context",detail:"The runtime description is followed by your project and user context, as in the stock prompt."},
-      "false":{name:"Omit",description:"Runtime description only",detail:"Only the runtime description (and the skill list, if on); project rules and user instructions are left out."},
+      "true":{name:"Keep",description:"Keep project and user context",detail:"Your project and user context stay in the prompt, as in the stock prompt (after the runtime description in Descriptive style)."},
+      "false":{name:"Omit",description:"Leave project and user context out",detail:"Omits recognized AGENTS.md, project rules, workstation information, memory context and user instruction sections. Other parts of the prompt still follow their own settings."},
     },
   },
   toolProfile:{
     label:"Tool access",
-    help:"Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Explicit extra-tool grants (/freehand dynamic) are separate.",
+    help:"Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Memory visibility is separate. Built-in profiles keep context_notes, new_context, read and grep when OMP has enabled all four and notes-backed context windows are on. Custom tool lists remain explicit. Explicit extra-tool grants (/freehand dynamic) are separate.",
     choices:{
       inherit:inherit("Native"),
-      native:{name:"Native",description:"All OMP tools plus freehand_context",detail:"Every tool OMP enabled, plus freehand_context."},
-      hybrid:{name:"Hybrid",description:"Core tools plus freehand_context",detail:"Only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind (plus memory tools if Memory tools is Native), plus freehand_context."},
-      bash:{name:"Bash",description:"Bash only",detail:"Only bash, wait and yield, plus freehand_context unless Context access is Transcript file."},
-      off:{name:"Off",description:"Freehand inactive; native tools",detail:"Native tools only, and Freehand's prompt changes and overrides are off for the session."},
+      native:{name:"Native",description:"All OMP tools plus freehand_context",detail:"Every tool OMP enabled, except memory tools if set to Lean. Includes freehand_context when Context access includes the tool."},
+      hybrid:{name:"Hybrid",description:"Core tools plus freehand_context",detail:"Only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. Memory tools follow Memory tools."},
+      bash:{name:"Bash",description:"Bash for file and shell work",detail:"Keeps bash and OMP-native task, wait, yield, and the checkpoint/rewind pair when OMP enabled them. Notes-backed context and memory tools follow their own settings. Includes freehand_context when Context access includes the tool."},
+      off:{name:"Off",description:"Older saved value; use Preset → Off",detail:"Kept so older saved settings still load: it turns Freehand off for the session like Preset → Off. The editor no longer offers it, because a tool setting should not switch off other settings."},
     },
   },
   memoryMode:{
     label:"Memory tools",
-    help:"Hybrid tool access only: whether the memory tools stay. Stored memories and OMP's memory settings are unchanged.",
+    help:"Whether OMP's memory tools (recall, retain, reflect, memory_edit, learn, manage_skill) stay, in every Tool access setting. Stored memories and OMP's memory settings are unchanged.",
     choices:{
-      inherit:inherit("Lean"),
-      native:{name:"Native",description:"Keep memory tools",detail:"Keeps recall, retain, reflect, memory_edit, learn and manage_skill in the hybrid tool set."},
-      lean:{name:"Lean",description:"Drop memory tools",detail:"Removes those memory tools from the hybrid tool set."},
+      inherit:inherit("Native"),
+      native:{name:"Native",description:"Keep memory tools",detail:"Built-in tool profiles keep the memory tools OMP enabled. With a custom profile, only the memory tools selected in its tool list are kept."},
+      lean:{name:"Lean",description:"Drop memory tools",detail:"Removes the memory tools from the model's tool list, whatever Tool access is."},
     },
   },
   skillMode:{
@@ -106,15 +115,15 @@ const SETTING_DOCS = {
   },
   telemetryInterval:{
     label:"Pulse interval",
-    help:"Completed turns between automatic pulses or meter lines, 1-128 (1 = every turn). If unset, a meter shows every turn and pulses every 8 turns.",
+    help:"Completed turns between Auto pulses, UI updates or Meter lines, 1–128. Manual and Adaptive are not interval-based. If unset, a meter shows every turn and pulses every 8 turns.",
   },
   meterStyle:{
     label:"Meter style",
-    help:"The meter line's format. Only used when Telemetry is Meter; both show the same numbers.",
+    help:"The format of Freehand's resource lines: the meter line and the first line of every pulse (automatic, adaptive or on request). Both show the same numbers.",
     choices:{
       inherit:inherit("Percent"),
-      freehand:{name:"Freehand",description:"FreeHand's status line",detail:"[harness] turn 12 | context 84,000 / 1,000,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | $0.84 | 6.2 min elapsed. Turns count up from 1 across the session; context is the last request's input."},
-      percent:{name:"Percent",description:"Compact line with context percent",detail:"[meter] turn 12 | ctx 84k/1M (8.4%) | tok … cached …% | $0.84 | elapsed."},
+      freehand:{name:"Freehand",description:"FreeHand's status line",detail:"[harness] turn 12 | context 84,000 / 1,000,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | $0.84 | 6.2 min elapsed. Turns count up from 1 across the session; context is the last request's input. Pulses start with the same line."},
+      percent:{name:"Percent",description:"Compact line with context percent",detail:"[meter] turn 12 | ctx 84k/1M (8.4%) | tok … cached …% | $0.84 | elapsed. Pulses keep their compact [FH pulse] ctx~… line."},
     },
   },
   cues:{
@@ -122,8 +131,8 @@ const SETTING_DOCS = {
     help:"Whether Freehand adds its own guidance. Tools and data stay available either way.",
     choices:{
       inherit:inherit("On"),
-      on:{name:"On",description:"Add Freehand guidance",detail:"Appends a short paragraph to the system prompt each request explaining the freehand_context actions, and pulses include suggestions (which results look reclaimable)."},
-      off:{name:"Off",description:"Data only",detail:"No guidance paragraph; automatic pulses become plain meter lines with numbers only, and adaptive pulses stop."},
+      on:{name:"On",description:"Add Freehand guidance",detail:"Appends a short paragraph to the system prompt each request: the freehand_context actions, or with Context access Transcript file, how the transcript file can be edited. Pulses include suggestions (which results look reclaimable)."},
+      off:{name:"Off",description:"Data only",detail:"No guidance paragraph; automatic pulses become plain meter lines with numbers only, and adaptive pulses still report numbers when triggered."},
     },
   },
   contextAccess:{
@@ -147,7 +156,7 @@ const SETTING_DOCS = {
   },
   editTiming:{
     label:"Edit timing",
-    help:"When the model's transcript-file edits reach the model. An edit changes history from that point on, so the provider's prompt cache is rebuilt from there.",
+    help:"When the model's context edits reach the model, whether made with freehand_context or in the transcript file. An edit changes history from that point on, so the provider's prompt cache is rebuilt from there.",
     choices:{
       inherit:inherit("Immediate"),
       immediate:{name:"Immediate",description:"Apply at the next request",detail:"Every edit applies at the next request, as in FreeHand."},
@@ -239,7 +248,7 @@ const SETTING_DOCS = {
     label:"Status bar",
     help:"A compact FH entry in OMP's status bar (interactive sessions only).",
     choices:{
-      "true":{name:"On",description:"Show FH status",detail:"Shows FH: with the prompt style, any effort ceiling, and paused when context edits are paused."},
+      "true":{name:"On",description:"Show FH status",detail:"Shows FH: with the active session preset (prompt style when inherited), any effort ceiling, and paused when context edits are paused."},
       "false":{name:"Off",description:"Hide FH status",detail:"No status bar entry."},
     },
   },
@@ -272,7 +281,7 @@ function settingHelp(key:DocumentedSetting):string {
 function schemaDescription(key:DocumentedSetting):string {
   const doc:SettingDoc=SETTING_DOCS[key];
   if(!doc.choices)return doc.help;
-  return `${doc.help} ${Object.entries(doc.choices).map(([value,choice])=>`${value}: ${choice.detail}`).join(" ")}`;
+  return `${doc.help} ${Object.entries(doc.choices).map(([value,choice])=>[`${value}: ${choice.detail}`,choice.practical?`In practice: ${choice.practical}`:""].filter(Boolean).join(" ")).join(" ")}`;
 }
 
 // ---- settings.ts ----
@@ -280,14 +289,21 @@ function schemaDescription(key:DocumentedSetting):string {
 // This adapter only consumes allowlisted preference fields. Neither project settings
 // nor a preset can create an effort grant, an assistant grant, or a dynamic tool grant.
 const PLUGIN_NAME = "omp-freehand";
+const VERSION = "0.40.1";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
-const RULE_PRESETS = ["stock","native","balanced","autonomous","raw","off","freehand","hybrid"] as const;
+// Stable command IDs, in order from fewer harness instructions to full OMP.
+const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","hybrid","freehand-omp","raw","autonomous","balanced","guided","native"] as const;
+type PresetBase = typeof ACTIVE_PRESET_BASES[number];
+const PRESET_SPECTRUM = [...ACTIVE_PRESET_BASES,"stock"] as const;
+const RULE_PRESETS = [...PRESET_SPECTRUM,"off"] as const;
 type RulePreset = typeof RULE_PRESETS[number];
 const SETTINGS_SCHEMA = {
   preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:schemaDescription("preset")},
   promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:schemaDescription("promptMode")},
   promptProjectContext:{type:"boolean",default:true,description:schemaDescription("promptProjectContext")},
+  targetConfigs:{type:"string",default:"",description:schemaDescription("targetConfigs")},
+  customPresets:{type:"string",default:"",description:schemaDescription("customPresets")},
   toolProfile:{type:"enum",values:["inherit","native","hybrid","bash","off"],default:"inherit",description:schemaDescription("toolProfile")},
   agents:{type:"string",default:"main",description:schemaDescription("agents")},
   models:{type:"string",default:"",description:schemaDescription("models")},
@@ -356,32 +372,221 @@ function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|null):Re
   return {cues,meter,meterStyle,editTiming,contextAccess,transcriptScope,compactionMode,compactionReserve,promptProjectContext,reminders,ttsr,intentTracing,bashOutput,autoPrune};
 }
 const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,meterStyle:"percent" as MeterStyle,editTiming:"immediate" as EditTiming,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode,ttsr:"native" as TtsrMode,intentTracing:"native" as IntentTracingMode,bashOutput:"native" as BashOutputMode,autoPrune:"native" as AutoPruneMode} as const;
+// Common settings for the descriptive-prompt rungs. Changing a rung is not
+// permission escalation: each tool profile can only retain OMP's selection.
+const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"} as const;
 const PRESETS = {
   native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
-  balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
+  balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware"},
   autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
-  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
+  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort"},
   off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
-  // True Freehand: bash-only native surface, descriptive prompt, transcript
-  // and FreeHand compaction (window - 16384), raw bash output. Presets never create grants.
-  freehand:{profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
-  hybrid:{profile:"hybrid",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"both",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
+  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off"},
+  freehand:PURE_FREEHAND,
+  "freehand-core":{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both"},
+  hybrid:{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both",memoryMode:"native"},
+  "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native"},
+  guided:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",contextAccess:"tool",cues:"on"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];
-type AgentScope = {main:boolean;all:boolean;names:string[];presets:Record<string,RulePreset>};
+type CustomPresetDefinition = {base:RulePreset;overrides:NativePreferences};
+type CustomPresetMap = ReadonlyMap<string,CustomPresetDefinition>;
+type AgentScope = {main:boolean;all:boolean;names:string[];presets:Record<string,string>};
 const isRulePreset=(v:string):v is RulePreset=>(RULE_PRESETS as readonly string[]).includes(v);
-function parseAgentScope(text:unknown):AgentScope|{error:string} {
+const CUSTOM_PRESET_NAME=/^(?=.*[a-z0-9])[a-z0-9_-]{1,64}$/;
+const RESERVED_CUSTOM_PRESET_NAMES=[...RULE_PRESETS,"inherit","auto"];
+const CUSTOM_PRESET_FORBIDDEN_KEYS=new Set(["preset","agents","models","custompresets","myconfig","targetconfigs","discovery"]);
+const hasOwn=(value:object,key:string)=>Object.prototype.hasOwnProperty.call(value,key);
+function knownPreset(value:string,custom?:CustomPresetMap):boolean {
+  return isRulePreset(value)||!!custom?.has(value);
+}
+function presetNames(custom?:CustomPresetMap):string[] {
+  return [...RULE_PRESETS,...[...(custom?.keys()??[])].filter(name=>!isRulePreset(name))];
+}
+function parseCustomPresets(text:unknown):Map<string,CustomPresetDefinition>|{error:string} {
+  if(typeof text!=="string")return {error:"Use semicolon-separated name=base+setting:value custom presets."};
+  const presets=new Map<string,CustomPresetDefinition>();
+  for(const rawEntry of text.split(";")){
+    const entry=rawEntry.trim();
+    if(!entry)continue;
+    const equals=entry.indexOf("=");
+    if(equals<1||entry.indexOf("=",equals+1)!==-1)return {error:`Invalid custom preset "${entry}"; use name=base+setting:value.`};
+    const name=entry.slice(0,equals).trim().toLowerCase();
+    if(!CUSTOM_PRESET_NAME.test(name))return {error:`Invalid custom preset name "${name}"; use 1-64 lowercase letters, digits, _ or - with at least one letter or digit.`};
+    if(RESERVED_CUSTOM_PRESET_NAMES.includes(name))return {error:`Custom preset name "${name}" is reserved.`};
+    if(presets.has(name))return {error:`Custom preset "${name}" is defined more than once.`};
+    const pieces=entry.slice(equals+1).split("+").map(part=>part.trim());
+    if(!pieces.length||pieces.some(part=>!part))return {error:`Invalid custom preset "${name}"; use a built-in base followed by setting:value overrides.`};
+    const base=pieces.shift()!.toLowerCase();
+    if(!(ACTIVE_PRESET_BASES as readonly string[]).includes(base))return {error:`Invalid base preset "${base}" for ${name}; use an active built-in preset (${ACTIVE_PRESET_BASES.join(", ")}). Custom presets cannot be nested.`};
+    const overrides:NativePreferences={};
+    const seen=new Set<string>();
+    for(const piece of pieces){
+      const colon=piece.indexOf(":");
+      if(colon<1||colon===piece.length-1)return {error:`Invalid override "${piece}" for ${name}; use setting:value.`};
+      const rawKey=piece.slice(0,colon).trim();
+      if(CUSTOM_PRESET_FORBIDDEN_KEYS.has(rawKey.toLowerCase()))return {error:`Custom presets cannot override routing or tool-discovery setting "${rawKey}".`};
+      const key=(Object.keys(SETTINGS_SCHEMA) as NativeSettingKey[]).find(candidate=>candidate.toLowerCase()===rawKey.toLowerCase());
+      if(!key)return {error:`Unknown custom preset setting "${rawKey}".`};
+      if(seen.has(key))return {error:`Custom preset "${name}" sets ${key} more than once.`};
+      seen.add(key);
+      const rawValue=piece.slice(colon+1).trim();
+      const field=SETTINGS_SCHEMA[key];
+      let value:NativeSettingValue;
+      if(field.type==="enum")value=rawValue.toLowerCase();
+      else if(field.type==="boolean"){
+        const normalized=rawValue.toLowerCase();
+        if(normalized!=="true"&&normalized!=="false")return {error:`Invalid value "${rawValue}" for custom preset setting ${key}.`};
+        value=normalized==="true";
+      }else if(field.type==="number"){
+        if(!/^-?\d+(?:\.\d+)?$/.test(rawValue))return {error:`Invalid value "${rawValue}" for custom preset setting ${key}.`};
+        value=Number(rawValue);
+      }else value=rawValue;
+      if(!nativeSettingValueValid(key,field,value))return {error:`Invalid value "${rawValue}" for custom preset setting ${key}.`};
+      overrides[key]=value;
+    }
+    presets.set(name,{base:base as RulePreset,overrides});
+  }
+  return presets;
+}
+// ---- Preset manager helpers: everything the UI writes goes back through
+// parseCustomPresets, so the manager can never save a definition the parser rejects.
+const PRESET_OVERRIDE_KEYS=(Object.keys(SETTINGS_SCHEMA) as NativeSettingKey[]).filter(key=>!CUSTOM_PRESET_FORBIDDEN_KEYS.has(key.toLowerCase()));
+function customPresetNameError(name:string,existing:Iterable<string>=[]):string|null {
+  if(!CUSTOM_PRESET_NAME.test(name))return "Use 1-64 lowercase letters, digits, _ or -, with at least one letter or digit.";
+  if(RESERVED_CUSTOM_PRESET_NAMES.includes(name))return `"${name}" is a built-in name; choose another.`;
+  for(const taken of existing)if(taken===name)return `A preset named "${name}" already exists.`;
+  return null;
+}
+// A config document is one custom preset's body without its name: base+setting:value.
+function parseConfigSpec(text:unknown):CustomPresetDefinition|undefined {
+  if(typeof text!=="string"||!text||text.includes(";"))return undefined;
+  const parsed=parseCustomPresets(`config=${text}`);
+  return "error" in parsed?undefined:parsed.get("config");
+}
+function formatConfigSpec(definition:CustomPresetDefinition):string {
+  return formatCustomPresets(new Map([["config",definition]])).slice("config=".length);
+}
+// The starting draft for a new exact config: the global preset when it is an active built-in,
+// otherwise native. Global explicit fields are not copied in, because an exact config is a
+// complete definition.
+function targetDefaultDraft(prefs:NativePreferences):CustomPresetDefinition {
+  const base=(ACTIVE_PRESET_BASES as readonly unknown[]).includes(prefs.preset)?prefs.preset as PresetBase:"native";
+  return {base,overrides:{}};
+}
+// True when a global feature field is saved explicitly; it applies unless an exact config replaces it.
+function hasExplicitGlobalSettings(prefs:NativePreferences):boolean {
+  return PRESET_OVERRIDE_KEYS.some(key=>prefs[key]!==undefined&&prefs[key]!=="inherit");
+}
+/** Serialize presets back to the customPresets setting text, overrides in settings order. */
+function formatCustomPresets(presets:CustomPresetMap):string {
+  return [...presets].map(([name,{base,overrides}])=>{
+    const parts=PRESET_OVERRIDE_KEYS.filter(key=>overrides[key]!==undefined).map(key=>`${key}:${String(overrides[key])}`);
+    return [`${name}=${base}`,...parts].join("+");
+  }).join(";");
+}
+/** Where saved settings select a preset by name: default preset, agent rules and model rules. */
+function presetReferences(prefs:NativePreferences,name:string,activeSessionPins?:ReadonlyMap<string,string>|Iterable<string>):string[] {
+  const out:string[]=[];
+  const custom=customPresetsFromPreferences(prefs);
+  if(prefs.preset===name)out.push("Default preset");
+  const scope=parseAgentScope(typeof prefs.agents==="string"&&prefs.agents?prefs.agents:"main",custom);
+  if(!("error" in scope))for(const [agent,preset] of Object.entries(scope.presets))if(preset===name)out.push(`Agents rule ${agent}=${name}`);
+  const rules=parseModelRules(typeof prefs.models==="string"?prefs.models:"",custom);
+  if(!("error" in rules))for(const rule of rules)if(rule.preset===name)out.push(`Models rule ${rule.pattern}=${name}`);
+  if(activeSessionPins){
+    let count=0;
+    const pins=activeSessionPins instanceof Map?activeSessionPins.values():activeSessionPins;
+    for(const preset of pins)if(preset===name)count++;
+    if(count>0)out.push(`${count} active session${count===1?"":"s"} (/freehand preset)`);
+  }
+  return out;
+}
+/** Settings that must change so every reference to `from` names `to` instead. */
+function renamedPresetReferences(prefs:NativePreferences,from:string,to:string):Partial<Record<"preset"|"agents"|"models",string>> {
+  const out:Partial<Record<"preset"|"agents"|"models",string>>={};
+  const custom=customPresetsFromPreferences(prefs);
+  if(prefs.preset===from)out.preset=to;
+  if(typeof prefs.agents==="string"&&prefs.agents){
+    const scope=parseAgentScope(prefs.agents,custom);
+    if(!("error" in scope)&&Object.values(scope.presets).includes(from)){
+      for(const [agent,preset] of Object.entries(scope.presets))if(preset===from)defineOwnPreset(scope.presets,agent,to);
+      out.agents=formatAgentScope(scope);
+    }
+  }
+  if(typeof prefs.models==="string"&&prefs.models){
+    const rules=parseModelRules(prefs.models,custom);
+    if(!("error" in rules)&&rules.some(rule=>rule.preset===from))out.models=rules.map(rule=>`${rule.pattern}=${rule.preset===from?to:rule.preset}`).join(",");
+  }
+  return out;
+}
+/** The Agents setting with the main session routed to `name`; other agent rules are kept. */
+function agentsWithMainPreset(prefs:NativePreferences,name:string):string|{error:string} {
+  const scope=parseAgentScope(typeof prefs.agents==="string"&&prefs.agents?prefs.agents:"main",customPresetsFromPreferences(prefs));
+  if("error" in scope)return scope;
+  scope.main=true;
+  defineOwnPreset(scope.presets,"main",name);
+  return formatAgentScope(scope);
+}
+/** The value a set of saved preferences runs with for one setting, using the session's own resolvers. */
+function effectiveSettingValue(prefs:NativePreferences,key:NativeSettingKey):NativeSettingValue {
+  const explicit=prefs[key];
+  if(explicit!==undefined&&explicit!=="inherit"&&!(key==="preset"))return explicit;
+  const merged=mergePreferences(null,false,prefs)??{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false};
+  const mode=resolveModeSettings(prefs);
+  const ui=effectiveUi(prefs);
+  switch(key){
+    case "toolProfile":return merged.profile==="context"?"native":merged.profile;
+    case "promptMode":return merged.promptMode;
+    case "skillMode":return merged.skillMode;
+    case "memoryMode":return merged.memoryMode;
+    case "telemetry":return mode.meter?"meter":ui.uiTelemetry?"ui":merged.autoTelemetry?"auto":ui.adaptiveTelemetry?"adaptive":"manual";
+    case "compaction":return mode.compactionMode;
+    case "cues":case "contextAccess":case "transcriptScope":case "compactionReserve":case "promptProjectContext":case "reminders":case "ttsr":case "intentTracing":case "bashOutput":case "autoPrune":case "meterStyle":case "editTiming":return mode[key];
+    case "telemetryInterval":return mode.meter?1:ui.telemetryInterval;
+    case "statusIndicator":case "quietStartup":case "promptCache":case "pressureThreshold":return ui[key];
+    case "contextEditing":return "enabled";
+    case "discovery":return loadMode(prefs,"");
+    default:return explicit??SETTINGS_SCHEMA[key].default;
+  }
+}
+/** The value a built-in base runs with for one setting. */
+function presetBaseValue(base:RulePreset,key:NativeSettingKey):NativeSettingValue {
+  return effectiveSettingValue({preset:base},key);
+}
+// Settings that are a parameter of another choice: they do something only while that
+// choice is in effect. Every other setting acts on its own in every combination.
+const SETTING_PARAMETERS:Partial<Record<NativeSettingKey,{owner:NativeSettingKey;when:(prefs:NativePreferences)=>boolean;needs:string}>>={
+  telemetryInterval:{owner:"telemetry",when:p=>["auto","ui","meter"].includes(String(effectiveSettingValue(p,"telemetry"))),needs:"Telemetry is Auto, UI only, or Meter"},
+  compactionReserve:{owner:"compaction",when:p=>effectiveSettingValue(p,"compaction")==="last-resort",needs:"Compaction is Last resort (FreeHand uses it only when the model's window is unknown)"},
+  transcriptScope:{owner:"contextAccess",when:p=>effectiveSettingValue(p,"contextAccess")!=="tool",needs:"Context access is Transcript file or Both"},
+  discovery:{owner:"contextAccess",when:p=>effectiveSettingValue(p,"contextAccess")!=="file",needs:"Context access is freehand_context or Both"},
+};
+/** Explicitly saved parameters that do nothing with these preferences, and what would make them apply. */
+function inactiveSettings(prefs:NativePreferences,keys:Iterable<NativeSettingKey>=Object.keys(prefs) as NativeSettingKey[]):{key:NativeSettingKey;needs:string}[] {
+  const out:{key:NativeSettingKey;needs:string}[]=[];
+  for(const key of keys){
+    const parameter=SETTING_PARAMETERS[key];
+    if(!parameter||prefs[key]===undefined||prefs[key]==="inherit")continue;
+    if(!parameter.when(prefs))out.push({key,needs:parameter.needs});
+  }
+  return out;
+}
+function defineOwnPreset(presets:Record<string,string>,name:string,value:string):void {
+  Object.defineProperty(presets,name,{value,enumerable:true,writable:true,configurable:true});
+}
+function parseAgentScope(text:unknown,custom?:CustomPresetMap):AgentScope|{error:string} {
   if(typeof text!=="string")return {error:"Use a comma-separated list of main, all, or subagent names."};
   const tokens=text.split(",").map(token=>token.trim().toLowerCase()).filter(Boolean);
   if(!tokens.length)return {error:"Use at least one of main, all, or a subagent name."};
-  const names:string[]=[],presets:Record<string,RulePreset>={};
+  const names:string[]=[],presets:Record<string,string>={};
   for(const token of tokens){
     const [rawName,rawPreset,...rest]=token.split("=").map(part=>part.trim());
     if(rest.length||!/^[a-z0-9_-]+$/.test(rawName))return {error:`Invalid agent token "${token}"; use lowercase letters, digits, _ or -, optionally followed by =preset.`};
     if(rawPreset!==undefined){
-      if(!isRulePreset(rawPreset))return {error:`Unknown preset "${rawPreset}" for ${rawName}; use one of ${RULE_PRESETS.join(", ")}.`};
-      if(presets[rawName]&&presets[rawName]!==rawPreset)return {error:`${rawName} has two presets.`};
-      presets[rawName]=rawPreset;
+      if(!knownPreset(rawPreset,custom))return {error:`Unknown preset "${rawPreset}" for ${rawName}; use one of ${presetNames(custom).join(", ")}.`};
+      if(hasOwn(presets,rawName)&&presets[rawName]!==rawPreset)return {error:`${rawName} has two presets.`};
+      defineOwnPreset(presets,rawName,rawPreset);
     }
     if(!names.includes(rawName))names.push(rawName);
   }
@@ -389,29 +594,53 @@ function parseAgentScope(text:unknown):AgentScope|{error:string} {
 }
 function formatAgentScope(scope:AgentScope):string {
   const names=[...(scope.main?["main"]:[]),...(scope.all?["all"]:[]),...scope.names];
-  return names.map(name=>scope.presets[name]?`${name}=${scope.presets[name]}`:name).join(",")||"main";
+  return names.map(name=>hasOwn(scope.presets,name)?`${name}=${scope.presets[name]}`:name).join(",")||"main";
 }
-type ModelRule = {pattern:string;preset:RulePreset};
-function parseModelRules(text:unknown):ModelRule[]|{error:string} {
+type ModelRule = {pattern:string;preset:string};
+function parseModelRules(text:unknown,custom?:CustomPresetMap):ModelRule[]|{error:string} {
   if(typeof text!=="string")return {error:"Use comma-separated pattern=preset rules."};
   const rules:ModelRule[]=[];
   for(const token of text.split(",").map(part=>part.trim().toLowerCase()).filter(Boolean)){
     const [pattern,preset,...rest]=token.split("=").map(part=>part.trim());
     if(rest.length||preset===undefined||!pattern)return {error:`Invalid model rule "${token}"; use pattern=preset.`};
-    if(!/^[a-z0-9._:@/*+-]+$/.test(pattern))return {error:`Invalid model pattern "${pattern}"; use letters, digits, . _ : @ / + - and *.`};
-    if(!isRulePreset(preset))return {error:`Unknown preset "${preset}" for ${pattern}; use one of ${RULE_PRESETS.join(", ")}.`};
+    if(pattern.startsWith("@")?!/^@[a-z0-9_-]+$/.test(pattern):!/^[a-z0-9._:@/*+-]+$/.test(pattern))return {error:`Invalid model pattern "${pattern}"; use a model glob or @role selector.`};
+    if(!knownPreset(preset,custom))return {error:`Unknown preset "${preset}" for ${pattern}; use one of ${presetNames(custom).join(", ")}.`};
     rules.push({pattern,preset});
   }
   return rules;
 }
+function safeGlobMatch(pattern:string,text:string):boolean {
+  if(pattern.length>512||text.length>8192)return false;
+  let p=0,t=0,lastStar=-1,retryAt=0;
+  while(t<text.length){
+    if(p<pattern.length&&pattern[p]===text[t]){p++;t++;continue;}
+    if(p<pattern.length&&pattern[p]==="*"){lastStar=p++;retryAt=t;continue;}
+    if(lastStar>=0){p=lastStar+1;t=++retryAt;continue;}
+    return false;
+  }
+  while(p<pattern.length&&pattern[p]==="*")p++;
+  return p===pattern.length;
+}
+function normalizeRole(value:string):string {
+  return value.trim().toLowerCase().replace(/^@/,"");
+}
+function modelPatternMatches(pattern:string,model:string):boolean {
+  const key=model.toLowerCase();
+  const slash=key.indexOf("/");
+  const id=key.slice(slash+1);
+  return safeGlobMatch(pattern,key)||safeGlobMatch(pattern,id);
+}
 // A pattern matches the whole provider/model key or the model id alone.
-function matchModelRule(rules:readonly ModelRule[],model:string|null|undefined):ModelRule|undefined {
-  if(!model)return undefined;
-  const key=model.toLowerCase(),id=key.slice(key.indexOf("/")+1);
-  return rules.find(rule=>{
-    const re=new RegExp(`^${rule.pattern.split("*").map(part=>part.replace(/[.+?^${}()|[\]\\]/g,"\\$&")).join(".*")}$`);
-    return re.test(key)||re.test(id);
-  });
+function matchModelRule(rules:readonly ModelRule[],model:string|null|undefined,roles?:readonly string[]):ModelRule|undefined {
+  const roleSet=roles?new Set(roles.filter((role):role is string=>typeof role==="string").map(normalizeRole)):undefined;
+  for(const rule of rules){
+    if(rule.pattern.startsWith("@")){
+      if(roleSet?.has(normalizeRole(rule.pattern)))return rule;
+      continue;
+    }
+    if(model&&modelPatternMatches(rule.pattern,model))return rule;
+  }
+  return undefined;
 }
 function agentInScope(scope:AgentScope,agent:{kind?:string;name?:string}|null|undefined):boolean {
   if(!scope||typeof scope!=="object"||"error" in scope)return false;
@@ -419,41 +648,317 @@ function agentInScope(scope:AgentScope,agent:{kind?:string;name?:string}|null|un
   if(agent.kind==="main")return scope.main;
   if(agent.kind!=="sub")return false;
   const name=typeof agent.name==="string"?agent.name.trim().toLowerCase():"";
-  if(!name||name==="advisor")return false;
-  return scope.all||scope.names.includes(name);
+  if(!name)return false;
+  return scope.names.includes(name)||(scope.all&&name!=="advisor");
 }
 // The preset a session runs: stock outside the agent scope; otherwise the first
 // matching model rule, then the agent's own preset (a subagent falls back to
 // all=), then the global preset. "inherit" keeps the saved profile.
-type PresetTarget = {preset:RulePreset|"inherit";source:"session"|"scope"|"model"|"agent"|"global"};
-function sessionPreset(scope:AgentScope,rules:readonly ModelRule[],agent:{kind?:string;name?:string}|null|undefined,model:string|null|undefined,global:unknown):PresetTarget {
+type ConfigTarget = {kind:"model"|"role";id:string};
+type TargetConfig = CustomPresetDefinition|"stock";
+type TargetConfigs = {model:Map<string,TargetConfig>;role:Map<string,TargetConfig>};
+// Role ids are stored lowercase without a leading @, so @Task and task name one target.
+function normalizeConfigTarget(target:ConfigTarget):ConfigTarget {
+  return target.kind==="role"?{kind:"role",id:normalizeRole(target.id)}:target;
+}
+function validConfigTarget(target:ConfigTarget):boolean {
+  const {kind,id}=normalizeConfigTarget(target);
+  if(kind==="role")return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id);
+  return kind==="model"&&id.length<=300&&/^[^/\s\x00-\x1f]+\/[^\s\x00-\x1f]+$/.test(id);
+}
+// Target configs are stored by value. No links to the preset library, and no glob matching
+// in this layer. Legacy "agent" entries on disk are ignored rather than rejected.
+let targetConfigCache:{text:string;configs:TargetConfigs|null}|undefined;
+function parseTargetConfigs(text:unknown):TargetConfigs|null {
+  if(typeof text!=="string"||text.length>64_000)return null;
+  if(targetConfigCache?.text===text)return targetConfigCache.configs;
+  const read=():TargetConfigs|null=>{
+    const configs:TargetConfigs={model:new Map(),role:new Map()};
+    if(!text)return configs;
+    try {
+      const raw=JSON.parse(text);
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))return null;
+      for(const [kind,entries] of Object.entries(raw)){
+        if(kind==="agent")continue;
+        if((kind!=="model"&&kind!=="role")||!entries||typeof entries!=="object"||Array.isArray(entries))return null;
+        for(const [id,value] of Object.entries(entries)){
+          const target=normalizeConfigTarget({kind,id});
+          // Two keys that normalize to one role (task and @Task) are a collision, not an overwrite.
+          if(!validConfigTarget(target)||configs[target.kind].has(target.id))return null;
+          const definition=value==="stock"?"stock":parseConfigSpec(value);
+          if(!definition)return null;
+          configs[target.kind].set(target.id,definition);
+        }
+      }
+      return configs;
+    } catch {return null;}
+  };
+  const configs=read();targetConfigCache={text,configs};return configs;
+}
+function configuredTargetIds(prefs:NativePreferences,kind:ConfigTarget["kind"]):string[]{
+  return [...(parseTargetConfigs(prefs.targetConfigs??"")?.[kind].keys()??[])];
+}
+function getTargetConfig(prefs:NativePreferences,target:ConfigTarget):TargetConfig|undefined {
+  const key=normalizeConfigTarget(target);
+  return parseTargetConfigs(prefs.targetConfigs??"")?.[key.kind].get(key.id);
+}
+// Notes for the editor: which exact configs this target shares a model or role with, and what
+// takes precedence. Model > Role; the two never merge.
+function targetShadowingNotes(prefs:NativePreferences,target:ConfigTarget,roleModels?:Readonly<Record<string,string>>):string[] {
+  const notes:string[]=[];
+  const key=normalizeConfigTarget(target);
+  const models=configuredTargetIds(prefs,"model");
+  const roles=configuredTargetIds(prefs,"role");
+  const bindings=Object.entries(roleModels??{}).map(([role,model])=>({role:normalizeRole(role),model}));
+  const list=(names:readonly string[])=>names.map(name=>`@${name}`).join(", ");
+  if(key.kind==="model"){
+    const shadowed=bindings.filter(binding=>binding.model===key.id&&roles.includes(binding.role)).map(binding=>binding.role);
+    if(shadowed.length)notes.push(`Role config${shadowed.length===1?"":"s"} ${list(shadowed)} ${shadowed.length===1?"is":"are"} not used on this model: a model config outranks role configs (they do not merge).`);
+    else if(roles.length)notes.push("Model configs outrank role configs: a session on this model uses this config even when a configured role also runs it (they do not merge).");
+  }
+  if(key.kind==="role"){
+    const model=bindings.find(binding=>binding.role===key.id)?.model;
+    if(model!==undefined){
+      if(models.includes(model))notes.push(`The model config for ${model} outranks this role config on that model (they do not merge).`);
+      const sharing=bindings.filter(binding=>binding.model===model&&binding.role!==key.id).map(binding=>binding.role);
+      if(sharing.length&&sharing.some(role=>roles.includes(role)))notes.push(`Roles ${list(sharing)} also run ${model}. Where more than one of them has a config, the first configured role matched by a session wins (they do not merge).`);
+      else if(sharing.length)notes.push(`Roles ${list(sharing)} also run ${model}, so this config applies to them too whenever that model runs.`);
+    }
+  }
+  if(prefs.toolProfile==="off"){
+    notes.push("Global toolProfile=off is active as a safety floor: non-stock presets and target configs cannot widen tools until toolProfile is changed.");
+  }
+  return notes;
+}
+function withTargetConfig(prefs:NativePreferences,target:ConfigTarget,definition:TargetConfig|undefined):string {
+  const configs=parseTargetConfigs(prefs.targetConfigs??"");
+  const key=normalizeConfigTarget(target);
+  if(!validConfigTarget(key)||!configs)throw new Error("Invalid saved model or role configs");
+  const updated=new Map(configs[key.kind]);
+  if(definition)updated.set(key.id,definition);else updated.delete(key.id);
+  const pack=(rows:ReadonlyMap<string,TargetConfig>)=>Object.fromEntries([...rows].map(([id,def])=>[id,def==="stock"?def:formatConfigSpec(def)]));
+  const text=JSON.stringify({model:pack(key.kind==="model"?updated:configs.model),role:pack(key.kind==="role"?updated:configs.role)});
+  if(!parseTargetConfigs(text))throw new Error("Invalid or oversized model and role configs");
+  return text;
+}
+type PresetTarget = {preset:string;source:"session"|"scope"|"model"|"agent"|"global"|"model-config"|"role-config";rule?:string};
+// Exact configs outrank routing rules. A model config beats every role config; among
+// roles, the first configured one in matchedRoles wins. They never merge.
+function exactConfigTarget(prefs:NativePreferences,model:string|null,matchedRoles?:readonly string[]):PresetTarget|undefined {
+  if(model){
+    const config=getTargetConfig(prefs,{kind:"model",id:model});
+    if(config)return {preset:config==="stock"?"stock":config.base,source:"model-config",rule:model};
+  }
+  for(const role of matchedRoles??[]){
+    if(typeof role!=="string")continue;
+    const id=normalizeRole(role);
+    const config=getTargetConfig(prefs,{kind:"role",id});
+    if(config)return {preset:config==="stock"?"stock":config.base,source:"role-config",rule:id};
+  }
+  return undefined;
+}
+function configForTarget(prefs:NativePreferences,target:PresetTarget):TargetConfig|undefined {
+  if(!target.rule)return undefined;
+  if(target.source==="model-config")return getTargetConfig(prefs,{kind:"model",id:target.rule});
+  if(target.source==="role-config")return getTargetConfig(prefs,{kind:"role",id:target.rule});
+  return undefined;
+}
+// Two configs are the same when every override setting resolves to the same effective value.
+function effectiveFingerprint(definition:CustomPresetDefinition):string {
+  const settings:NativePreferences={...definition.overrides,preset:definition.base};
+  return JSON.stringify(PRESET_OVERRIDE_KEYS.map(key=>effectiveSettingValue(settings,key)));
+}
+// The name a target's config shows as: inherit, Full OMP, a saved custom preset's exact name,
+// or the built-in name with the number of overrides.
+function describeTargetPreset(prefs:NativePreferences,config:TargetConfig|undefined,compact=false):string {
+  if(config===undefined)return "inherit";
+  if(config==="stock")return "Full OMP";
+  const fingerprint=effectiveFingerprint(config);
+  for(const [name,definition] of customPresetsFromPreferences(prefs))if(effectiveFingerprint(definition)===fingerprint)return name;
+  const base=compact?config.base:SETTING_DOCS.preset.choices[config.base]?.name??config.base;
+  const count=Object.keys(config.overrides).length;
+  return count===0?base:`${base} +${count}`;
+}
+function sessionPreset(scope:AgentScope,rules:readonly ModelRule[],agent:{kind?:string;name?:string}|null|undefined,model:string|null|undefined,global:unknown,roles?:readonly string[]):PresetTarget {
   if(!agentInScope(scope,agent))return {preset:"stock",source:"scope"};
-  const rule=matchModelRule(rules,model);
-  if(rule)return {preset:rule.preset,source:"model"};
+  const rule=matchModelRule(rules,model,roles);
+  if(rule)return {preset:rule.preset,source:"model",rule:rule.pattern};
   const name=agent?.kind==="main"?"main":typeof agent?.name==="string"?agent.name.trim().toLowerCase():"";
-  const own=scope.presets[name]??(agent?.kind==="sub"?scope.presets.all:undefined);
-  if(own)return {preset:own,source:"agent"};
+  if(hasOwn(scope.presets,name))return {preset:scope.presets[name],source:"agent",rule:name};
+  if(agent?.kind==="sub"&&hasOwn(scope.presets,"all"))return {preset:scope.presets.all,source:"agent",rule:"all"};
   return {preset:typeof global==="string"&&isRulePreset(global)?global:"inherit",source:"global"};
 }
-// Text settings carry their own grammar; null means valid.
-function nativeTextError(key:NativeSettingKey,text:string):string|null {
-  const parsed=key==="models"?parseModelRules(text):parseAgentScope(text);
-  return "error" in parsed?parsed.error:null;
+function presetDefinition(name:string,prefs:NativePreferences):CustomPresetDefinition|undefined {
+  if(isRulePreset(name))return {base:name,overrides:{}};
+  const parsed=parseCustomPresets(typeof prefs.customPresets==="string"?prefs.customPresets:"");
+  return "error" in parsed?undefined:parsed.get(name);
 }
-function nativeSettingValueValid(key:NativeSettingKey,field:NativeSettingField,v:unknown):boolean {
+function presetPreferenceKeys(base:RulePreset,overrides:NativePreferences):Set<NativeSettingKey> {
+  const specified=new Set<NativeSettingKey>();
+  const bundle=PRESETS[base as keyof typeof PRESETS] as Record<string,unknown>|undefined;
+  for(const key of Object.keys(bundle??{})){
+    const mapped=key==="profile"?"toolProfile":key==="compactionMode"?"compaction":key==="autoTelemetry"?"telemetry":key;
+    if(hasOwn(SETTINGS_SCHEMA,mapped))specified.add(mapped as NativeSettingKey);
+  }
+  for(const key of Object.keys(overrides))if(hasOwn(SETTINGS_SCHEMA,key))specified.add(key as NativeSettingKey);
+  return specified;
+}
+// Specific routing choices take precedence over global fields they define;
+// global target selection keeps the historic global-fields-over-preset order.
+// An exact model or role config is a complete definition: it replaces the global
+// feature fields rather than merging with them.
+function resolvedPresetPreferences(prefs:NativePreferences,target:PresetTarget):NativePreferences {
+  const out:NativePreferences={...prefs};
+  if(target.source==="model-config"||target.source==="role-config"){
+    const scoped=configForTarget(prefs,target);
+    if(scoped==="stock"){out.preset="stock";return out;}
+    if(scoped){
+      for(const key of PRESET_OVERRIDE_KEYS)delete out[key];
+      out.preset=scoped.base;
+      Object.assign(out,scoped.overrides);
+      if(prefs.toolProfile==="off")out.toolProfile="off";
+      return out;
+    }
+  }
+  if(target.source==="global"){
+    if(target.preset!=="inherit"&&isRulePreset(target.preset))out.preset=target.preset;
+    return out;
+  }
+  const definition=presetDefinition(target.preset,prefs);
+  if(!definition){out.preset=target.preset;return out;}
+  const specified=presetPreferenceKeys(definition.base,definition.overrides);
+  for(const key of specified)if(!(key==="toolProfile"&&prefs.toolProfile==="off"))delete out[key];
+  out.preset=definition.base;
+  Object.assign(out,definition.overrides);
+  // An explicit global off remains an unconditional tool-profile kill switch.
+  if(prefs.toolProfile==="off")out.toolProfile="off";
+  return out;
+}
+function customPresetsFromPreferences(prefs?:NativePreferences):Map<string,CustomPresetDefinition> {
+  const parsed=parseCustomPresets(typeof prefs?.customPresets==="string"?prefs.customPresets:"");
+  return "error" in parsed?new Map():parsed;
+}
+type RoutingInventory = {agents?:readonly string[];models?:readonly string[];roles?:readonly string[];roleModels?:Readonly<Record<string,string>>};
+function routingWarnings(prefs:NativePreferences,inventory?:RoutingInventory|null):string[] {
+  const warnings:string[]=[];
+  const custom=customPresetsFromPreferences(prefs);
+  const agentInventory=inventory?.agents;
+  if(Array.isArray(agentInventory)&&typeof prefs.agents==="string"){
+    const parsed=parseAgentScope(prefs.agents,custom);
+    if(!("error" in parsed)){
+      const known=new Set(agentInventory.filter((name):name is string=>typeof name==="string").map(name=>name.trim().toLowerCase()));
+      known.add("main");known.add("advisor");
+      for(const name of parsed.names)if(!known.has(name))warnings.push(`Freehand agents: "${name}" is not present in the current agent inventory.`);
+    }
+  }
+  const modelInventory=inventory?.models;
+  const roleInventory=inventory?.roles??(inventory?.roleModels?Object.keys(inventory.roleModels):undefined);
+  if(typeof prefs.models==="string"){
+    const parsed=parseModelRules(prefs.models,custom);
+    if(!("error" in parsed)){
+      if(Array.isArray(modelInventory)){
+        const models=modelInventory.filter((model):model is string=>typeof model==="string");
+        for(const rule of parsed){
+          if(rule.pattern.startsWith("@"))continue;
+          if(!models.some(model=>modelPatternMatches(rule.pattern,model)))warnings.push(`Freehand models: "${rule.pattern}=${rule.preset}" matches no current model.`);
+        }
+      }
+      // How Agents and Models combine, so neither silently cancels the other.
+      if(parsed.length){
+        const scope=parseAgentScope(typeof prefs.agents==="string"&&prefs.agents?prefs.agents:"main",custom);
+        if(!("error" in scope)){
+          if(!scope.all)warnings.push(`Freehand routing: Models rules apply only to agents listed in Agents (${formatAgentScope(scope)}); other subagents stay stock OMP even on a matching model. Add their names or all to Agents to route them.`);
+          const named=Object.entries(scope.presets);
+          if(named.length)warnings.push(`Freehand routing: on a model that matches a Models rule, the rule's preset replaces the Agents preset (${named.map(([agent,preset])=>`${agent}=${preset}`).join(", ")}) for that session. Narrow the Models patterns if you want an Agents preset to remain in effect.`);
+        }
+      }
+      if(Array.isArray(roleInventory)){
+        const roles=new Set(roleInventory.filter((role):role is string=>typeof role==="string").map(normalizeRole));
+        for(const rule of parsed){
+          if(!rule.pattern.startsWith("@"))continue;
+          const role=normalizeRole(rule.pattern);
+          if(!roles.has(role))warnings.push(`Freehand models: "${rule.pattern}=${rule.preset}" matches no current model role.`);
+        }
+      }
+    }
+  }
+  // Model > Role > Routing: exact configs outrank Models and Agents rules, and never merge with them.
+  const exactModels=configuredTargetIds(prefs,"model");
+  const exactRoles=configuredTargetIds(prefs,"role");
+  let hasModelRules=false;
+  if(typeof prefs.models==="string"){
+    const parsedModels=parseModelRules(prefs.models,custom);
+    hasModelRules=!("error" in parsedModels)&&parsedModels.length>0;
+  }
+  if(exactModels.length>0&&exactRoles.length>0){
+    warnings.push(`Freehand routing: exact model configs (${exactModels.join(", ")}) outrank exact role configs (${exactRoles.join(", ")}) on sessions running those models (they do not merge).`);
+  }
+  if(exactModels.length>0&&hasModelRules){
+    warnings.push(`Freehand routing: exact model configs (${exactModels.join(", ")}) outrank Models rules on sessions running those models (they do not merge), so a rule for the same model has no effect there.`);
+  }
+  if(exactRoles.length>0&&hasModelRules){
+    warnings.push(`Freehand routing: exact role configs (${exactRoles.join(", ")}) outrank Models rules when those roles run (they do not merge).`);
+  }
+  return warnings;
+}
+function settingsConflictKeys(before:SettingsSnapshot,latest:SettingsSnapshot,touched:readonly NativeSettingKey[]):{ok:true}|{ok:false;reason:string;keys:NativeSettingKey[]} {
+  if(latest.status!=="native")return {ok:false,reason:"Native plugin settings became unavailable while the editor was open.",keys:[]};
+  const guarded=new Set<NativeSettingKey>(touched);
+  // The routing keys are one document in practice, so touching any of them checks all of them.
+  const routing:NativeSettingKey[]=["customPresets","targetConfigs","preset","agents","models"];
+  if(routing.some(key=>guarded.has(key)))for(const key of routing)guarded.add(key);
+  const conflicts=[...guarded].filter(key=>latest.ignored.includes(key)||latest.preferences[key]!==before.preferences[key]);
+  if(conflicts.length>0){
+    return {ok:false,reason:`Saved settings changed externally (${conflicts.join(", ")}) while the editor was open. Re-open to avoid overwriting them.`,keys:conflicts};
+  }
+  return {ok:true};
+}
+function classifyModelInventory(models?:readonly string[]):{valid:string[];bare:string[]} {
+  const seen=new Set<string>();
+  const valid:string[]=[],bare:string[]=[];
+  for(const raw of models??[]){
+    if(typeof raw!=="string")continue;
+    const id=raw.trim();
+    if(!id||seen.has(id))continue;
+    seen.add(id);
+    if(validConfigTarget({kind:"model",id}))valid.push(id);else bare.push(id);
+  }
+  return {valid,bare};
+}
+// Text settings carry their own grammar; null means valid.
+function nativeTextErrorForCustom(key:NativeSettingKey,text:string,custom?:CustomPresetMap):string|null {
+  if(key==="targetConfigs")return parseTargetConfigs(text)?null:"Invalid model or role configs; use the configuration editor.";
+  const parsed=key==="models"?parseModelRules(text,custom):key==="agents"?parseAgentScope(text,custom):key==="customPresets"?parseCustomPresets(text):null;
+  return parsed&&"error" in parsed?parsed.error:null;
+}
+function nativeTextError(key:NativeSettingKey,text:string,combinedPrefs?:NativePreferences):string|null {
+  const custom=combinedPrefs?customPresetsFromPreferences(combinedPrefs):undefined;
+  return nativeTextErrorForCustom(key,text,custom);
+}
+function nativeSettingValueValid(key:NativeSettingKey,field:NativeSettingField,v:unknown,custom?:CustomPresetMap):boolean {
   if(field.type==="enum")return typeof v==="string"&&(field.values as readonly string[]).includes(v);
   if(field.type==="boolean")return typeof v==="boolean";
-  if(field.type==="string")return typeof v==="string"&&nativeTextError(key,v)===null;
+  if(field.type==="string")return typeof v==="string"&&nativeTextErrorForCustom(key,v,custom)===null;
   return typeof v==="number"&&Number.isInteger(v)&&v>=field.min&&v<=field.max;
 }
 function validateNativePreferences(value:unknown):SettingsSnapshot {
   if(!value||typeof value!=="object"||Array.isArray(value))return {status:"invalid",preferences:{},ignored:[],reason:"Native reader did not return a settings object."};
+  const source=value as Record<string,unknown>;
   const preferences:NativePreferences={},ignored:string[]=[];
+  let custom:CustomPresetMap|undefined;
+  if(hasOwn(source,"customPresets")){
+    const raw=source.customPresets;
+    if(typeof raw==="string"){
+      const parsed=parseCustomPresets(raw);
+      if("error" in parsed)ignored.push("customPresets");
+      else {preferences.customPresets=raw;custom=parsed;}
+    }else ignored.push("customPresets");
+  }
   for(const key of Object.keys(SETTINGS_SCHEMA) as (keyof typeof SETTINGS_SCHEMA)[]) {
-    if(!Object.prototype.hasOwnProperty.call(value,key))continue;
-    const field=SETTINGS_SCHEMA[key],v=(value as Record<string,unknown>)[key];
-    const ok=nativeSettingValueValid(key,field,v);
-    if(ok)preferences[key]=v as any; else ignored.push(key);
+    if(key==="customPresets"||!hasOwn(source,key))continue;
+    const field=SETTINGS_SCHEMA[key],v=source[key];
+    const ok=nativeSettingValueValid(key,field,v,custom);
+    if(ok)Object.assign(preferences,{[key]:v as NativeSettingValue}); else ignored.push(key);
   }
   // Unknown keys, including grants, deliberately never enter the projection.
   return {status:"native",preferences,ignored};
@@ -501,10 +1006,11 @@ async function readNativeSettings(cwd:string,enabled:boolean,reader?: (name:stri
 }
 // PluginManager.setPluginSetting writes the user plugin runtime config; reads
 // still merge project plugin overrides above it.
-async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:NativeSettingValue,writer?:NativeSettingWriter,api?:PluginSettingsApi):Promise<void> {
+async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:NativeSettingValue,writer?:NativeSettingWriter,api?:PluginSettingsApi,preferences?:NativePreferences):Promise<void> {
   if(typeof key!=="string"||!Object.prototype.hasOwnProperty.call(SETTINGS_SCHEMA,key))throw new Error(`Unknown native setting: ${String(key)}`);
   const field=SETTINGS_SCHEMA[key];
-  if(!nativeSettingValueValid(key,field,value))throw new Error(`Invalid value for native setting ${key}.`);
+  const custom=preferences?customPresetsFromPreferences(preferences):undefined;
+  if(!nativeSettingValueValid(key,field,value,custom))throw new Error(`Invalid value for native setting ${key}.`);
   if(typeof cwd!=="string"||!cwd)throw new Error("No native project scope.");
   if(writer!==undefined){
     if(typeof writer!=="function")throw new Error("Invalid native settings writer.");
@@ -528,7 +1034,7 @@ function mergePreferences<T extends {version:1;profile:string;promptMode:string;
   const overrideKeys=["preset","promptMode","toolProfile","skillMode","memoryMode","telemetry","cues","contextAccess","transcriptScope","compaction","compactionReserve","promptProjectContext","reminders","ttsr","intentTracing","bashOutput","autoPrune","meterStyle","editTiming"] as const;
   const hasOverride=overrideKeys.some(k=>{const v=p[k];return v!==undefined&&v!=="inherit";});
   if(!hasOverride)return base;
-  const original=base??({version:1,profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"lean",autoTelemetry:false,effortGrant:null} as T);
+  const original=base??({version:1,profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,effortGrant:null} as T);
   const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS]:null;
   const out:{profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;[key:string]:unknown}={...original,...preset};
   if(p.promptMode&&p.promptMode!=="inherit")out.promptMode=String(p.promptMode);
@@ -560,6 +1066,283 @@ function mergePreferences<T extends {version:1;profile:string;promptMode:string;
     if(out.profile!=="off"&&out.profile!==base.profile)out.profile=base.profile;
   }
   return out as T;
+}
+
+// ---- guidance.ts ----
+// /freehand explain: why a session is stock, or which preset is active, what it
+// effectively runs, and where that differs from the preset it resolved to. Pure:
+// it reads its input and never writes settings or calls a model.
+type GuidanceInput = {
+  target: PresetTarget;
+  preferences: NativePreferences;
+  active?: {profile:string;promptMode:string;contextAccess:string;compactionMode:string;telemetry:string;editTiming:string;editsPaused:boolean;promptRouting:string};
+};
+
+type ExplainActive = NonNullable<GuidanceInput["active"]>;
+type ExplainKey = "toolProfile" | "promptMode" | "contextAccess" | "compaction" | "telemetry" | "editTiming";
+type ExplainChoice = {readonly name:string;readonly description:string;readonly detail:string};
+
+// Settings a preset can set, in the order they are compared and reported.
+const EXPLAIN_KEYS: readonly ExplainKey[] = ["toolProfile", "promptMode", "contextAccess", "compaction", "telemetry", "editTiming"];
+// Preset bundle fields behind each setting (bundle names differ from setting names).
+const EXPLAIN_BUNDLE_FIELDS: Readonly<Record<ExplainKey, readonly string[]>> = {
+  toolProfile: ["profile"],
+  promptMode: ["promptMode"],
+  contextAccess: ["contextAccess"],
+  compaction: ["compaction", "compactionMode"],
+  telemetry: ["telemetry", "autoTelemetry"],
+  editTiming: ["editTiming"],
+};
+const EXPLAIN_TRY = "To try a preset: run /freehand guide in an interactive OMP session, or use /freehand preset <name> for this session only.";
+
+function explainConfiguration(input: GuidanceInput): string {
+  const {target, preferences, active} = input;
+  if (target.preset === "stock") {
+    return [
+      "Freehand explain: this session runs stock OMP.",
+      explainWhyStock(target, preferences),
+      `Leaves OMP alone: ${SETTING_DOCS.preset.choices.stock.detail}`,
+      EXPLAIN_TRY,
+    ].join("\n");
+  }
+  if (!active) {
+    const targetLine = target.preset === "inherit"
+      ? "Target: none (preset=inherit). An unassigned target inherits OMP's own rules untouched."
+      : `Target: ${explainPresetLabel(target.preset, explainCustomPresets(preferences))} from ${explainSourceText(target)}.`;
+    return [
+      "Freehand explain: no active Freehand state in this session, so Freehand leaves OMP alone here.",
+      targetLine,
+      EXPLAIN_TRY,
+    ].join("\n");
+  }
+  return explainActive(target, preferences, active);
+}
+
+function explainWhyStock(target: PresetTarget, prefs: NativePreferences): string {
+  switch (target.source) {
+    case "scope": {
+      const agents = typeof prefs.agents === "string" ? prefs.agents : SETTINGS_SCHEMA.agents.default;
+      return `Why (scope): this agent is not in the agents scope (saved agents=${agents}). Agents not listed run stock OMP.`;
+    }
+    case "model":
+      return `Why (rule): model rule "${target.rule}=stock" selects stock for this session.`;
+    case "agent":
+      return target.rule === "all"
+        ? "Why (rule): agent rule \"all=stock\" applies to subagents without their own preset."
+        : `Why (rule): agent rule "${target.rule}=stock" applies to this agent.`;
+    case "model-config":
+    case "role-config":
+      return `Why (config): ${explainSourceText(target)} selects Full OMP.`;
+    case "session":
+      return "Why (explicit): this session was set to stock with /freehand preset.";
+    case "global":
+      return "Why (explicit): the saved global preset is stock.";
+  }
+}
+
+function explainActive(target: PresetTarget, prefs: NativePreferences, active: ExplainActive): string {
+  const custom = explainCustomPresets(prefs);
+  const name = target.preset;
+  const exact=configForTarget(prefs,target);
+  const definition: CustomPresetDefinition | undefined = exact&&exact!=="stock"?exact:explainIsBuiltIn(name)?{base:name,overrides:{}}:custom.get(name);
+
+  const effectiveLines = [
+    explainToolsLine(explainToolValue(active.profile), active.contextAccess),
+    explainLine("promptMode", active.promptMode),
+    explainLine("contextAccess", active.contextAccess),
+    explainLine("compaction", active.compactionMode, "description"),
+    explainLine("telemetry", active.telemetry),
+    explainLine("editTiming", active.editTiming),
+    explainEditsLine(active, prefs),
+    explainRoutingLine(active.promptRouting),
+  ].map(line => `- ${line}`);
+  const lines = ["Freehand explain", explainPresetLine(target, custom), "", "Active now:", ...effectiveLines];
+  let unexplained = false;
+  if (definition) {
+    const comparison = explainComparison(target, definition, prefs, active);
+    unexplained = comparison.unexplained;
+    lines.push("", ...comparison.lines);
+  }
+  const checks = explainChecks(active, unexplained);
+  if (checks.length) lines.push("", "Checks:", ...checks.map(check => `- ${check}`));
+  return lines.join("\n");
+}
+
+function explainSourceText(target: PresetTarget): string {
+  switch (target.source) {
+    case "model-config":return `model config (${target.rule})`;
+    case "role-config":return `role config (${target.rule})`;
+    case "global":
+      return "the saved global preset";
+    case "session":
+      return "this session's /freehand preset";
+    case "scope":
+      return "the agents scope";
+    case "model":
+      return `model rule "${target.rule}=${target.preset}"`;
+    case "agent":
+      return target.rule === "all"
+        ? `agent rule "all=${target.preset}" (subagents without their own preset)`
+        : `agent rule "${target.rule}=${target.preset}"`;
+  }
+}
+
+function explainPresetLine(target: PresetTarget, custom: CustomPresetMap): string {
+  if (target.preset === "inherit") return ["Preset: none (preset=inherit). Saved settings and OMP defaults apply.", "Nothing assigns a preset here, so OMP's own rules apply except for the saved settings above."].join("\n");
+  const label = explainPresetLabel(target.preset, custom);
+  if (target.source === "global") return `Preset: ${label}, the saved global preset. No model rule, agent rule, or session preset applies.`;
+  return `Preset: ${label}, from ${explainSourceText(target)}.`;
+}
+
+function explainPresetLabel(name: string, custom: CustomPresetMap): string {
+  if (name === "inherit") return "none (preset=inherit)";
+  if (explainIsBuiltIn(name)) return explainName("preset", name);
+  const definition = custom.get(name);
+  if (!definition) return `${name} (not in the saved custom presets)`;
+  const changes = Object.entries(definition.overrides).map(([key, value]) => `${key}=${String(value)}`);
+  return `${name} (custom, based on ${explainName("preset", definition.base)}${changes.length ? `: ${changes.join(", ")}` : ""})`;
+}
+
+function explainIsBuiltIn(name: string): name is RulePreset {
+  return (RULE_PRESETS as readonly string[]).includes(name);
+}
+
+function explainCustomPresets(prefs: NativePreferences): CustomPresetMap {
+  const parsed = parseCustomPresets(typeof prefs.customPresets === "string" ? prefs.customPresets : "");
+  const all="error" in parsed?new Map<string,CustomPresetDefinition>():parsed;
+  return all;
+}
+
+function explainChoice(key: DocumentedSetting, value: string): ExplainChoice | undefined {
+  const doc: SettingDoc = SETTING_DOCS[key];
+  return doc.choices?.[value];
+}
+
+// Legacy saved profiles can carry a custom tool list, which no native setting names.
+function explainName(key: DocumentedSetting, value: string): string {
+  if (key === "toolProfile" && value === "custom") return "Custom list";
+  return explainChoice(key, value)?.name ?? value;
+}
+
+// One plain-English line: "Label: Choice. What it does."
+function explainLine(key: DocumentedSetting, value: string, sentence: "detail" | "description" = "detail"): string {
+  const choice = explainChoice(key, value);
+  const label = SETTING_DOCS[key].label;
+  if (!choice) return `${label}: ${value}.`;
+  return `${label}: ${choice.name}. ${sentence === "detail" ? choice.detail : `${choice.description}.`}`;
+}
+
+// The internal "context" profile is what toolProfile=native runs. Used on both sides
+// of every comparison, so the mapping has to stay identical in each place.
+function explainToolValue(profile: string): string {
+  return profile === "context" ? "native" : profile;
+}
+
+function explainToolsLine(tool: string, contextAccess: string): string {
+  if (tool === "custom") return "Tool access: custom list from the saved legacy profile.";
+  if ((tool === "native" || tool === "hybrid") && contextAccess === "file") {
+    const detail = (explainChoice("toolProfile", tool)?.detail ?? tool).replace(", plus freehand_context.", ".");
+    return `Tool access: ${explainName("toolProfile", tool)}. ${detail} freehand_context is not offered while Context access is Transcript file.`;
+  }
+  return explainLine("toolProfile", tool);
+}
+
+function explainEditsLine(active: ExplainActive, prefs: NativePreferences): string {
+  const saved = explainSavedText(prefs, "contextEditing");
+  let line = explainLine("contextEditing", active.editsPaused ? "paused" : "enabled");
+  if (active.editsPaused && saved !== "paused") line += " Paused in this session; saved contextEditing is not paused.";
+  if (!active.editsPaused && saved === "paused") line += " Saved contextEditing=paused is not in effect in this session.";
+  return line;
+}
+
+function explainRoutingLine(routing: string): string {
+  const note = routing.startsWith("native template") ? " The descriptive prompt is applied as a session-only template for this model." : "";
+  return `Prompt routing: ${routing}.${note}`;
+}
+
+function explainSavedText(prefs: NativePreferences, key: keyof NativePreferences): string | undefined {
+  const value = prefs[key];
+  return typeof value === "string" && value !== "inherit" ? value : undefined;
+}
+
+// Whether the preset, or a custom preset's own overrides, sets this setting.
+function explainPresetDefines(base: RulePreset, settings: NativePreferences, key: ExplainKey): boolean {
+  if (settings[key] !== undefined) return true;
+  const bundle = PRESETS[base as keyof typeof PRESETS] as Readonly<Record<string, unknown>> | undefined;
+  return EXPLAIN_BUNDLE_FIELDS[key].some(field => bundle !== undefined && field in bundle);
+}
+
+// The values the preset would run with alone, using the same merge and resolve
+// functions the session uses, so no separate baseline table exists to drift.
+function explainIntendedValues(settings: NativePreferences): Record<ExplainKey, string> {
+  const merged = mergePreferences(null, false, settings)!;
+  const mode = resolveModeSettings(settings);
+  const ui = effectiveUi(settings);
+  // Same precedence as the session's telemetry label: meter, ui, auto, adaptive, manual.
+  const telemetry = mode.meter ? "meter" : ui.uiTelemetry ? "ui" : merged.autoTelemetry ? "auto" : ui.adaptiveTelemetry ? "adaptive" : "manual";
+  return {
+    toolProfile: explainToolValue(merged.profile),
+    promptMode: merged.promptMode,
+    contextAccess: mode.contextAccess,
+    compaction: mode.compactionMode,
+    telemetry,
+    editTiming: mode.editTiming,
+  };
+}
+
+function explainComparison(target: PresetTarget, definition: CustomPresetDefinition, prefs: NativePreferences, active: ExplainActive): {lines: string[]; unexplained: boolean} {
+  const settings: NativePreferences = {...definition.overrides, preset: definition.base};
+  const intended = explainIntendedValues(settings);
+  const effective: Record<ExplainKey, string> = {
+    toolProfile: explainToolValue(active.profile),
+    promptMode: active.promptMode,
+    contextAccess: active.contextAccess,
+    compaction: active.compactionMode,
+    telemetry: active.telemetry,
+    editTiming: active.editTiming,
+  };
+  const presetName = explainIsBuiltIn(target.preset)?explainName("preset",target.preset):`${target.preset} (custom)`;
+  const working=target.source==="model-config"||target.source==="role-config";
+  const isGlobal = target.source === "global"&&!working;
+  const differences: string[] = [];
+  const notInEffect: string[] = [];
+  let unexplained = false;
+  for (const key of EXPLAIN_KEYS) {
+    const saved = working&&!(key==="toolProfile"&&prefs.toolProfile==="off")?undefined:explainSavedText(prefs, key);
+    const wanted = intended[key];
+    const actual = effective[key];
+    const defined = explainPresetDefines(definition.base, settings, key);
+    if (actual !== wanted) {
+      const head = `${SETTING_DOCS[key].label}: ${explainName(key, actual)} instead of ${explainName(key, wanted)}.`;
+      if (saved !== undefined && saved === actual) {
+        const cause = !defined ? `Saved ${key}=${saved} fills a field the ${presetName} preset leaves unset.`
+          : isGlobal ? `Saved ${key}=${saved} is a global setting and beats the ${presetName} preset.`
+          : `Matches saved ${key}=${saved}.`;
+        differences.push(`- ${head} ${cause}`);
+      } else {
+        unexplained = true;
+        const note = saved === undefined ? "" : ` Saved ${key}=${saved} is not in effect.`;
+        differences.push(`- ${head} Not explained by saved settings: a session change, a saved legacy profile, or a prompt template may be the cause.${note}`);
+      }
+    } else if (saved !== undefined && saved !== actual) {
+      notInEffect.push(!isGlobal && defined
+        ? `- Saved ${key}=${saved} is overridden here by the ${presetName} preset, which sets ${SETTING_DOCS[key].label} to ${explainName(key, wanted)}.`
+        : `- Saved ${key}=${saved} is not in effect in this session.`);
+    }
+  }
+  const lines = [differences.length ? `Compared with the ${presetName} preset:` : `Compared with the ${presetName} preset: no differences.`, ...differences];
+  if (notInEffect.length) lines.push("", "Saved settings not in effect here:", ...notInEffect);
+  return {lines, unexplained};
+}
+
+// At most two checks, in priority order; each is a question to verify, not a change to make.
+function explainChecks(active: ExplainActive, unexplained: boolean): string[] {
+  const checks: string[] = [];
+  if (active.editsPaused) checks.push("Check that the pause is intended: while edits are paused the model sees the original history, and saved edits apply again only after edits resume.");
+  if (active.profile === "bash") checks.push(`Check that Bash covers file operations. OMP-native delegation and session tools are kept when available; use /freehand tools to see the actual selection.${active.contextAccess === "file" ? " With Transcript file access, check that bash alone can reach the transcript file." : ""}`);
+  if (active.editTiming === "cache-aware" && !active.editsPaused && active.contextAccess !== "tool") checks.push("Check for held transcript edits: while the cache is warm, cache-aware timing can hold an edit, so an expected transcript edit may not have reached the model yet.");
+  if (unexplained) checks.push("Check for a session change, a saved legacy profile, or a prompt template behind the differences not explained by saved settings.");
+  return checks.slice(0, 2);
 }
 
 // ---- compat.ts ----
@@ -612,20 +1395,1001 @@ function prepareCached(s:any,base:string[],skills:unknown,compute:()=>any){
   s.promptCache=key?{key,value}:undefined;return value;
 }
 
+// ---- terminal-input.ts ----
+type TerminalKey =
+  | "up" | "down" | "left" | "right"
+  | "tab" | "backtab" | "enter" | "escape"
+  | "backspace" | "delete"
+  | "pageup" | "pagedown" | "home" | "end";
+
+type TerminalEvent =
+  | { kind: "key"; key: TerminalKey }
+  | { kind: "char"; text: string }
+  | { kind: "paste"; text: string }
+  | { kind: "noop" };
+
+const tiCsiKeys: Readonly<Record<string, TerminalKey>> = {
+  "\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left",
+  "\x1b[Z": "backtab", "\x1b[1;2Z": "backtab",
+  "\x1b[27u": "escape",
+  "\x1b[3~": "delete",
+  "\x1b[5~": "pageup", "\x1b[6~": "pagedown",
+  "\x1b[H": "home", "\x1b[1~": "home", "\x1b[F": "end", "\x1b[4~": "end",
+};
+const tiSs3Keys: Readonly<Record<string, TerminalKey>> = {
+  "\x1bOA": "up", "\x1bOB": "down", "\x1bOC": "right", "\x1bOD": "left",
+  "\x1bOH": "home", "\x1bOF": "end",
+};
+
+const tiIsControl = (code: number) => code < 0x20 || code === 0x7f;
+
+/** Stateful terminal input parser handling CSI/SS3/CSI-u, coalesced chunks, and split bracketed paste. */
+function createTerminalInputParser(): (data: string) => TerminalEvent[] {
+  let inPaste = false;
+  let pasteBuffer = "";
+  return (data: string): TerminalEvent[] => {
+    const events: TerminalEvent[] = [];
+    let i = 0;
+    while (i < data.length) {
+      if (inPaste) {
+        const end = data.indexOf("\x1b[201~", i);
+        if (end === -1) {
+          pasteBuffer += data.slice(i);
+          break;
+        }
+        pasteBuffer += data.slice(i, end);
+        events.push({ kind: "paste", text: pasteBuffer });
+        pasteBuffer = "";
+        inPaste = false;
+        i = end + 6;
+        continue;
+      }
+      const ch = data[i];
+      if (ch === "\x1b") {
+        if (i === data.length - 1) {
+          events.push({ kind: "key", key: "escape" });
+          i++;
+          continue;
+        }
+        const next = data[i + 1];
+        if (next === "[") {
+          if (data.startsWith("\x1b[200~", i)) {
+            inPaste = true;
+            pasteBuffer = "";
+            i += 6;
+            continue;
+          }
+          if (data.startsWith("\x1b[201~", i)) {
+            events.push({ kind: "noop" });
+            i += 6;
+            continue;
+          }
+          let j = i + 2;
+          while (j < data.length) {
+            const c = data.charCodeAt(j);
+            if (c >= 0x40 && c <= 0x7e) break;
+            if (c < 0x20 || c > 0x3f) { j = data.length; break; }
+            j++;
+          }
+          if (j < data.length) {
+            const seq = data.slice(i, j + 1);
+            const mapped = tiCsiKeys[seq];
+            events.push(mapped ? { kind: "key", key: mapped } : { kind: "noop" });
+            i = j + 1;
+          } else {
+            events.push({ kind: "noop" });
+            i = data.length;
+          }
+          continue;
+        }
+        if (next === "O") {
+          if (i + 2 < data.length) {
+            const seq = data.slice(i, i + 3);
+            const mapped = tiSs3Keys[seq];
+            events.push(mapped ? { kind: "key", key: mapped } : { kind: "noop" });
+            i += 3;
+          } else {
+            events.push({ kind: "noop" });
+            i = data.length;
+          }
+          continue;
+        }
+        if (next === "]") {
+          let j = i + 2;
+          while (j < data.length) {
+            if (data[j] === "\x07") { j++; break; }
+            if (data[j] === "\x1b" && data[j + 1] === "\\") { j += 2; break; }
+            j++;
+          }
+          events.push({ kind: "noop" });
+          i = j;
+          continue;
+        }
+        // Alt+key or unknown escape prefix: never treat as Escape or raw shortcut.
+        const cp = data.codePointAt(i + 1);
+        i += 1 + (cp !== undefined && cp > 0xffff ? 2 : 1);
+        events.push({ kind: "noop" });
+        continue;
+      }
+      if (ch === "\t") { events.push({ kind: "key", key: "tab" }); i++; continue; }
+      if (ch === "\r") { events.push({ kind: "key", key: "enter" }); i += data[i + 1] === "\n" ? 2 : 1; continue; }
+      if (ch === "\n") { events.push({ kind: "key", key: "enter" }); i++; continue; }
+      if (ch === "\x7f" || ch === "\b") { events.push({ kind: "key", key: "backspace" }); i++; continue; }
+      if (tiIsControl(ch.charCodeAt(0))) { events.push({ kind: "noop" }); i++; continue; }
+      let j = i;
+      while (j < data.length && !tiIsControl(data.charCodeAt(j))) j++;
+      const run = data.slice(i, j);
+      const chars = Array.from(run);
+      events.push(chars.length === 1 ? { kind: "char", text: chars[0] } : { kind: "paste", text: run });
+      i = j;
+    }
+    return events;
+  };
+}
+
+function tokenizeTerminalInput(data: string): TerminalEvent[] {
+  return createTerminalInputParser()(data);
+}
+
+function tiCodePointWidth(cp: number): number {
+  if (
+    cp === 0x200d ||
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f)
+  ) return 0;
+  if (
+    cp >= 0x1f000 ||
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    cp === 0x2329 || cp === 0x232a ||
+    (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6)
+  ) return 2;
+  return 1;
+}
+
+function visibleTextWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) width += tiCodePointWidth(ch.codePointAt(0)!);
+  return width;
+}
+
+function clipConfigText(text: string, width: number): string {
+  if (width <= 0) return "";
+  if (visibleTextWidth(text) <= width) return text;
+  if (width === 1) {
+    for (const ch of text) return tiCodePointWidth(ch.codePointAt(0)!) <= 1 ? ch : "…";
+    return "";
+  }
+  const budget = width - 1;
+  let out = "", used = 0;
+  for (const ch of text) {
+    const w = tiCodePointWidth(ch.codePointAt(0)!);
+    if (used + w > budget) break;
+    out += ch;
+    used += w;
+  }
+  return `${out}…`;
+}
+
+function padConfigText(text: string, width: number): string {
+  const pad = width - visibleTextWidth(text);
+  return pad > 0 ? `${text}${" ".repeat(pad)}` : text;
+}
+
+/** Wraps all text across explicit newlines with no truncation cap. */
+function wrapConfigLines(text: string, width: number): string[] {
+  const limit = Math.max(1, width);
+  const out: string[] = [];
+  for (const paragraph of text.split("\n")) {
+    if (!paragraph) { out.push(""); continue; }
+    let line = "", lineWidth = 0;
+    const words = paragraph.split(/(\s+)/);
+    for (const token of words) {
+      if (!token) continue;
+      const isSpace = /^\s+$/.test(token);
+      if (isSpace && !line) continue;
+      const tw = visibleTextWidth(token);
+      if (lineWidth + tw <= limit) {
+        line += token;
+        lineWidth += tw;
+        continue;
+      }
+      if (line.trimEnd()) {
+        out.push(line.trimEnd());
+        line = "";
+        lineWidth = 0;
+      }
+      if (isSpace) continue;
+      if (tw <= limit) {
+        line = token;
+        lineWidth = tw;
+      } else {
+        for (const ch of token) {
+          const cw = tiCodePointWidth(ch.codePointAt(0)!);
+          if (lineWidth + cw > limit && line) {
+            out.push(line);
+            line = ch;
+            lineWidth = cw;
+          } else {
+            line += ch;
+            lineWidth += cw;
+          }
+        }
+      }
+    }
+    if (line.trimEnd()) out.push(line.trimEnd());
+  }
+  return out;
+}
+
+function wrapConfigText(text: string, width: number, limit: number): string[] {
+  if (!text || limit <= 0) return [];
+  const all = wrapConfigLines(text, width);
+  if (all.length <= limit) return all;
+  const kept = all.slice(0, limit - 1);
+  kept.push(clipConfigText(all.slice(limit - 1).join(" "), Math.max(1, width)));
+  return kept;
+}
+
+/** Section tabs: the active section always shows; neighbours join while they fit, and ‹ › mark hidden ones. */
+function configSectionStrip(names: readonly string[], active: number, width: number): string {
+  if (!names.length) return "";
+  const span = (first: number, last: number) =>
+    `${first > 0 ? "‹ " : ""}${names.slice(first, last + 1).map((name, k) => (first + k === active ? `[${name}]` : name)).join("  /  ")}${last < names.length - 1 ? " ›" : ""}`;
+  let from = active, to = active;
+  for (let grew = true; grew;) {
+    grew = false;
+    if (from > 0 && visibleTextWidth(span(from - 1, to)) <= width) { from--; grew = true; }
+    if (to < names.length - 1 && visibleTextWidth(span(from, to + 1)) <= width) { to++; grew = true; }
+  }
+  return clipConfigText(span(from, to), width);
+}
+
+// ---- config-editor.ts ----
+type ConfigEditorChoice = { value: NativeSettingValue | undefined; label: string; description?: string };
+type ConfigNumberRange = { min: number; max: number; step: number; defaultValue: number };
+type ConfigEditorField = {
+  key: NativeSettingKey; label: string; help: string; base: ConfigEditorChoice;
+  choices?: readonly ConfigEditorChoice[]; range?: ConfigNumberRange;
+};
+type ConfigEditorPreset = { label: string; detail: string; config: TargetConfig };
+type ConfigEditorOptions = {
+  title: string; note?: string; effectiveSource?: string; readOnlyReason?: string;
+  start: TargetConfig | undefined; defaults: CustomPresetDefinition;
+  sections: readonly { name: string; keys: readonly NativeSettingKey[] }[];
+  field: (key: NativeSettingKey, draft: CustomPresetDefinition) => ConfigEditorField;
+  presets: readonly ConfigEditorPreset[];
+  supportsInheritance?: boolean; supportsSnapshot?: boolean;
+  reviewLines?: (config: TargetConfig | undefined) => string[];
+  // start stays the saved baseline for changed() and review; initialDraft only seeds the draft.
+  initialDraft?: TargetConfig | undefined;
+  initialLoadedName?: string;
+  enablePresetKey?: boolean;
+  topTabs?: { labels: readonly string[]; active: number; selectedBanner?: string; activeBanner?: string; liveBanner?: string };
+  onTabKey?: (tabIndex: number) => void;
+};
+type ConfigEditorResult =
+  | { action: "save"; config: TargetConfig | undefined; confirmed?: boolean }
+  | { action: "snapshot"; config: CustomPresetDefinition }
+  | { action: "cancel" };
+type ConfigEditorHost = { size(): { columns: number; rows: number }; requestRender(): void };
+type ConfigEditorTheme = { fg(color: "accent" | "muted" | "warning", text: string): string; bold(text: string): string };
+type ConfigEditorComponent = { render(width: number): string[]; handleInput(data: string): void; invalidate(): void };
+
+const configOverlayOptions = {
+  overlay: true,
+  fullscreen: true, // OMP native surfaces; the terminal overlay API uses overlayOptions.
+  overlayOptions: { fullscreen: true, width: "100%", maxHeight: "100%", anchor: "top-center", margin: 0 },
+} as const;
+
+function settingsViewport(columns: number): { width: number; padding: string } {
+  const width = Math.min(columns, 136);
+  return { width, padding: " ".repeat(Math.floor((columns - width) / 2) + 2) };
+}
+
+function followListCursor(offset: number, selected: number, capacity: number, count: number): number {
+  const visible = Math.min(Math.max(offset, selected - capacity + 1), selected);
+  return Math.max(0, Math.min(visible, count - capacity));
+}
+
+type CeMode =
+  | { kind: "presets" | "choices"; index: number }
+  | { kind: "number"; text: string; replace: boolean; error?: string }
+  | { kind: "review"; scroll: number }
+  | { kind: "detail"; scroll: number }
+  | { kind: "search"; query: string; index: number }
+  | { kind: "dirty"; intent: "cancel"; index: number }
+  | { kind: "dirty"; intent: "load-preset"; preset?: ConfigEditorPreset; index: number }
+  | { kind: "dirty"; intent: "switch-tab"; tabIndex: number; index: number };
+
+type CeListRow = { label: string; value?: string; edited?: boolean };
+
+const ceNoKeys: readonly NativeSettingKey[] = [];
+const ceMinColumns = 40;
+const ceMinRows = 12;
+const ceCycle = (index: number, delta: number, size: number) => (size > 0 ? (index + delta + size) % size : 0);
+
+/** A value is valid when it lies in [min, max] and on the min + k*step grid. */
+function ceValidNumber(range: ConfigNumberRange, value: number): boolean {
+  const steps = (value - range.min) / range.step;
+  return Number.isFinite(value) && value >= range.min && value <= range.max && Math.abs(steps - Math.round(steps)) < 1e-9;
+}
+/** One grid step from current (snapped onto the grid first), clamped to [min, max]. */
+function ceSteppedValue(range: ConfigNumberRange, current: number, delta: number): number {
+  const from = Number.isFinite(current) ? current : range.min;
+  const top = Math.floor((range.max - range.min) / range.step + 1e-9);
+  return range.min + Math.min(top, Math.max(0, Math.round((from - range.min) / range.step) + delta)) * range.step;
+}
+
+function ceTargetConfigsEqual(a: TargetConfig | undefined, b: TargetConfig | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a === "stock" || b === "stock") return false;
+  if (a.base !== b.base) return false;
+  const keys = new Set([...Object.keys(a.overrides), ...Object.keys(b.overrides)]);
+  for (const key of keys) {
+    if (a.overrides[key as NativeSettingKey] !== b.overrides[key as NativeSettingKey]) return false;
+  }
+  return true;
+}
+
+function ceDefaultReviewLines(
+  options: ConfigEditorOptions,
+  before: TargetConfig | undefined,
+  after: TargetConfig | undefined,
+  fieldFor: (key: NativeSettingKey, draft: CustomPresetDefinition) => ConfigEditorField,
+): string[] {
+  const lines: string[] = [];
+  if (after === undefined) {
+    lines.push("Remove this exact configuration and return to inherited routing.");
+    return lines;
+  }
+  if (after === "stock") {
+    lines.push("Use Full OMP (stock) for this target: Freehand stays out completely.");
+    return lines;
+  }
+  if (!before) lines.push(`Create an exact configuration (based on ${after.base}).`);
+  else if (before === "stock") lines.push(`Replace Full OMP with active configuration (based on ${after.base}).`);
+  else if (before.base !== after.base) lines.push(`Based on: ${before.base} → ${after.base}`);
+  const ref = before && before !== "stock" ? before : options.defaults;
+  for (const sec of options.sections) {
+    for (const key of sec.keys) {
+      const was = ref.overrides[key];
+      const now = after.overrides[key];
+      if (was === now && (before && before !== "stock" ? before.base : options.defaults.base) === after.base) continue;
+      const f = fieldFor(key, after);
+      const fromText = was === undefined ? fieldFor(key, ref).base.label : (f.choices?.find(c => c.value === was)?.label ?? String(was));
+      const toText = now === undefined ? f.base.label : (f.choices?.find(c => c.value === now)?.label ?? String(now));
+      if (fromText !== toText) lines.push(`${f.label}: ${fromText} → ${toText}`);
+    }
+  }
+  if (Object.keys(after.overrides).length === 0 && options.supportsInheritance) {
+    lines.push(`Note: even with all fields same as ${after.base}, this exact config shadows routing rules. Use X to inherit routing instead.`);
+  }
+  return lines.length ? lines : [`Save configuration based on ${after.base}.`];
+}
+
+/** Native rows UI component. The host owns focus and rendering; no writes happen here. */
+function createConfigEditorComponent(
+  options: ConfigEditorOptions,
+  host: ConfigEditorHost,
+  theme: ConfigEditorTheme,
+  done: (result: ConfigEditorResult) => void,
+): ConfigEditorComponent {
+  let config: TargetConfig | undefined = "initialDraft" in options ? options.initialDraft : options.start;
+  let loadedName: string | undefined = options.initialLoadedName;
+  let section = 0;
+  let row = 0;
+  let mode: CeMode | undefined;
+  let detailScroll = 0;
+  let notice: string | undefined;
+  let finished = false;
+  let lastTooSmall = false;
+  const parseInput = createTerminalInputParser();
+
+  const sectionNames = options.sections.map(item => item.name);
+  const sectionCount = options.sections.length;
+  const active = () => (config === "stock" ? undefined : config ?? options.defaults);
+  const sectionKeys = (): readonly NativeSettingKey[] => options.sections[section]?.keys ?? ceNoKeys;
+
+  let memoDraft: CustomPresetDefinition | undefined;
+  let memoFields = new Map<NativeSettingKey, ConfigEditorField>();
+  const fieldFor = (key: NativeSettingKey, draft: CustomPresetDefinition) => {
+    if (draft !== memoDraft) { memoDraft = draft; memoFields = new Map(); }
+    let field = memoFields.get(key);
+    if (!field) { field = options.field(key, draft); memoFields.set(key, field); }
+    return field;
+  };
+  const currentField = () => {
+    const draft = active(), key = sectionKeys()[row];
+    return draft && key !== undefined ? fieldFor(key, draft) : undefined;
+  };
+  const optionsFor = (field: ConfigEditorField) => [field.base, ...(field.choices ?? [])];
+  // Exact index: -1 means an unrecognized stored enum value (never silently coerced to 0).
+  const rawChoiceIndex = (field: ConfigEditorField, draft: CustomPresetDefinition) => {
+    const stored = draft.overrides[field.key];
+    return optionsFor(field).findIndex(item => item.value === stored);
+  };
+  const isUnknownChoice = (field: ConfigEditorField, draft: CustomPresetDefinition) =>
+    !field.range && draft.overrides[field.key] !== undefined && rawChoiceIndex(field, draft) === -1;
+
+  const replace = (field: ConfigEditorField, value: NativeSettingValue | undefined) => {
+    const draft = active();
+    if (!draft || draft.overrides[field.key] === value) return;
+    const overrides = { ...draft.overrides };
+    if (value === undefined) delete overrides[field.key]; else overrides[field.key] = value;
+    config = { base: draft.base, overrides };
+    detailScroll = 0;
+  };
+  const stepField = (field: ConfigEditorField, draft: CustomPresetDefinition, delta: number) => {
+    if (field.range) {
+      const range = field.range;
+      const effective = Number(draft.overrides[field.key] ?? range.defaultValue);
+      const next = ceSteppedValue(range, effective, delta);
+      if (next !== effective) replace(field, next);
+      return;
+    }
+    const idx = rawChoiceIndex(field, draft);
+    if (idx === -1) {
+      notice = `Unrecognized value "${String(draft.overrides[field.key])}". Press Enter to choose a known option or Del for default.`;
+      return;
+    }
+    const choices = optionsFor(field);
+    replace(field, choices[ceCycle(idx, delta, choices.length)].value);
+  };
+  const changed = () => !ceTargetConfigsEqual(options.start, config);
+  const finish = (result: ConfigEditorResult) => { finished = true; done(result); };
+  const presetKeyOn = options.enablePresetKey !== false;
+  const leaveForTab = (tabIndex: number) => {
+    finished = true;
+    options.onTabKey?.(tabIndex);
+  };
+
+  const initialPresetIndex = () => {
+    if (loadedName) {
+      const byName = options.presets.findIndex(p => p.label === loadedName);
+      if (byName >= 0) return byName;
+    }
+    const current = config ?? options.defaults;
+    const byConfig = options.presets.findIndex(p => ceTargetConfigsEqual(p.config, current));
+    return byConfig >= 0 ? byConfig : 0;
+  };
+
+  const searchMatches = (query: string, draft: CustomPresetDefinition) => {
+    const q = query.trim().toLowerCase();
+    const hits: { section: number; row: number; field: ConfigEditorField; sectionName: string }[] = [];
+    for (let s = 0; s < options.sections.length; s++) {
+      const keys = options.sections[s].keys;
+      for (let r = 0; r < keys.length; r++) {
+        const f = fieldFor(keys[r], draft);
+        if (!q || f.label.toLowerCase().includes(q) || f.key.toLowerCase().includes(q) || f.help.toLowerCase().includes(q) ||
+          (f.choices?.some(c => c.label.toLowerCase().includes(q) || (c.description?.toLowerCase().includes(q) ?? false)) ?? false)) {
+          hits.push({ section: s, row: r, field: f, sectionName: options.sections[s].name });
+        }
+      }
+    }
+    return hits;
+  };
+
+  const fullDetailDocument = (field: ConfigEditorField, draft: CustomPresetDefinition): string => {
+    const parts: string[] = [field.help];
+    if (isUnknownChoice(field, draft)) {
+      parts.unshift(`Warning: unrecognized saved value "${String(draft.overrides[field.key])}". Press Enter to pick a known option, Del to reset to default, or Esc to keep unchanged.`);
+    }
+    if (field.range) {
+      parts.push(`Range: ${field.range.min}–${field.range.max}, step ${field.range.step}, default ${field.range.defaultValue}.`);
+    } else {
+      parts.push("", "Options:");
+      for (const opt of optionsFor(field)) {
+        const activeMark = draft.overrides[field.key] === opt.value ? " (current)" : "";
+        parts.push(`• ${opt.label}${activeMark}${opt.description ? ` — ${opt.description}` : ""}`);
+      }
+    }
+    return parts.join("\n");
+  };
+
+  const canSavePreset = (draft: CustomPresetDefinition | undefined): draft is CustomPresetDefinition =>
+    !!draft && !!options.supportsSnapshot && !options.readOnlyReason;
+  const dirtyChoicesFor = (m: Extract<CeMode, { kind: "dirty" }>, draft: CustomPresetDefinition | undefined): string[] =>
+    m.intent === "load-preset"
+      ? ["Keep current draft (stay)", `Replace draft with ${m.preset?.label ?? "preset"}`]
+      : [
+        "Keep editing (stay)",
+        "Review & save",
+        m.intent === "switch-tab" ? "Discard changes & switch tab" : "Discard changes & exit",
+        ...(canSavePreset(draft) ? ["Save as preset"] : []),
+      ];
+  let listOffset = 0;
+  let listView: CeMode | number | undefined;
+
+  return {
+    render(width: number): string[] {
+      const screenRows = host.size().rows;
+      const screen = Number.isFinite(screenRows) ? screenRows : 24;
+      lastTooSmall = width < ceMinColumns || screen < ceMinRows;
+      if (lastTooSmall) {
+        const w = Math.max(1, width);
+        const compact = [
+          theme.bold(clipConfigText("FREEHAND SETTINGS", w)),
+          theme.fg("warning", clipConfigText(`Terminal too small (${width}x${screen}).`, w)),
+          theme.fg("muted", clipConfigText(`Resize to >=${ceMinColumns}x${ceMinRows} or press Esc.`, w)),
+        ];
+        return compact.slice(0, Math.max(1, screen));
+      }
+
+      const { width: viewportWidth, padding: pad } = settingsViewport(width);
+      const W = viewportWidth - 4;
+      const fit = (text: string) => clipConfigText(text, W);
+      const draft = active(), field = currentField(), dirty = changed();
+      const status = config === "stock"
+        ? "Full OMP · Freehand bypassed"
+        : config
+          ? `Based on ${config.base}`
+          : `Inherits defaults · ${options.defaults.base}`;
+
+      const tabs = options.topTabs;
+      const header: string[] = [
+        ...(tabs ? [
+          theme.bold(theme.fg("accent", fit("Freehand · Settings"))),
+          ...(tabs.selectedBanner ? [theme.bold(theme.fg("accent", fit(tabs.selectedBanner)))] : []),
+          ...(tabs.activeBanner ? [theme.fg("muted", fit(tabs.activeBanner))] : []),
+          ...(tabs.liveBanner ? [theme.fg("warning", fit(tabs.liveBanner))] : []),
+          ...(options.readOnlyReason ? [theme.fg("warning", fit(`Read-only: ${options.readOnlyReason}`))] : []),
+          theme.fg("accent", configSectionStrip(tabs.labels, tabs.active, W)),
+        ] : [theme.bold(fit(`FREEHAND SETTINGS  /  ${options.title}`))]),
+        theme.fg(dirty ? "warning" : "muted", fit(`${status}${loadedName ? ` · loaded ${loadedName}` : ""}  |  ${dirty ? "Unsaved changes" : "No unsaved changes"}`)),
+      ];
+      if (options.effectiveSource && !tabs) header.push(theme.fg("muted", fit(`Session active: ${options.effectiveSource}`)));
+      if (options.note) header.push(theme.fg("muted", fit(options.note)));
+      if (options.readOnlyReason && !tabs) header.push(theme.fg("warning", fit(`Read-only: ${options.readOnlyReason}`)));
+      if (notice) header.push(theme.fg("warning", fit(notice)));
+
+      // The host anchors overlays by their rendered height. Reserve the same screen for
+      // every field and mode, rather than resizing the overlay to fit the current help.
+      const frame = (head: string[], mid: string[], tail: string[]): string[] => {
+        const room = screen - head.length - tail.length;
+        const body = Array.from({ length: room }, (_, i) => mid[i] ?? "");
+        return [...head, ...body, ...tail].map(line => pad + line);
+      };
+
+      // Full-screen modes: review and full detail reader.
+      if (mode?.kind === "review") {
+        const rawLines = options.reviewLines ? options.reviewLines(config) : ceDefaultReviewLines(options, options.start, config, fieldFor);
+        const wrapped = rawLines.flatMap(line => wrapConfigLines(line, W));
+        const hint = "↑↓/PgUp/PgDn Scroll  ·  Enter Confirm & save  ·  Esc Back to editor";
+        const hintLines = wrapConfigText(hint, W, 2);
+        const bodyCap = screen - header.length - hintLines.length - 1;
+        const maxScroll = Math.max(0, wrapped.length - bodyCap);
+        if (mode.scroll > maxScroll) mode.scroll = maxScroll;
+        const shown = wrapped.slice(mode.scroll, mode.scroll + bodyCap);
+        const suffix = wrapped.length > bodyCap ? ` · lines ${mode.scroll + 1}-${mode.scroll + shown.length}/${wrapped.length}` : "";
+        return frame([...header, theme.fg("accent", fit(`REVIEW CHANGES  /  ${options.title}${suffix}`))], shown, hintLines.map(line => theme.fg("muted", line)));
+      }
+
+      if (mode?.kind === "detail" && field && draft) {
+        const wrapped = wrapConfigLines(fullDetailDocument(field, draft), W);
+        const hint = "↑↓/PgUp/PgDn Scroll  ·  Esc or ? Back to editor";
+        const hintLines = wrapConfigText(hint, W, 2);
+        const bodyCap = screen - header.length - hintLines.length - 1;
+        const maxScroll = Math.max(0, wrapped.length - bodyCap);
+        if (mode.scroll > maxScroll) mode.scroll = maxScroll;
+        const shown = wrapped.slice(mode.scroll, mode.scroll + bodyCap);
+        const suffix = wrapped.length > bodyCap ? ` · lines ${mode.scroll + 1}-${mode.scroll + shown.length}/${wrapped.length}` : "";
+        return frame([...header, theme.fg("accent", fit(`DETAILS  /  ${field.label}${suffix}`))], shown, hintLines.map(line => theme.fg("muted", line)));
+      }
+
+      const primaryActions = [
+        ...(!options.readOnlyReason ? ["S Review & save"] : []),
+        ...(canSavePreset(draft) ? ["C Save as preset"] : []),
+      ].join("  ·  ");
+      const mainCommands = [
+        ...(!options.readOnlyReason && presetKeyOn && options.presets.length ? ["P Load preset"] : []),
+        ...(!options.readOnlyReason && options.supportsInheritance && config ? ["X Inherit"] : []),
+        ...(draft ? ["/ Search", "? Full help"] : []),
+        ...(tabs && options.onTabKey ? [`1–${tabs.labels.length} Tabs`] : []),
+        tabs ? "Esc Back" : "Esc Cancel",
+      ].join("  ·  ");
+
+      let rows: readonly CeListRow[] = [];
+      let selected = row;
+      let heading = "";
+      let helpTitle = "";
+      let help = "";
+      let hint = "";
+      let commands = "";
+      let stripHeading = false;
+
+      if (mode?.kind === "dirty") {
+        const items = dirtyChoicesFor(mode, draft);
+        rows = items.map(label => ({ label }));
+        selected = mode.index;
+        heading = mode.intent === "load-preset"
+          ? "UNSAVED DRAFT CHANGES"
+          : mode.intent === "switch-tab" ? "UNSAVED CHANGES — SWITCH TAB?" : "UNSAVED CHANGES — LEAVE EDITOR?";
+        helpTitle = "Unsaved changes";
+        help = mode.intent === "load-preset"
+          ? `Loading "${mode.preset?.label ?? "preset"}" replaces your current unsaved draft. Nothing has been saved yet.`
+          : "You have unsaved draft edits. Default keeps you in the editor so nothing is lost.";
+        hint = "↑↓ Choose  ·  Enter Confirm  ·  Esc Stay in editor";
+      } else if (mode?.kind === "search" && draft) {
+        const matches = searchMatches(mode.query, draft);
+        if (mode.index >= matches.length) mode.index = Math.max(0, matches.length - 1);
+        rows = matches.length
+          ? matches.map(m => ({ label: m.field.label, value: m.sectionName }))
+          : [{ label: `No settings match "${mode.query}".` }];
+        selected = matches.length ? mode.index : 0;
+        heading = `SEARCH SETTINGS: ${mode.query || "(type to filter)"}`;
+        const hit = matches[selected];
+        helpTitle = hit ? `${hit.field.label} (${hit.sectionName})` : "Search";
+        help = hit ? hit.field.help : "Type letters to filter settings across all sections. Shortcuts are paused while searching.";
+        hint = "Type to filter  ·  ↑↓ Move  ·  Enter Jump to setting  ·  Backspace Erase  ·  Esc Back";
+      } else if (mode?.kind === "presets") {
+        const preset = options.presets[mode.index];
+        rows = options.presets.map(item => ({ label: item.label, value: item.label === loadedName ? "loaded" : "" }));
+        selected = mode.index;
+        heading = "LOAD A PRESET INTO THE DRAFT";
+        helpTitle = "Preset preview";
+        help = preset ? `${preset.detail}\nLoads into this target's draft only. Saved presets and other targets stay unchanged.` : "";
+        hint = "↑↓ Move  ·  Enter Load into draft  ·  Esc Back";
+      } else if (mode?.kind === "choices" && field && draft) {
+        const choices = optionsFor(field);
+        const current = rawChoiceIndex(field, draft);
+        const unknown = isUnknownChoice(field, draft);
+        rows = choices.map((choice, index) => ({ label: choice.label, value: index === current ? "current" : "" }));
+        selected = mode.index;
+        heading = field.label;
+        helpTitle = unknown ? `Unrecognized saved value: ${String(draft.overrides[field.key])}` : "Option details";
+        const optHelp = choices[selected]?.description ?? field.help;
+        help = unknown
+          ? `Stored value "${String(draft.overrides[field.key])}" is not in the known list. Press Enter to replace it, or Esc to keep it unchanged.\n${optHelp}`
+          : optHelp;
+        hint = "↑↓ Move  ·  Enter Use this value  ·  Esc Back";
+      } else if (mode?.kind === "number" && field?.range) {
+        const range = field.range;
+        rows = [{ label: field.label, value: mode.text || `Default (${range.defaultValue})` }];
+        selected = 0;
+        heading = "ENTER A VALUE";
+        helpTitle = mode.error ?? `${range.min}–${range.max} · step ${range.step} · default ${range.defaultValue}`;
+        help = field.help;
+        hint = "Digits or paste  ·  Enter Use value (empty = default)  ·  Delete Default  ·  Esc Back";
+      } else if (draft) {
+        const keys = sectionKeys();
+        rows = keys.length
+          ? keys.map(key => {
+            const item = fieldFor(key, draft), stored = draft.overrides[key];
+            if (stored === undefined) return { label: item.label, value: item.base.label, edited: false };
+            if (!item.range && rawChoiceIndex(item, draft) === -1) {
+              return { label: item.label, value: `${String(stored)} (unrecognized)`, edited: true };
+            }
+            return { label: item.label, value: item.choices?.find(choice => choice.value === stored)?.label ?? String(stored), edited: true };
+          })
+          : [{ label: "This section has no settings." }];
+        selected = keys.length ? row : 0;
+        stripHeading = true;
+        if (field) {
+          const idx = rawChoiceIndex(field, draft);
+          const description = idx >= 0 ? optionsFor(field)[idx]?.description : undefined;
+          helpTitle = field.label;
+          if (isUnknownChoice(field, draft)) {
+            help = `Unrecognized saved value "${String(draft.overrides[field.key])}". Press Enter to choose a known option, Del to reset to default, or Esc to keep unchanged.\n${field.help}`;
+          } else {
+            help = description && !field.help.includes(description) ? `${field.help}\n${description}` : field.help;
+          }
+        } else {
+          helpTitle = options.sections[section]?.name ?? "";
+          help = "This section has no settings.";
+        }
+        hint = "Tab Sections  ·  ↑↓ Select  ·  ←→ Change  ·  Enter Pick/Edit  ·  Del Default  ·  [/] Scroll help";
+        commands = mainCommands;
+      } else {
+        rows = [{ label: "Full OMP uses no Freehand feature overrides." }];
+        selected = 0;
+        heading = "FREEHAND FEATURES";
+        helpTitle = "Full OMP";
+        help = !presetKeyOn
+          ? "Press X to inherit routing, or choose another preset in 2 Presets."
+          : options.supportsInheritance
+            ? "Press X to inherit the defaults, or P to load a preset and configure individual features."
+            : "Press P to load a preset to configure individual features.";
+        commands = mainCommands;
+      }
+
+      const wide = W >= 94;
+      const cursorWidth = 2;
+      const pairedSpacing = cursorWidth + 4; // Cursor, column gap, and edit marker.
+      // Measure the whole list, not the focused row, so moving focus doesn't shift the divider.
+      let longestLabel = 0, longestValue = 0, longestStandalone = 0;
+      for (const item of rows) {
+        if (item.value !== undefined) {
+          longestLabel = Math.max(longestLabel, visibleTextWidth(item.label));
+          longestValue = Math.max(longestValue, visibleTextWidth(item.value));
+        } else if (wide) {
+          longestStandalone = Math.max(longestStandalone, visibleTextWidth(item.label));
+        }
+      }
+      const listWidth = wide
+        ? Math.min(Math.floor(W * 0.55), Math.max(36, longestStandalone + cursorWidth, longestLabel + pairedSpacing + longestValue))
+        : W;
+      const detailWidth = wide ? W - listWidth - 4 : W;
+      const shortcuts = [
+        ...(!mode && primaryActions ? [theme.bold(theme.fg("accent", fit(primaryActions)))] : []),
+        ...wrapConfigText(hint, W, 3).map(line => theme.fg("muted", line)),
+        ...wrapConfigText(commands, W, 3).map(line => theme.fg("muted", line)),
+      ].slice(0, Math.max(0, screen - header.length - 2)); // Keep the heading and focused row.
+      const available = screen - header.length - 1 - shortcuts.length;
+      const detailCap = wide ? available : available >= 6 ? Math.min(8, Math.floor(available / 2)) : 0;
+      const allHelpLines = detailCap ? wrapConfigLines(help, detailWidth) : [];
+      const helpBodyCap = Math.max(1, detailCap - 1);
+      const overflows = allHelpLines.length > helpBodyCap;
+      const shownHelpCap = overflows ? Math.max(1, helpBodyCap - 1) : helpBodyCap;
+      const maxDetailScroll = Math.max(0, allHelpLines.length - shownHelpCap);
+      if (detailScroll > maxDetailScroll) detailScroll = maxDetailScroll;
+      const helpSlice = allHelpLines.slice(detailScroll, detailScroll + shownHelpCap);
+      const detailLines = [
+        theme.bold(clipConfigText(helpTitle, detailWidth)),
+        ...helpSlice.map(line => theme.fg("muted", line)),
+        ...(overflows ? [theme.fg("accent", clipConfigText(`Scroll: [/] or PgUp/PgDn (${detailScroll + 1}-${detailScroll + helpSlice.length}/${allHelpLines.length}) · ? full`, detailWidth))] : []),
+      ];
+      const listHeight = wide || !detailCap ? available : available - detailCap - 1;
+      const view = mode ?? section;
+      if (listView !== view) { listView = view; listOffset = 0; }
+      listOffset = followListCursor(listOffset, selected, listHeight, rows.length);
+      const shown = rows.slice(listOffset, listOffset + listHeight);
+
+      const room = listWidth - pairedSpacing;
+      const valueNeed = Math.min(longestValue, Math.max(8, Math.floor(room * 0.5)));
+      const labelWidth = Math.max(1, Math.min(longestLabel, Math.max(1, room - valueNeed)));
+      const valueWidth = Math.max(1, room - labelWidth);
+      const divider = wide ? `  ${theme.fg("muted", "│")} ` : "";
+      const gutter = wide ? " ".repeat(listWidth) : "";
+
+      const draw = (item: CeListRow, index: number) => {
+        const focused = index + listOffset === selected;
+        const cursor = focused ? "› " : "  ";
+        const text = item.value === undefined
+          ? `${cursor}${clipConfigText(item.label, listWidth - cursorWidth)}`
+          : `${cursor}${padConfigText(clipConfigText(item.label, labelWidth), labelWidth)}  ${item.edited ? "* " : "  "}${clipConfigText(item.value, valueWidth)}`;
+        const cell = wide ? padConfigText(text, listWidth) : text;
+        return focused ? theme.fg("accent", cell) : cell;
+      };
+
+      const lines = shown.map(draw);
+      const body = wide
+        ? Array.from({ length: available }, (_, i) => `${lines[i] ?? gutter}${divider}${detailLines[i] ?? ""}`)
+        : detailCap
+          ? [...Array.from({ length: listHeight }, (_, i) => lines[i] ?? ""), "", ...detailLines.slice(0, detailCap)]
+          : lines;
+      const suffix = rows.length > shown.length ? ` · ${selected + 1}/${rows.length}` : "";
+      const titleRoom = Math.max(0, W - visibleTextWidth(suffix));
+      const title = stripHeading ? configSectionStrip(sectionNames, section, titleRoom) : clipConfigText(heading, titleRoom);
+      return frame([...header, theme.fg("accent", fit(`${title}${suffix}`))], body, shortcuts);
+    },
+
+    handleInput(data: string) {
+      if (finished) return;
+      const events = parseInput(data);
+      for (const ev of events) {
+        if (finished) break;
+        if (ev.kind === "noop") continue;
+        notice = undefined;
+
+        if (lastTooSmall) {
+          if (ev.kind === "key" && ev.key === "escape") {
+            if (mode) mode = undefined;
+            else finish({ action: "cancel" });
+          }
+          continue;
+        }
+
+        const draft = active(), field = currentField();
+        const key = ev.kind === "key" ? ev.key : undefined;
+        const ch = ev.kind === "char" ? ev.text : undefined;
+        const lower = ch?.toLowerCase();
+
+        if (mode?.kind === "review") {
+          if (key === "escape") mode = undefined;
+          else if (key === "up") mode.scroll = Math.max(0, mode.scroll - 1);
+          else if (key === "down") mode.scroll += 1;
+          else if (key === "pageup") mode.scroll = Math.max(0, mode.scroll - 8);
+          else if (key === "pagedown") mode.scroll += 8;
+          else if (key === "enter") finish({ action: "save", config, confirmed: true });
+          continue;
+        }
+
+        if (mode?.kind === "detail") {
+          if (key === "escape" || ch === "?") mode = undefined;
+          else if (key === "up") mode.scroll = Math.max(0, mode.scroll - 1);
+          else if (key === "down") mode.scroll += 1;
+          else if (key === "pageup") mode.scroll = Math.max(0, mode.scroll - 8);
+          else if (key === "pagedown") mode.scroll += 8;
+          continue;
+        }
+
+        if (mode?.kind === "dirty") {
+          const items = dirtyChoicesFor(mode, draft);
+          if (key === "escape") mode = undefined;
+          else if (key === "up" || key === "down") mode.index = ceCycle(mode.index, key === "up" ? -1 : 1, items.length);
+          else if (key === "enter") {
+            if (mode.intent === "load-preset") {
+              if (mode.index === 1 && mode.preset) {
+                config = mode.preset.config;
+                loadedName = mode.preset.label;
+                detailScroll = 0;
+              }
+              mode = undefined;
+            } else if (mode.index === 0) mode = undefined;
+            else if (mode.index === 1) mode = { kind: "review", scroll: 0 };
+            else if (mode.index === 3 && canSavePreset(draft)) finish({ action: "snapshot", config: draft });
+            else if (mode.intent === "switch-tab") leaveForTab(mode.tabIndex);
+            else finish({ action: "cancel" });
+          }
+          continue;
+        }
+
+        if (mode?.kind === "search" && draft) {
+          const matches = searchMatches(mode.query, draft);
+          if (key === "escape") { mode = undefined; }
+          else if (key === "backspace") {
+            if (!mode.query) mode = undefined;
+            else { mode = { kind: "search", query: Array.from(mode.query).slice(0, -1).join(""), index: 0 }; }
+          } else if ((key === "up" || key === "down") && matches.length > 0) {
+            mode.index = ceCycle(mode.index, key === "up" ? -1 : 1, matches.length);
+          } else if (key === "enter") {
+            const hit = matches[mode.index];
+            if (hit) { section = hit.section; row = hit.row; detailScroll = 0; }
+            mode = undefined;
+          } else if (ev.kind === "char") {
+            mode = { kind: "search", query: (mode.query + ev.text).slice(0, 64), index: 0 };
+          } else if (ev.kind === "paste") {
+            const cleaned = ev.text.replace(/[\r\n\t\x00-\x1f\x7f]/g, "");
+            if (cleaned) mode = { kind: "search", query: (mode.query + cleaned).slice(0, 64), index: 0 };
+          }
+          continue;
+        }
+
+        if (mode?.kind === "number" && field?.range) {
+          const range = field.range;
+          if (key === "escape") mode = undefined;
+          else if (key === "delete") mode = { kind: "number", text: "", replace: false };
+          else if (key === "backspace") mode = { kind: "number", text: mode.replace ? "" : mode.text.slice(0, -1), replace: false };
+          else if (ch && /^\d$/.test(ch)) mode = { kind: "number", text: ((mode.replace ? "" : mode.text) + ch).slice(0, 9), replace: false };
+          else if (ev.kind === "paste") {
+            const digits = ev.text.replace(/\D/g, "");
+            if (digits) mode = { kind: "number", text: ((mode.replace ? "" : mode.text) + digits).slice(0, 9), replace: false };
+          } else if (key === "enter") {
+            if (!mode.text) { replace(field, undefined); mode = undefined; }
+            else if (ceValidNumber(range, Number(mode.text))) { replace(field, Number(mode.text)); mode = undefined; }
+            else mode = { ...mode, error: `Enter ${range.min}–${range.max} in steps of ${range.step}` };
+          }
+          continue;
+        }
+
+        const tabs = options.topTabs;
+        if ((mode === undefined || mode.kind === "presets") && tabs && options.onTabKey && ch && ch >= "1" && ch <= "9" && Number(ch) <= tabs.labels.length) {
+          const nextIndex = Number(ch) - 1;
+          if (nextIndex !== tabs.active) {
+            if (changed()) mode = { kind: "dirty", intent: "switch-tab", tabIndex: nextIndex, index: 0 };
+            else leaveForTab(nextIndex);
+          }
+          continue;
+        }
+        if (mode?.kind === "presets" || mode?.kind === "choices") {
+          const size = mode.kind === "presets" ? options.presets.length : field ? optionsFor(field).length : 0;
+          if (key === "escape") { mode = undefined; detailScroll = 0; }
+          else if ((key === "up" || key === "down") && size > 0) { mode.index = ceCycle(mode.index, key === "up" ? -1 : 1, size); detailScroll = 0; }
+          else if (key === "enter") {
+            if (mode.kind === "presets") {
+              const preset = options.presets[mode.index];
+              if (preset) {
+                if (changed() && !ceTargetConfigsEqual(config, preset.config)) {
+                  mode = { kind: "dirty", intent: "load-preset", preset, index: 0 };
+                } else {
+                  config = preset.config;
+                  loadedName = preset.label;
+                  detailScroll = 0;
+                  mode = undefined;
+                }
+              } else mode = undefined;
+            } else if (field) {
+              const choice = optionsFor(field)[mode.index];
+              if (choice) replace(field, choice.value);
+              mode = undefined;
+            }
+          }
+          continue;
+        }
+
+        // Main list mode: paste is always ignored so pasted characters never fire shortcuts.
+        if (ev.kind === "paste") continue;
+
+        if (key === "escape") {
+          if (changed()) mode = { kind: "dirty", intent: "cancel", index: 0 };
+          else finish({ action: "cancel" });
+        } else if (ch === "?" && draft && field) {
+          mode = { kind: "detail", scroll: 0 };
+        } else if (ch === "/" && draft) {
+          mode = { kind: "search", query: "", index: 0 };
+        } else if (ch === "[" || key === "pageup") {
+          detailScroll = Math.max(0, detailScroll - 3);
+        } else if (ch === "]" || key === "pagedown") {
+          detailScroll += 3;
+        } else if (lower === "s") {
+          if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
+          else if (!changed()) notice = "No unsaved changes to review.";
+          else mode = { kind: "review", scroll: 0 };
+        } else if (lower === "c" && options.supportsSnapshot && draft) {
+          if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
+          else finish({ action: "snapshot", config: draft });
+        } else if (lower === "x" && options.supportsInheritance) {
+          if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
+          else { config = undefined; loadedName = undefined; detailScroll = 0; }
+        } else if (lower === "p" && presetKeyOn && options.presets.length) {
+          if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
+          else { mode = { kind: "presets", index: initialPresetIndex() }; detailScroll = 0; }
+        } else if (draft && (key === "tab" || key === "backtab")) {
+          section = ceCycle(section, key === "tab" ? 1 : -1, sectionCount);
+          row = 0;
+          detailScroll = 0;
+        } else if (draft && field) {
+          if (key === "up" || key === "down") {
+            row = ceCycle(row, key === "up" ? -1 : 1, sectionKeys().length);
+            detailScroll = 0;
+          } else if (key === "home") {
+            row = 0; detailScroll = 0;
+          } else if (key === "end") {
+            row = Math.max(0, sectionKeys().length - 1); detailScroll = 0;
+          } else if (key === "delete") {
+            if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
+            else replace(field, undefined);
+          } else if (key === "enter") {
+            if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
+            else mode = field.range
+              ? { kind: "number", text: draft.overrides[field.key] === undefined ? "" : String(draft.overrides[field.key]), replace: true }
+              : { kind: "choices", index: Math.max(0, rawChoiceIndex(field, draft)) };
+          } else if (key === "left" || key === "right") {
+            if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
+            else stepField(field, draft, key === "left" ? -1 : 1);
+          }
+        }
+      }
+      if (!finished) host.requestRender();
+    },
+    invalidate() {
+      memoDraft = undefined;
+      memoFields = new Map();
+    },
+  };
+}
+
+/** RPC implements custom as a no-op; undefined means use the host's native dialogs. */
+type ConfigEditorContext = { ui?: { custom?: (factory: (host: ConfigEditorHost, theme: ConfigEditorTheme, keys: unknown, done: (result: ConfigEditorResult) => void) => unknown, opts?: typeof configOverlayOptions) => Promise<ConfigEditorResult | undefined> } } | null | undefined;
+
+async function openConfigEditor(ctx: ConfigEditorContext, options: ConfigEditorOptions): Promise<ConfigEditorResult | undefined> {
+  if (typeof ctx?.ui?.custom !== "function") return undefined;
+  return ctx.ui.custom(
+    (host: ConfigEditorHost, theme: ConfigEditorTheme, _keys: unknown, done: (result: ConfigEditorResult) => void) =>
+      createConfigEditorComponent(options, host, theme, done),
+    configOverlayOptions,
+  );
+}
+
 // ---- ui.ts ----
 const UI_KEY="omp-freehand";
-type ModelBindingAction="enable"|"remove"|"none";
-type ModelBindingStore={model?:string|null;snapshot?:SavedProfile|null;read:()=>SavedProfile|null;write:(profile:SavedProfile|null)=>void|Promise<void>};
-type ModelBindingSummary={current:string|null;bindings:string[];hasCurrent:boolean;global:boolean;count:number};
-type ModelBindingResult={changed:boolean;action:ModelBindingAction;model:string|null;bindings:string[];reason?:string};
 function modelIdentity(ctx:any):string|null{const provider=ctx?.model?.provider,id=ctx?.model?.id;return typeof provider==="string"&&provider&&typeof id==="string"&&id?`${provider}/${id}`:null;}
-function modelBindingSummary(model:string|null,saved:SavedProfile|null):ModelBindingSummary{const bindings=!saved?.onlyModel?[]:[saved.onlyModel,...(saved.modelProfiles??[]).flatMap(row=>row.onlyModel?[row.onlyModel]:[])];return {current:model,bindings,hasCurrent:!!model&&bindings.includes(model),global:!!saved&&!saved.onlyModel,count:bindings.length};}
 const safeText=(v:unknown,max=320)=>String(v??"").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,"").slice(0,max);
 function notifyUI(ctx:any,message:string,level:"info"|"warning"|"error"="info"):void {
   if(typeof ctx?.ui?.notify!=="function")return;
   try{ctx.ui.notify(message,level);}catch{/* optional UI must not interrupt inference */}
 }
-function statusLine(s:any,model:string|null){if(s.profile==="off")return "FH: off";const grant=s.effortGrant?.modelKey===model?` ≤${s.effortGrant.ceiling}`:"";return `FH: ${s.promptMode}${grant}${s.editsPaused?" · paused":""}`;}
+function statusLine(s:any,model:string|null){if(s.profile==="off")return "FH: off";const grant=s.effortGrant?.modelKey===model?` ≤${s.effortGrant.ceiling}`:"";const label=s.presetLabel??(s.preset&&s.preset!=="inherit"?s.preset:s.promptMode);return `FH: ${label}${grant}${s.editsPaused?" · paused":""}`;}
 function updateStatus(ctx:any,s:any,model:string|null){
   if(!uiAvailable(ctx)||typeof ctx.ui.setStatus!=="function")return;
   const next=s.uiPrefs?.statusIndicator===false?undefined:statusLine(s,model);
@@ -649,7 +2413,19 @@ async function choose(ctx:any,title:string,options:string[]):Promise<string|unde
   if(!uiAvailable(ctx)||typeof ctx.ui.select!=="function")return undefined;
   const value=await ctx.ui.select(title,options);return typeof value==="string"&&options.includes(value)?value:undefined;
 }
-const NATIVE_SETTING_KEYS=Object.keys(SETTINGS_SCHEMA) as NativeSettingKey[];
+const NATIVE_SETTING_KEYS=(Object.keys(SETTINGS_SCHEMA) as NativeSettingKey[]).filter(key=>key!=="targetConfigs");
+const ALL_SETTING_SECTION={name:"All settings",summary:"review changes across sections together",keys:NATIVE_SETTING_KEYS} as const;
+const SETTING_SECTIONS=[
+  {name:"Presets & routing",summary:"default preset, agents, models and custom presets",keys:["preset","customPresets","agents","models"]},
+  {name:"Tools & prompt",summary:"tool access, prompt, project context, skills, memory tools and shell output",keys:["toolProfile","promptMode","promptProjectContext","skillMode","memoryMode","bashOutput"]},
+  {name:"Context editing",summary:"context access, transcript scope, tool discovery, timing and cues",keys:["contextAccess","transcriptScope","discovery","contextEditing","editTiming","cues"]},
+  {name:"Compaction",summary:"when OMP compacts and prunes history",keys:["compaction","compactionReserve","autoPrune"]},
+  {name:"Telemetry & display",summary:"pulses, meter, status bar and startup notices",keys:["telemetry","meterStyle","telemetryInterval","pressureThreshold","statusIndicator","quietStartup"]},
+  {name:"OMP behavior",summary:"reminders, TTSR, intent tracing and prompt cache",keys:["reminders","ttsr","intentTracing","promptCache"]},
+  ALL_SETTING_SECTION,
+] as const satisfies readonly {name:string;summary:string;keys:readonly NativeSettingKey[]}[];
+type SettingSection={readonly name:string;readonly summary:string;readonly keys:readonly NativeSettingKey[]};
+const settingSectionLabel=(section:SettingSection)=>`${section.name} — ${section.summary}`;
 const escapeHtml=(value:unknown)=>String(value??"").replace(/[&<>"']/g,ch=>ch==="&"?"&amp;":ch==="<"?"&lt;":ch===">"?"&gt;":ch==='"'?"&quot;":"&#39;");
 type NativeChoiceDisplay={readonly name:string;readonly description:string;readonly detail:string};
 type NativeSettingDisplay={readonly label:string;readonly help:string;readonly choices?:Readonly<Record<string,NativeChoiceDisplay>>};
@@ -688,142 +2464,129 @@ function effectiveNativeSettings(preferences:NativePreferences):Record<NativeSet
   for(const key of NATIVE_SETTING_KEYS)values[key]=validated[key]??SETTINGS_SCHEMA[key].default;
   return values;
 }
-function defaultBindingProfile():SavedProfile{
-  const p=PRESETS.freehand,mode=resolveModeSettings({},p as ModeSettingsBase);
-  return {version:1,profile:p.profile,promptMode:p.promptMode,skillMode:p.skillMode,memoryMode:p.memoryMode,autoTelemetry:p.autoTelemetry,effortGrant:null,...mode};
+// Values kept only so older saved settings still load. They are shown when already
+// selected but never offered: toolProfile=off would switch every other setting off.
+const LEGACY_CHOICES:Partial<Record<NativeSettingKey,readonly string[]>>={toolProfile:["off"]};
+function offeredValues(key:NativeSettingKey,current?:unknown):string[]{
+  const field=SETTINGS_SCHEMA[key];
+  if(field.type!=="enum")return [];
+  const legacy=LEGACY_CHOICES[key]??[];
+  return (field.values as readonly string[]).filter(value=>!legacy.includes(value)||value===current);
 }
-function modelBindingSection(model:string|null,saved:SavedProfile|null):string{
-  const summary=modelBindingSummary(model,saved);
-  const current=summary.current?`<code>${escapeHtml(summary.current)}</code>`:"<em>unknown</em>";
-  const list=summary.bindings.length?summary.bindings.map(id=>`<code>${escapeHtml(id)}</code>`).join(", "):"none";
-  const options=`<option value="none" selected>No model binding change</option><option value="enable"${summary.current?"":" disabled"}>Enable Freehand for current model</option><option value="remove"${summary.hasCurrent?"":" disabled"}>Remove binding for current model</option>`;
-  return `<fieldset><legend>Model binding</legend><p><strong>Current model:</strong> ${current}</p><p><strong>Saved exact-model bindings:</strong> ${list}</p><p><label for="omp-freehand-modelBinding">Model binding</label><select name="modelBinding" id="omp-freehand-modelBinding">${options}</select><small>Enable saves the current Freehand settings for this exact model; other models keep stock OMP.</small></p></fieldset>`;
-}
-async function applyModelBinding(action:ModelBindingAction,io:ModelBindingStore):Promise<ModelBindingResult>{
-  const model=io.model??null;
-  let saved:SavedProfile|null;
-  try{saved=io.read();}catch(e){return {changed:false,action,model,bindings:[],reason:String(e)};}
-  const summary=modelBindingSummary(model,saved);
-  if(action==="none")return {changed:false,action,model,bindings:summary.bindings};
-  if(!model)return {changed:false,action,model,bindings:summary.bindings,reason:"Current model identity unavailable."};
-  if(action==="enable"){
-    const rows=saved?.onlyModel?[saved,...(saved.modelProfiles??[])]:[];
-    const others=rows.filter(row=>row.onlyModel&&row.onlyModel!==model).map(({modelProfiles:_modelProfiles,...row})=>row);
-    if(others.length>=16)return {changed:false,action,model,bindings:summary.bindings,reason:"Maximum 16 model bindings; remove one first."};
-    const base=io.snapshot??(saved&&!saved.onlyModel?saved:defaultBindingProfile());
-    const {onlyModel:_onlyModel,modelProfiles:_modelProfiles,...rest}=base;
-    const next:SavedProfile={...rest,version:1,onlyModel:model,...(others.length?{modelProfiles:others}:{})};
-    try{await io.write(next);}catch(e){return {changed:false,action,model,bindings:summary.bindings,reason:String(e)};}
-    return {changed:true,action,model,bindings:modelBindingSummary(model,next).bindings};
-  }
-  if(!saved?.onlyModel)return {changed:false,action,model,bindings:summary.bindings,reason:"No saved exact-model binding to remove."};
-  const rows=[saved,...(saved.modelProfiles??[])];
-  const rest=rows.filter(row=>row.onlyModel!==model).map(({modelProfiles:_modelProfiles,...row})=>row);
-  if(rest.length===rows.length)return {changed:false,action,model,bindings:summary.bindings,reason:`No saved binding for ${model}.`};
-  const next:SavedProfile|null=rest.length?{...rest[0],modelProfiles:rest.slice(1).length?rest.slice(1):undefined}:null;
-  try{await io.write(next);}catch(e){return {changed:false,action,model,bindings:summary.bindings,reason:String(e)};}
-  return {changed:true,action,model,bindings:next?modelBindingSummary(model,next).bindings:[]};
-}
-async function editModelBinding(ctx:any,io:ModelBindingStore,action?:ModelBindingAction):Promise<ModelBindingResult>{
-  const model=io.model??modelIdentity(ctx);
-  let saved:SavedProfile|null;
-  try{saved=io.read();}catch(e){return {changed:false,action:action??"none",model,bindings:[],reason:String(e)};}
-  const summary=modelBindingSummary(model,saved);
-  let chosen=action;
-  if(!chosen){
-    const choices=["Cancel"];
-    if(!summary.hasCurrent)choices.unshift("Enable Freehand for current model");
-    if(summary.hasCurrent)choices.unshift("Remove binding for current model");
-    const picked=await choose(ctx,`Freehand model · ${model??"unknown"}`,choices);
-    if(picked==="Enable Freehand for current model")chosen="enable";
-    if(picked==="Remove binding for current model")chosen="remove";
-  }
-  if(!chosen||chosen==="none")return {changed:false,action:"none",model,bindings:summary.bindings};
-  if(!model)return {changed:false,action:chosen,model,bindings:summary.bindings,reason:"Current model identity unavailable."};
-  if(!await confirmUI(ctx,chosen==="enable"?"Enable Freehand for current model":"Remove model binding",`${chosen==="enable"?"Save current Freehand settings as an exact-model binding for":"Remove the exact-model binding for"} ${model}? Other models stay stock OMP.`))return {changed:false,action:chosen,model,bindings:summary.bindings,reason:"Cancelled"};
-  const result=await applyModelBinding(chosen,{...io,model});
-  notifyUI(ctx,result.changed?`Freehand model binding ${chosen==="enable"?"saved":"removed"} for ${model}.`:`Freehand model binding unchanged: ${result.reason??"no change"}`,result.changed?"info":"warning");
-  return result;
-}
-function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingValue>,models?:{model:string|null;saved:SavedProfile|null}):string{
-  const rows=NATIVE_SETTING_KEYS.map(key=>{
+function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingValue>,section:SettingSection=ALL_SETTING_SECTION):string{
+  const rows=section.keys.map(key=>{
     const field=SETTINGS_SCHEMA[key],display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay,id=`omp-freehand-${key}`,current=values[key]??SETTINGS_SCHEMA[key].default;
     const label=`<label for="${id}">${escapeHtml(display.label)}</label>`;
-    // The setting's purpose, then what each choice changes.
-    const choices=display.choices?`<ul>${Object.values(display.choices).map(choice=>`<li><strong>${escapeHtml(choice.name)}</strong>: ${escapeHtml(choice.detail)}</li>`).join("")}</ul>`:"";
-    const help=`<small>${escapeHtml(display.help)}</small>${choices}`;
+    const help=`<small>${escapeHtml(display.help)}</small>`;
     if(field.type==="enum"){
-      const options=field.values.map(value=>`<option value="${escapeHtml(value)}"${value===current?" selected":""}>${escapeHtml(nativeChoiceLabel(key,value))}</option>`).join("");
-      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
+      const options=offeredValues(key,current).map(value=>`<option value="${escapeHtml(value)}"${value===current?" selected":""}>${escapeHtml(nativeChoiceLabel(key,value))}</option>`).join("");
+      return `<fieldset><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
     }
     if(field.type==="boolean"){
       const selected=current===true?"true":"false";
       const options=["true","false"].map(value=>`<option value="${value}"${value===selected?" selected":""}>${escapeHtml(nativeChoiceLabel(key,value==="true"))}</option>`).join("");
-      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
+      return `<fieldset><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
     }
     if(field.type==="string"){
-      return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${key==="agents"?" required":""}></p>${help}</fieldset>`;
+      const placeholder=key==="customPresets"?' placeholder="name=freehand+compaction:native;other=hybrid+meterStyle:percent"':"";
+      return `<fieldset><p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${placeholder}${key==="agents"?" required":""}></p>${help}</fieldset>`;
     }
-    return `<fieldset><legend>${escapeHtml(display.label)}</legend><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;
+    return `<fieldset><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;
   });
-  const modelSection=models?modelBindingSection(models.model,models.saved):"";
-  return `<form><h2>Freehand plugin settings</h2><p>Each setting lists what every choice changes. Inherit uses the preset or your saved profile. Settings saved here apply to new sessions and to this one after reload; /freehand configure changes only this session. Submit to review your changes before saving.</p>${rows.join("")}${modelSection}</form>`;
+  return `<form><h2>Freehand · ${escapeHtml(section.name)}</h2><p>Submit to review changes before saving. Inherit follows your preset or saved profile. Empty fields keep their saved values.</p>${rows.join("")}</form>`;
 }
 type NativeSettingChange={key:NativeSettingKey;value:NativeSettingValue};
+/** Review lines for saved parameters that would do nothing with these preferences. */
+function inactiveSettingNotes(prefs:NativePreferences,changed:readonly NativeSettingKey[]):string[]{
+  const relevant=(Object.keys(SETTING_PARAMETERS) as NativeSettingKey[]).filter(key=>changed.includes(key)||changed.includes(SETTING_PARAMETERS[key]!.owner));
+  return inactiveSettings(prefs,relevant).map(({key,needs})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label} = ${presetValueText(key,prefs[key]!)} is saved, but applies only when ${needs}.`);
+}
+const presetValueText=(key:NativeSettingKey,value:NativeSettingValue)=>nativeChoiceLabel(key,value,false);
 function formatNativeSettingsReview(preferences:NativePreferences,changes:readonly NativeSettingChange[]):string{
   const current=effectiveNativeSettings(preferences);
   return changes.map(({key,value})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label}: ${nativeChoiceLabel(key,current[key],false)} → ${nativeChoiceLabel(key,value,false)}\n  ${nativeChangeDetail(key,value)}`).join("\n");
 }
-async function editNativeSettings(ctx:any,preferences:NativePreferences,models?:ModelBindingStore):Promise<NativeSettingChange[]>{
+function textErrorWithContext(key:NativeSettingKey,text:string,preferences:NativePreferences):string|null{
+  return (nativeTextError as unknown as (key:NativeSettingKey,text:string,preferences?:NativePreferences)=>string|null)(key,text,preferences);
+}
+function settingDiagnostic(key:NativeSettingKey,value:unknown,preferences:NativePreferences):string{
+  const field=SETTINGS_SCHEMA[key];
+  if(field.type==="string")return textErrorWithContext(key,typeof value==="string"?value:String(value),preferences)??"Invalid text value.";
+  if(field.type==="enum")return `Choose one of ${(field.values as readonly string[]).join(", ")}.`;
+  if(field.type==="boolean")return "Choose true or false.";
+  return `Enter an integer from ${field.min} to ${field.max}${field.step>1?` in steps of ${field.step}`:""}.`;
+}
+async function editNativeSettings(ctx:any,preferences:NativePreferences):Promise<NativeSettingChange[]>{
+  const sections:readonly SettingSection[]=SETTING_SECTIONS;
+  let section:SettingSection|undefined=ALL_SETTING_SECTION;
+  if(uiAvailable(ctx)&&typeof ctx.ui.select==="function"){
+    const picked=await choose(ctx,"Freehand · Edit saved features",sections.map(settingSectionLabel));
+    section=sections.find(item=>settingSectionLabel(item)===picked);
+  }
+  if(!section)return [];
   if(typeof ctx?.ui?.formDialog!=="function"){
-    const change=await chooseNativeSetting(ctx,preferences);
+    const change=await chooseNativeSetting(ctx,preferences,section);
     return change?[change]:[];
   }
   const current=effectiveNativeSettings(preferences);
-  let saved:SavedProfile|null=null;
-  if(models){try{saved=models.saved??models.read();}catch{/* the form stays usable without a readable profile */}}
-  const result=await ctx.ui.formDialog(nativeSettingsForm(current,models?{model:models.model??modelIdentity(ctx),saved}:undefined));
+  const result=await ctx.ui.formDialog(nativeSettingsForm(current,section));
   if(!result||result.timedOut)return [];
   const data=result.data;
   if(!data||typeof data!=="object"||Array.isArray(data))return [];
   const submitted:Record<string,unknown>={};
-  for(const key of NATIVE_SETTING_KEYS){
+  for(const key of section.keys){
     if(!Object.prototype.hasOwnProperty.call(data,key))continue;
     const field=SETTINGS_SCHEMA[key],raw=(data as Record<string,unknown>)[key];
     if(raw===undefined)continue;
     if(field.type==="enum")submitted[key]=raw;
-    else if(field.type==="boolean")submitted[key]=raw==="true"?true:raw==="false"?false:undefined;
-    else if(field.type==="string")submitted[key]=typeof raw==="string"?raw.trim():undefined;
-    else submitted[key]=typeof raw==="number"?raw:undefined;
+    else if(field.type==="boolean")submitted[key]=raw==="true"?true:raw==="false"?false:raw;
+    else if(field.type==="string"){
+      // OMP can supply blanks for omitted text fields. Clearing one rule must
+      // not erase other routing or presets; clearing therefore has a word.
+      if(typeof raw==="string"){
+        const text=raw.trim();
+        if(!text)continue;
+        submitted[key]=(key==="models"||key==="customPresets")&&text.toLowerCase()==="none"?"":text;
+      }else submitted[key]=raw;
+    }
+    // Hosts submit an untouched or cleared number input as "": keep the current value.
+    else if(typeof raw==="string"&&!raw.trim())continue;
+    else submitted[key]=raw;
   }
-  const validated=validateNativePreferences(submitted);
-  if(validated.status!=="native"||validated.ignored.length){notifyUI(ctx,"Invalid Freehand plugin settings submission; no changes saved.","warning");return [];}
+  const validatedPrefs=validateNativePreferences(preferences??{}).preferences;
+  // Untouched selectors may refer to existing definitions. Validate the merged
+  // state so editing definitions cannot leave those rules dangling.
+  const combined={...validatedPrefs,...submitted} as NativePreferences;
+  const validated=validateNativePreferences(combined);
+  if(validated.status!=="native"||validated.ignored.length){
+    const diagnostics=validated.ignored.map(name=>{
+      const key=name as NativeSettingKey;
+      return `${key}: ${settingDiagnostic(key,combined[key],combined)}`;
+    });
+    notifyUI(ctx,`Invalid Freehand plugin settings submission; no changes saved.${diagnostics.length?`\n${diagnostics.join("\n")}`:""}`,"warning");
+    return [];
+  }
   const changes:NativeSettingChange[]=[];
   for(const key of NATIVE_SETTING_KEYS){
     const value=validated.preferences[key];
     if(value!==undefined&&value!==current[key])changes.push({key,value});
   }
-  const action=(data as Record<string,unknown>).modelBinding;
-  if(models&&(action==="enable"||action==="remove")){
-    const applied=await applyModelBinding(action,{...models,model:models.model??modelIdentity(ctx)});
-    notifyUI(ctx,applied.changed?`Freehand model binding ${action==="enable"?"saved":"removed"} for ${applied.model}.`:`Freehand model binding unchanged: ${applied.reason??"no change"}`,applied.changed?"info":"warning");
-  }
   return changes;
 }
-async function chooseNativeSetting(ctx:any,preferences:NativePreferences):Promise<{key:NativeSettingKey;value:NativeSettingValue}|undefined>{
+async function chooseNativeSetting(ctx:any,preferences:NativePreferences,section:SettingSection):Promise<NativeSettingChange|undefined>{
   if(!uiAvailable(ctx)||typeof ctx.ui.select!=="function")return undefined;
   const prefs=preferences??{};
-  const rows=NATIVE_SETTING_KEYS.map(key=>{
-    const field=SETTINGS_SCHEMA[key],value=prefs[key]??field.default;
-    return {key,label:`${key} · ${value}`};
+  const rows=section.keys.map(key=>{
+    const value=prefs[key]??SETTINGS_SCHEMA[key].default;
+    return {key,label:`${NATIVE_SETTING_DISPLAY[key].label} · ${safeText(nativeChoiceLabel(key,value,false),90)}`};
   });
-  const selected=await choose(ctx,"Freehand plugin settings",rows.map(row=>row.label));
+  const selected=await choose(ctx,`Freehand · ${section.name}`,rows.map(row=>row.label));
   const row=selected===undefined?undefined:rows.find(item=>item.label===selected);
   if(!row)return undefined;
   const key=row.key,field=SETTINGS_SCHEMA[key],current=prefs[key]??field.default;
   const display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay,title=`Freehand · ${display.label} — ${display.help}`;
   if(field.type==="enum"){
-    const value=await chooseDescribed(ctx,title,key,field.values);
+    const value=await chooseDescribed(ctx,title,key,offeredValues(key,current));
     return value===undefined||value===current?undefined:{key,value};
   }
   if(field.type==="boolean"){
@@ -835,10 +2598,14 @@ async function chooseNativeSetting(ctx:any,preferences:NativePreferences):Promis
   if(field.type==="string"){
     if(typeof ctx.ui.input!=="function"){notifyUI(ctx,"Native text input unavailable; setting unchanged.","warning");return undefined;}
     const raw=await ctx.ui.input(title,String(current));
-    if(raw===null||raw===undefined)return undefined;
-    const text=String(raw).trim();
-    const error=nativeTextError(key,text);
-    if(error){notifyUI(ctx,`${key}: ${error} Setting unchanged.`,"warning");return undefined;}
+    if(typeof raw!=="string"||!raw.trim())return undefined;
+    const trimmed=raw.trim();
+    const text=(key==="models"||key==="customPresets")&&trimmed.toLowerCase()==="none"?"":trimmed;
+    const combined={...validateNativePreferences(prefs).preferences,[key]:text} as NativePreferences;
+    const error=textErrorWithContext(key,text,combined);
+    const checked=validateNativePreferences(combined);
+    const failed=error?`${key}: ${error}`:checked.ignored.length?`${checked.ignored[0]}: ${settingDiagnostic(checked.ignored[0] as NativeSettingKey,combined[checked.ignored[0] as NativeSettingKey],combined)}`:null;
+    if(failed){notifyUI(ctx,`${failed} Setting unchanged.`,"warning");return undefined;}
     return text===current?undefined:{key,value:text};
   }
   if(typeof ctx.ui.input!=="function"){notifyUI(ctx,"Native text input unavailable; setting unchanged.","warning");return undefined;}
@@ -851,19 +2618,1667 @@ async function chooseNativeSetting(ctx:any,preferences:NativePreferences):Promis
   return value===current?undefined:{key,value};
 }
 async function confirmUI(ctx:any,title:string,message:string):Promise<boolean>{return uiAvailable(ctx)&&typeof ctx.ui.confirm==="function"&&await ctx.ui.confirm(title,message)===true;}
+type SettingsPage="configs"|"select-model"|"select-role"|"presets"|"advanced"|"guide"|"explain";
+async function chooseSettingsPage(ctx:any):Promise<SettingsPage|undefined>{
+  const rows:{label:string;page:SettingsPage}[]=[
+    {label:"Targets — configure a Model or Role",page:"configs"},
+    {label:"Presets — built-in and saved combinations",page:"presets"},
+    {label:"Advanced — routing rules & saved settings",page:"advanced"},
+    {label:"Explain the current session",page:"explain"},
+    {label:"Try a preset for this session",page:"guide"},
+  ];
+  const picked=await choose(ctx,`Freehand ${VERSION} settings`,rows.map(row=>row.label));
+  return rows.find(row=>row.label===picked)?.page;
+}
+/** Preview any built-in without writing preferences. */
+async function choosePresetByGoal(ctx:any,current:string):Promise<RulePreset|undefined>{
+  const now=safeText(current,240);
+  const rows=PRESET_SPECTRUM.map(preset=>({preset,label:`${SETTING_DOCS.preset.choices[preset].name} (${preset}) — ${SETTING_DOCS.preset.choices[preset].description}`}));
+  const picked=await choose(ctx,`Session preset spectrum · now: ${now}`,rows.map(item=>item.label));
+  const preset=rows.find(item=>item.label===picked)?.preset;
+  if(!preset)return undefined;
+  const doc=SETTING_DOCS.preset.choices[preset];
+  const savedNote=preset==="stock"?"":" Saved fields this preset does not set still apply; /freehand explain shows what took effect.";
+  const message=[`Now: ${now}`,`${doc.name}: ${doc.detail}`,
+    `This session only: nothing is saved, and presets never grant reasoning-effort, assistant-editing or extra-tool permissions.${savedNote} /freehand preset auto returns this session to the Agents and Models rules.`].join("\n\n");
+  return await confirmUI(ctx,`Apply ${doc.name} for this session?`,message)?preset:undefined;
+}
+/** Session-only commands shared by 4 Advanced and the /freehand quick menu.
+ * These exact strings are the UI-to-core contract; choosing one never writes saved
+ * plugin settings. Each command owns its own preview/confirmation in core. */
+const FREEHAND_SESSION_ACTIONS=[
+  {label:"Meter details",command:"meter details",menu:"Meter details — on-demand, no model text"},
+  {label:"Edit transcript",command:"transcript edit",menu:"Edit transcript — reversible overlay, preview first"},
+  {label:"Summarize transcript range",command:"transcript range",menu:"Summarize transcript range — reversible overlay, preview first"},
+  {label:"Review transcript rollback",command:"transcript rollback",menu:"Review transcript rollback — review and confirm"},
+  {label:"Completion check",command:"completion",menu:"Completion check — default off, session-only argv"},
+  {label:"Attach image",command:"image attach",menu:"Attach image — stage a user-selected path in OMP's composer"},
+] as const;
+type FreehandSessionCommand=(typeof FREEHAND_SESSION_ACTIONS)[number]["command"];
 async function controlCenter(ctx:any,run:(cmd:string)=>Promise<unknown>,s:any){
   if(!uiAvailable(ctx)||typeof ctx.ui.select!=="function")return run("status");
-  const map:Record<string,string>={"Status / diagnostics":"status","Edit saved plugin settings":"settings","Change session preset":"preset","Configure session":"configure","Resource pulse":"pulse","Usage & perf telemetry":"perf","Detailed native usage":"resources","Linked journal accounting":"resources tree","Context explorer":"explore","Save exact model preferences (legacy)":"profile save model","Reload saved/native preferences":"settings reload","Disable for this session":"off"};
-  const selection=await choose(ctx,`Freehand V40 · ${safeText(s.profile)} / ${safeText(s.promptMode)}`,Object.keys(map));
+  const map:Record<string,string>={"Status / diagnostics":"status","Settings workspace — targets, presets, advanced":"settings","Explain the current session":"explain",...Object.fromEntries(FREEHAND_SESSION_ACTIONS.map(action=>[action.menu,action.command] as const)),"Try a preset for this session":"guide","Change session preset":"preset","Configure session":"configure","Resource pulse":"pulse","Usage & perf telemetry":"perf","Detailed native usage":"resources","Linked journal accounting":"resources tree","Context explorer":"explore","Reload saved/native preferences":"settings reload","Disable for this session":"off"};
+  const selection=await choose(ctx,`Freehand ${VERSION} · ${safeText(s.profile)} / ${safeText(s.promptMode)}`,Object.keys(map));
   if(!selection)return;
-  if(selection.startsWith("Save")&&!await confirmUI(ctx,"Save preferences","Persist current preferences and any existing exact-model effort grant in the scoped legacy profile? Native plugin fields remain authoritative on restart."))return;
   if(selection.startsWith("Disable")&&!await confirmUI(ctx,"Disable Freehand","Restore native selection and bypass overlays for this session? Originals and saved edits remain."))return;
   return run(map[selection]);
 }
 
+// ---- Preset manager: create, change, rename, duplicate and delete saved custom presets.
+// Built-in presets stay read-only; "make an editable copy" starts a custom preset from one.
+// Nothing is written here: the caller confirms the review and saves the returned steps in order.
+type PresetManagerResult=
+  {kind:"save";title:string;review:string;steps:NativeSettingChange[];confirmed?:boolean;removedPreset?:string}|
+  {kind:"session";name:string};
+type PresetDraft={base:PresetBase;overrides:NativePreferences};
+const PRESET_SECTIONS=SETTING_SECTIONS.filter(section=>section!==ALL_SETTING_SECTION)
+  .map(section=>({...section,keys:section.keys.filter(key=>PRESET_OVERRIDE_KEYS.includes(key))}))
+  .filter(section=>section.keys.length>0);
+function choiceFullDetail(choice:NativeChoiceDisplay|undefined):string|undefined{
+  if(!choice)return undefined;
+  return choice.detail||choice.description;
+}
+function configEditorField(key:NativeSettingKey,draft:PresetDraft):ConfigEditorField{
+  const field=SETTINGS_SCHEMA[key],display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay;
+  const value=presetBaseValue(draft.base,key);
+  const parameter=SETTING_PARAMETERS[key];
+  const lead=parameter&&!parameter.when({preset:draft.base,...draft.overrides})?`Inactive now. Applies when ${parameter.needs}.`:"";
+  const help=lead?`${lead} ${display.help}`:display.help;
+  const common={key,label:display.label,help,base:{value:undefined,label:`${presetValueLabel(key,value)} · default`,description:choiceFullDetail(display.choices?.[String(value)])}};
+  if(field.type==="number")return {...common,range:{min:field.min,max:field.max,step:field.step,defaultValue:Number(value)}};
+  const choices=field.type==="boolean"?[true,false]:offeredValues(key,draft.overrides[key]).filter(option=>option!=="inherit");
+  return {...common,choices:choices.map(option=>({value:option,label:presetValueLabel(key,option),description:choiceFullDetail(display.choices?.[String(option)])}))};
+}
+function targetEditorPresets(prefs:NativePreferences,allowStock:boolean):ConfigEditorPreset[]{
+  const saved=parseCustomPresets(prefs.customPresets??"");
+  return [
+    ...PRESET_SPECTRUM.filter(base=>allowStock||base!=="stock").map((base)=>{
+      const doc=SETTING_DOCS.preset.choices[base];
+      const config:TargetConfig=base==="stock"?base:{base,overrides:{}};
+      return {label:`${doc.name} (${base}) · built-in`,detail:`${doc.description}. ${doc.detail}`,config};
+    }),
+    ...("error" in saved?[]:[...saved].map(([name,config])=>({label:name,detail:`Saved preset · based on ${config.base} · ${plural(changeCount(config.overrides),"override")}`,config}))),
+  ];
+}
+const BASE_SENTINEL="base";
+const presetValueLabel=(key:NativeSettingKey,value:NativeSettingValue)=>nativeChoiceLabel(key,value,false);
+const baseLabel=(base:PresetBase,key:NativeSettingKey)=>`same as ${base} (${presetValueLabel(key,presetBaseValue(base,key))})`;
+const changeCount=(overrides:NativePreferences,keys:readonly NativeSettingKey[]=PRESET_OVERRIDE_KEYS)=>keys.filter(key=>overrides[key]!==undefined).length;
+const plural=(n:number,word:string)=>`${n} ${word}${n===1?"":"s"}`;
+async function askPresetName(ctx:any,title:string,suggestion:string,taken:Iterable<string>):Promise<string|undefined>{
+  if(typeof ctx?.ui?.input!=="function"){notifyUI(ctx,"Text input is unavailable in this OMP session; preset unchanged.","warning");return undefined;}
+  const names=[...taken];
+  for(let attempt=0;attempt<3;attempt++){
+    const raw=await ctx.ui.input(title,suggestion);
+    if(raw===null||raw===undefined)return undefined;
+    const name=String(raw).trim().toLowerCase()||suggestion;
+    const error=customPresetNameError(name,names);
+    if(!error)return name;
+    notifyUI(ctx,`Preset name "${safeText(name,64)}" not accepted: ${error}`,"warning");
+  }
+  return undefined;
+}
+function uniqueName(stem:string,taken:Iterable<string>):string{
+  const names=new Set(taken);
+  const clean=stem.replace(/[^a-z0-9_-]/g,"-").slice(0,58)||"preset";
+  if(!names.has(clean)&&!customPresetNameError(clean))return clean;
+  for(let i=2;;i++)if(!names.has(`${clean}-${i}`))return `${clean}-${i}`;
+}
+/** Review lines: base and every setting that differs between two definitions. */
+function presetDiff(before:CustomPresetDefinition|undefined,after:CustomPresetDefinition,showEffective=false):string[]{
+  const lines:string[]=[];
+  if(!before||before.base!==after.base)lines.push(`Based on: ${before?`${before.base} → `:""}${after.base}`);
+  for(const key of PRESET_OVERRIDE_KEYS){
+    const was=before?.overrides[key],now=after.overrides[key];
+    if(was===now&&before?.base===after.base)continue;
+    if(was===undefined&&now===undefined&&(!showEffective||!before||presetBaseValue(before.base,key)===presetBaseValue(after.base,key)))continue;
+    const label=(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label;
+    const from=!before?undefined:was===undefined?baseLabel(before.base,key):presetValueLabel(key,was);
+    const to=now===undefined?baseLabel(after.base,key):presetValueLabel(key,now);
+    if(from!==to)lines.push(from===undefined?`${label}: ${to}`:`${label}: ${from} → ${to}`);
+  }
+  return lines;
+}
+function targetSectionForm(heading:string,draft:PresetDraft,section:SettingSection):string{
+  const rows=section.keys.map(key=>{
+    const field=SETTINGS_SCHEMA[key],display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay,id=`omp-freehand-target-${key}`;
+    const current=draft.overrides[key];
+    const label=`<label for="${id}">${escapeHtml(display.label)}</label>`;
+    const help=`<small>${escapeHtml(display.help)}</small>`;
+    if(field.type==="number"){
+      return `<fieldset><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${current===undefined?"":escapeHtml(current)}" placeholder="${escapeHtml(presetBaseValue(draft.base,key))}" min="${field.min}" max="${field.max}" step="${field.step}"></p><p>${help} Leave empty for ${escapeHtml(baseLabel(draft.base,key))}.</p></fieldset>`;
+    }
+    const values=field.type==="boolean"?["true","false"]:offeredValues(key,current).filter(value=>value!=="inherit");
+    const selected=current===undefined?BASE_SENTINEL:String(current);
+    const options=[`<option value="${BASE_SENTINEL}"${selected===BASE_SENTINEL?" selected":""}>${escapeHtml(baseLabel(draft.base,key))}</option>`,
+      ...values.map(value=>`<option value="${escapeHtml(value)}"${value===selected?" selected":""}>${escapeHtml(nativeChoiceLabel(key,field.type==="boolean"?value==="true":value))}</option>`)].join("");
+    return `<fieldset><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p><p>${help}</p></fieldset>`;
+  });
+  return `<form><h2>Freehand · ${escapeHtml(heading)} · ${escapeHtml(section.name)}</h2><p>Based on ${escapeHtml(draft.base)}. "Same as ${escapeHtml(draft.base)}" keeps the base value. Nothing is saved until you review.</p>${rows.join("")}</form>`;
+}
+// One submitted value: undefined removes the override, null rejects the submission.
+function targetFieldValue(key:NativeSettingKey,raw:unknown):NativeSettingValue|undefined|null{
+  const field=SETTINGS_SCHEMA[key];
+  if(raw===BASE_SENTINEL)return undefined;
+  if(field.type==="number"){
+    if(typeof raw==="string"&&!raw.trim())return undefined;
+    const n=typeof raw==="number"?raw:Number(String(raw).trim());
+    return Number.isInteger(n)&&n>=field.min&&n<=field.max?n:null;
+  }
+  if(field.type==="boolean")return raw===true||raw==="true"?true:raw===false||raw==="false"?false:null;
+  return typeof raw==="string"&&raw!=="inherit"&&(field.values as readonly string[]).includes(raw)?raw:null;
+}
+// One section of a target's features: a form when the host offers one, otherwise a picker per field.
+async function editTargetSection(ctx:any,heading:string,draft:PresetDraft,section:SettingSection):Promise<NativePreferences|undefined>{
+  const overrides:NativePreferences={...draft.overrides};
+  if(typeof ctx?.ui?.formDialog==="function"){
+    const result=await ctx.ui.formDialog(targetSectionForm(heading,draft,section));
+    if(!result||result.timedOut)return undefined;
+    const data=result.data;
+    if(!data||typeof data!=="object"||Array.isArray(data))return undefined;
+    const errors:string[]=[];
+    const submitted=new Map<string,unknown>(Object.entries(data));
+    for(const key of section.keys){
+      if(!submitted.has(key))continue;
+      const submittedValue=submitted.get(key);
+      const value=targetFieldValue(key,submittedValue);
+      if(value===null){errors.push(`${key}: ${settingDiagnostic(key,submittedValue,{})}`);continue;}
+      if(value===undefined)delete overrides[key]; else overrides[key]=value;
+    }
+    if(errors.length){notifyUI(ctx,`${heading} unchanged: ${errors.join(" | ")}`,"warning");return undefined;}
+    return overrides;
+  }
+  const rows=section.keys.map(key=>({key,label:`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label} · ${overrides[key]===undefined?baseLabel(draft.base,key):presetValueLabel(key,overrides[key]!)}`}));
+  const picked=await choose(ctx,`Freehand · ${heading} · ${section.name}`,rows.map(row=>row.label));
+  const key=rows.find(row=>row.label===picked)?.key;
+  if(!key)return undefined;
+  const field=SETTINGS_SCHEMA[key];
+  const title=`${heading} · ${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label}`;
+  let raw:unknown;
+  if(field.type==="number"){
+    if(typeof ctx?.ui?.input!=="function"){notifyUI(ctx,"Text input is unavailable; configuration unchanged.","warning");return undefined;}
+    raw=await ctx.ui.input(`${title} (${field.min}-${field.max}; empty = ${baseLabel(draft.base,key)})`,overrides[key]===undefined?"":String(overrides[key]));
+    if(raw===null||raw===undefined)return undefined;
+  } else {
+    const values=field.type==="boolean"?["true","false"]:offeredValues(key,overrides[key]).filter(value=>value!=="inherit");
+    const options=[{value:BASE_SENTINEL,label:baseLabel(draft.base,key)},...values.map(value=>({value,label:nativeChoiceLabel(key,field.type==="boolean"?value==="true":value)}))];
+    const choice=await choose(ctx,title,options.map(option=>option.label));
+    raw=options.find(option=>option.label===choice)?.value;
+    if(raw===undefined)return undefined;
+  }
+  const value=targetFieldValue(key,raw);
+  if(value===null){notifyUI(ctx,`${heading} unchanged: ${settingDiagnostic(key,raw,{})}`,"warning");return undefined;}
+  if(value===undefined)delete overrides[key]; else overrides[key]=value;
+  return overrides;
+}
+// The RPC feature editor: pick a section, change its values, then review or cancel.
+async function editTargetFeatures(ctx:any,heading:string,start:PresetDraft):Promise<PresetDraft|undefined>{
+  let draft:PresetDraft={base:start.base,overrides:{...start.overrides}};
+  for(let step=0;step<60;step++){
+    const rows:{label:string;run:()=>Promise<"review"|"cancel"|void>}[]=[
+      ...PRESET_SECTIONS.map(section=>({label:`${section.name} · ${changeCount(draft.overrides,section.keys)?`${plural(changeCount(draft.overrides,section.keys),"change")}`:`same as ${draft.base}`}`,run:async()=>{const next=await editTargetSection(ctx,heading,draft,section);if(next)draft={...draft,overrides:next};}})),
+      {label:"Review and save",run:async()=>"review"},
+      {label:"Cancel — keep the saved configs unchanged",run:async()=>"cancel"},
+    ];
+    const picked=await choose(ctx,`Freehand · ${heading} (based on ${draft.base}, ${plural(changeCount(draft.overrides),"change")})`,rows.map(row=>row.label));
+    const row=rows.find(item=>item.label===picked);
+    if(!row)return undefined;
+    const outcome=await row.run();
+    if(outcome==="cancel")return undefined;
+    if(outcome==="review")return draft;
+  }
+  return undefined;
+}
+function presetSave(title:string,lines:string[],steps:NativeSettingChange[]):PresetManagerResult{
+  return {kind:"save",title,review:lines.join("\n"),steps};
+}
+function withEntry(presets:ReadonlyMap<string,CustomPresetDefinition>,after:string|undefined,name:string,definition:CustomPresetDefinition):Map<string,CustomPresetDefinition>{
+  const out=new Map<string,CustomPresetDefinition>();
+  if(after===undefined)for(const [key,value] of presets)out.set(key,value);
+  for(const [key,value] of presets){if(after===undefined)break;out.set(key,value);if(key===after)out.set(name,definition);}
+  if(!out.has(name))out.set(name,definition);
+  return out;
+}
+// ---- Saved-library mutations shared by the RPC preset manager and the settings workspace.
+// Rename is an ordered, non-atomic write: add the new definition, rewrite every reference,
+// then remove the old definition. If a middle step fails, reopen settings to reconcile.
+function buildPresetRename(prefs:NativePreferences,presets:ReadonlyMap<string,CustomPresetDefinition>,name:string,next:string,references:readonly string[]):PresetManagerResult{
+  const definition=presets.get(name)!;
+  const both=withEntry(presets,name,next,definition);
+  const final=new Map([...both].filter(([key])=>key!==name));
+  const refs=renamedPresetReferences(prefs,name,next);
+  const refSteps=(Object.entries(refs) as [NativeSettingKey,string][]).map(([key,value])=>({key,value}));
+  const steps:NativeSettingChange[]=refSteps.length?[{key:"customPresets",value:formatCustomPresets(both)},...refSteps,{key:"customPresets",value:formatCustomPresets(final)}]:[{key:"customPresets",value:formatCustomPresets(final)}];
+  const sessionPinned=references.some(r=>r.includes("active session"));
+  return presetSave(`Rename preset ${name}`,[
+    `Rename ${name} → ${next}`,
+    ...refSteps.map(step=>`${(NATIVE_SETTING_DISPLAY[step.key] as NativeSettingDisplay).label}: ${String(prefs[step.key])} → ${step.value}`),
+    ...(refSteps.length?["Note: rename writes in ordered steps (add new, rewrite rules, remove old) and is not atomic; if a step fails, reopen settings to reconcile."]:[]),
+    ...(sessionPinned?["Active session pins (/freehand preset) are not auto-migrated; run /freehand preset auto or re-select in pinned sessions."]:[]),
+  ],steps);
+}
+// Delete is blocked while any saved rule, default, or live session pin still names the preset.
+// The returned removedPreset metadata lets the workspace recheck references after review.
+function buildPresetDelete(prefs:NativePreferences,presets:ReadonlyMap<string,CustomPresetDefinition>,name:string,references:readonly string[]):PresetManagerResult|{blocked:string}{
+  if(references.length)return {blocked:`Preset ${name} is still used by ${references.join(", ")}. Change those first in Targets or Advanced routing rules, or rename the preset instead.`};
+  const definition=presets.get(name)!;
+  const result=presetSave(`Delete preset ${name}`,[`Delete preset ${name} (based on ${definition.base}, ${plural(changeCount(definition.overrides),"change")}).`],[{key:"customPresets",value:formatCustomPresets(new Map([...presets].filter(([key])=>key!==name)))}]);
+  return {...result,removedPreset:name};
+}
+function buildSnapshotSave(prefs:NativePreferences,draft:PresetDraft,name:string,label:string,confirmed?:boolean):PresetManagerResult|{error:string}{
+  const presets=parseCustomPresets(prefs.customPresets??"");
+  if("error" in presets)return presets;
+  const err=customPresetNameError(name,[...presets.keys()]);
+  if(err)return {error:err};
+  // Save feature values only. A named preset has no model or role identity.
+  const prefsToSave={preset:draft.base,...draft.overrides};
+  const overrides:NativePreferences={};
+  for(const key of PRESET_OVERRIDE_KEYS)overrides[key]=effectiveSettingValue(prefsToSave,key);
+  presets.set(name,{base:draft.base,overrides});
+  return {
+    ...presetSave(`Save preset ${name}`,[
+      `Save ${label} as ${name} (based on ${draft.base}).`,
+      "All inherited rows are frozen at today's effective base values (by-value copy; future edits to this target or base will not change the saved preset).",
+      "Working configurations, existing presets, and routing stay unchanged.",
+      "Apply this preset to any model or role from that configuration's editor.",
+    ],[{key:"customPresets",value:formatCustomPresets(presets)}]),
+    confirmed,
+  };
+}
+async function saveConfigSnapshot(ctx:any,prefs:NativePreferences,draft:PresetDraft,label:string):Promise<PresetManagerResult|undefined>{
+  const presets=parseCustomPresets(prefs.customPresets??"");
+  if("error" in presets){notifyUI(ctx,presets.error,"warning");return undefined;}
+  const name=await askPresetName(ctx,`Save ${label} as a new preset (lowercase letters, digits, - or _)`,uniqueName(`my-${draft.base}`,presets.keys()),presets.keys());
+  if(!name)return undefined;
+  const built=buildSnapshotSave(prefs,draft,name,label);
+  if("error" in built){notifyUI(ctx,built.error,"warning");return undefined;}
+  return built;
+}
+const TARGET_PRECEDENCE_NOTE="When both match, a model config takes precedence over a role config (they do not merge).";
+function buildTargetReviewLines(prefs:NativePreferences,target:ConfigTarget,before:TargetConfig|undefined,defaults:PresetDraft,definition:TargetConfig|undefined,roleModels?:Readonly<Record<string,string>>):string[]{
+  const label=`${target.kind} ${target.id}`;
+  const core=definition===undefined
+    ?["Remove this exact configuration and return to inherited routing."]
+    :definition==="stock"
+      ?["Use Full OMP (stock) for this target; Freehand stays out completely (no hooks or overrides)."]
+      :[
+        ...(!before?["Create an exact config for this target (no longer inherit routing)."]:before==="stock"?["Replace Full OMP with an active configuration."]:[]),
+        ...presetDiff(before==="stock"?undefined:before??defaults,definition,true),
+        ...inactiveSettingNotes({preset:definition.base,...definition.overrides},PRESET_OVERRIDE_KEYS),
+        ...(Object.keys(definition.overrides).length===0?[`Even with every field same as ${definition.base}, this exact config document still shadows routing rules. Reset this target to inherit to remove it.`]:[]),
+      ];
+  const shadow=definition!==undefined?targetShadowingNotes(prefs,target,roleModels):[];
+  return [...core,...shadow,`Only ${label} changes. Presets and other configs stay unchanged.`,TARGET_PRECEDENCE_NOTE];
+}
+function saveTargetConfig(ctx:any,prefs:NativePreferences,target:ConfigTarget,label:string,definition:TargetConfig|undefined,title:string,review:string[],confirmed?:boolean):PresetManagerResult|undefined{
+  try{
+    const value=withTargetConfig(prefs,target,definition);
+    if(value===prefs.targetConfigs)return undefined;
+    const footer=review.some(line=>line.includes(`Only ${label} changes.`))?[]:[`Only ${label} changes. Presets and other configs stay unchanged.`,TARGET_PRECEDENCE_NOTE];
+    return {...presetSave(title,[...review,...footer],[{key:"targetConfigs",value}]),confirmed};
+  } catch(e){notifyUI(ctx,String(e),"warning");return undefined;}
+}
+// ---- Workspace draft completion.
+// The settings workspace opens the same config editor as the RPC flows; these helpers turn a
+// terminal editor result into a saveable PresetManagerResult without a second confirm when the
+// editor already confirmed. Each writes only its own document key.
+
+// Terminal result for a single model/role target config. Reused by manageTargetConfigs (RPC)
+// and the workspace edit-target action. Snapshot saves a named preset; save writes only that
+// target's key inside targetConfigs via withTargetConfig.
+async function finishTargetDraft(
+  ctx:any,prefs:NativePreferences,target:ConfigTarget,terminal:ConfigEditorResult,
+  before:TargetConfig|undefined,defaults:PresetDraft,roleModels?:Readonly<Record<string,string>>,
+):Promise<PresetManagerResult|undefined>{
+  if(terminal.action==="cancel")return undefined;
+  if(terminal.action==="snapshot")return saveConfigSnapshot(ctx,prefs,terminal.config,`${target.kind} ${target.id} draft`);
+  const definition=terminal.config;
+  const review=buildTargetReviewLines(prefs,target,before,defaults,definition,roleModels);
+  return saveTargetConfig(ctx,prefs,target,`${target.kind} ${target.id}`,definition,`Save config for ${target.kind} ${target.id}`,review,terminal.confirmed);
+}
+
+// Structural discriminant for the workspace action union owned by settings-workspace.ts.
+// Kept local so ui.ts has no runtime import of a not-yet-built module; a type-only import is
+// erased by the standalone bundle anyway.
+type WorkspaceDraftAction={kind:"edit-target";target:ConfigTarget;result:ConfigEditorResult;before?:TargetConfig;defaults?:PresetDraft};
+
+// Complete one workspace draft editor result. The caller (settings-workspace.ts) owns the
+// snapshot/inventory/active context and the initial tab; this only turns the terminal editor
+// result into saveable steps. Returns undefined for cancel/no-op.
+async function finishWorkspaceDraft(
+  ctx:any,prefs:NativePreferences,action:WorkspaceDraftAction,roleModels?:Readonly<Record<string,string>>,
+):Promise<PresetManagerResult|undefined>{
+  const before=action.before??getTargetConfig(prefs,action.target);
+  const defaults=action.defaults??targetDefaultDraft(prefs);
+  return finishTargetDraft(ctx,prefs,action.target,action.result,before,defaults,roleModels);
+}
+
+// Rename or delete a saved preset from the workspace. Pins come from the optional active
+// session pin map; both rename and delete are blocked while any pin/reference is active.
+// Delete returns removedPreset metadata so core can recheck references after review.
+async function workspacePresetAction(
+  ctx:any,prefs:NativePreferences,name:string,action:"rename"|"delete",
+  activeSessionPins?:ReadonlyMap<string,string>|Iterable<string>,
+):Promise<PresetManagerResult|undefined>{
+  const parsed=parseCustomPresets(prefs.customPresets??"");
+  if("error" in parsed){notifyUI(ctx,parsed.error,"warning");return undefined;}
+  if(!parsed.has(name)){notifyUI(ctx,`Preset ${name} no longer exists.`,"warning");return undefined;}
+  const references=presetReferences(prefs,name,activeSessionPins);
+  if(action==="rename"){
+    // Rename is allowed even when referenced: it rewrites refs in ordered steps. Only active
+    // session pins block rename, because live pins are not auto-migrated.
+    const sessionPinned=references.some(r=>r.includes("active session"));
+    if(sessionPinned){
+      notifyUI(ctx,`Preset ${name} has active session pins. Run /freehand preset auto or re-select in pinned sessions before renaming.`,"warning");
+      return undefined;
+    }
+    const next=await askPresetName(ctx,`New name for ${name}`,uniqueName(`${name}-2`,parsed.keys()),parsed.keys());
+    if(!next)return undefined;
+    return buildPresetRename(prefs,parsed,name,next,references);
+  }
+  // Delete blocks on every reference, including active pins.
+  const built=buildPresetDelete(prefs,parsed,name,references);
+  if("blocked" in built){notifyUI(ctx,built.blocked,"warning");return undefined;}
+  return built;
+}
+/** RPC fallback for Targets: pick a model or role, then apply a preset, edit its features, save it as a preset, or reset it to inherit. */
+async function manageTargetConfigs(
+  ctx:any,prefs:NativePreferences,inventory:RoutingInventory,
+  kind?:"model"|"role",active?:PresetTarget,
+):Promise<PresetManagerResult|undefined>{
+  const current=modelIdentity(ctx);
+  let picked:"model"|"role"|undefined=kind;
+  if(!picked){
+    const choice=await choose(ctx,"Freehand · Configure",["Roles — config for a model role","Models — exact config for one model"]);
+    picked=choice?.startsWith("Roles")?"role":choice?"model":undefined;
+  }
+  if(!picked)return undefined;
+  const scope:"model"|"role"=picked;
+  const modelInv=classifyModelInventory(inventory.models);
+  const discovered=scope==="role"?[...(inventory.roles??[])]:modelInv.valid;
+  const known=new Set(discovered);
+  const ids=[...new Set([...(scope==="model"&&current?[current]:[]),...configuredTargetIds(prefs,scope),...discovered])].filter(id=>validConfigTarget({kind:scope,id}));
+  if(!ids.length){
+    const bareHint=scope==="model"&&modelInv.bare.length?` (${modelInv.bare.length} bare model ID(s) lack provider/id — use Advanced › Models rules for glob matching.)`:"";
+    notifyUI(ctx,`OMP reports no ${scope} identities in this session.${bareHint}`,"info");
+    return undefined;
+  }
+  const rows=ids.map(id=>{
+    const config=getTargetConfig(prefs,{kind:scope,id});
+    const bound=scope==="role"?` → ${inventory.roleModels?.[id]??"no model bound"}`:"";
+    const tail=id===current?" · current":known.has(id)?"":" · not currently listed by OMP";
+    return {id,label:`${id}${bound} [${describeTargetPreset(prefs,config)??"inherit"}]${tail}`};
+  });
+  const selected=await choose(ctx,`Freehand · Select ${scope}`,rows.map(row=>row.label));
+  const row=rows.find(item=>item.label===selected);
+  if(!row)return undefined;
+  const target:ConfigTarget={kind:scope,id:row.id};
+  const label=`${scope} ${target.id}`;
+  const before=getTargetConfig(prefs,target);
+  const defaults=targetDefaultDraft(prefs);
+  const roleModels=inventory.roleModels;
+  const note=active?.source==="session"?"Current session uses a temporary preset instead.":undefined;
+  const fullNote=[note,...targetShadowingNotes(prefs,target,roleModels)].filter(Boolean).join(" ");
+  const effectiveSource=active?`${active.preset} (${active.source}${active.rule?`: ${active.rule}`:""})`:undefined;
+  const terminal=await openConfigEditor(ctx,{
+    title:`${scope==="model"?"Model":"Role"}: ${target.id}`,
+    note:fullNote||undefined,effectiveSource,start:before,defaults,
+    sections:PRESET_SECTIONS,field:configEditorField,presets:targetEditorPresets(prefs,true),
+    supportsInheritance:true,supportsSnapshot:true,
+    reviewLines:(next)=>buildTargetReviewLines(prefs,target,before,defaults,next,roleModels),
+  });
+  if(terminal)return finishTargetDraft(ctx,prefs,target,terminal,before,defaults,roleModels);
+  const choices=["Apply a preset","Edit features","Save as a preset",...(before?["Reset to inherit"]:[])];
+  const action=await choose(ctx,`Freehand · ${label}`,choices);
+  if(action==="Reset to inherit")return saveTargetConfig(ctx,prefs,target,label,undefined,`Reset ${label} to inherit`,["Remove this exact configuration and return to inherited routing."]);
+  if(action==="Apply a preset"){
+    const options=targetEditorPresets(prefs,true);
+    const chosen=await choose(ctx,`Preset for ${label}`,options.map(option=>option.label));
+    const entry=options.find(option=>option.label===chosen);
+    if(!entry)return undefined;
+    const {label:name,config:definition}=entry;
+    return saveTargetConfig(ctx,prefs,target,label,definition,`Apply preset to ${label}`,[`Replace its feature configuration with ${name}.`,...(definition==="stock"?[]:presetDiff(before==="stock"?undefined:before as PresetDraft|undefined,definition as PresetDraft))]);
+  }
+  if(action!=="Edit features"&&action!=="Save as a preset")return undefined;
+  if(before==="stock"){notifyUI(ctx,"Full OMP bypasses Freehand. Apply an active preset before editing or saving its feature configuration.","info");return undefined;}
+  const draft=(before??defaults) as PresetDraft;
+  if(action==="Save as a preset")return saveConfigSnapshot(ctx,prefs,draft,label);
+  const after=await editTargetFeatures(ctx,label,draft);
+  if(!after)return undefined;
+  const diff=presetDiff(draft,after);
+  if(!diff.length)return undefined;
+  return saveTargetConfig(ctx,prefs,target,label,after,`Save config for ${label}`,[...diff,...inactiveSettingNotes({preset:after.base,...after.overrides},PRESET_OVERRIDE_KEYS)]);
+}
+
+async function presetActions(ctx:any,prefs:NativePreferences,presets:ReadonlyMap<string,CustomPresetDefinition>,name:string,activeSessionPins?:ReadonlyMap<string,string>|Iterable<string>):Promise<PresetManagerResult|undefined>{
+  const definition=presets.get(name)!;
+  const references=presetReferences(prefs,name,activeSessionPins);
+  const usedBy=references.length?` (used by ${references.join(", ")})`:"";
+  const actions:{label:string;run:()=>Promise<PresetManagerResult|undefined>}[]=[
+    {label:"Use for this session",run:async()=>({kind:"session",name})},
+    {label:"Rename",run:async()=>{
+      const next=await askPresetName(ctx,`New name for ${name}`,uniqueName(`${name}-2`,presets.keys()),presets.keys());
+      if(!next)return undefined;
+      return buildPresetRename(prefs,presets,name,next,references);
+    }},
+    {label:"Delete",run:async()=>{
+      const built=buildPresetDelete(prefs,presets,name,references);
+      if("blocked" in built){notifyUI(ctx,built.blocked,"warning");return undefined;}
+      return built;
+    }},
+  ];
+  const picked=await choose(ctx,`Freehand · Preset ${name} — based on ${definition.base}, ${plural(changeCount(definition.overrides),"change")}${usedBy}`,actions.map(action=>action.label));
+  return actions.find(action=>action.label===picked)?.run();
+}
+// Built-ins are read-only: inspect their practical and technical detail, or try one for this session.
+async function builtinPresetActions(ctx:any,base:RulePreset):Promise<PresetManagerResult|undefined>{
+  const doc=SETTING_DOCS.preset.choices[base];
+  const picked=await choose(ctx,`Freehand · Built-in preset ${doc.name} (${base}, read-only)`,["Inspect — practical and technical detail","Try for this session"]);
+  if(picked==="Try for this session")return {kind:"session",name:base};
+  if(picked)notifyUI(ctx,`${doc.name} (${base})\n\n${doc.practical??doc.description}\n\n${doc.detail}`,"info");
+  return undefined;
+}
+/** Entry point for Settings › Presets and /freehand presets (RPC fallback). */
+async function managePresets(ctx:any,prefs:NativePreferences,activeSessionPins?:ReadonlyMap<string,string>|Iterable<string>):Promise<PresetManagerResult|undefined>{
+  if(!uiAvailable(ctx)||typeof ctx.ui.select!=="function")return undefined;
+  const parsed=parseCustomPresets(typeof prefs.customPresets==="string"?prefs.customPresets:"");
+  if("error" in parsed){notifyUI(ctx,`Your saved custom presets cannot be read: ${parsed.error} Fix the text in Advanced › Saved settings.`,"warning");return undefined;}
+  const presets:ReadonlyMap<string,CustomPresetDefinition>=parsed;
+  const rows:{label:string;run:()=>Promise<PresetManagerResult|undefined>}[]=[
+    ...[...presets].map(([name,definition])=>({label:`${name} · yours, based on ${definition.base}, ${plural(changeCount(definition.overrides),"change")}`,run:()=>presetActions(ctx,prefs,presets,name,activeSessionPins)})),
+    ...PRESET_SPECTRUM.map(base=>({label:`${base} · built-in (read-only) — ${SETTING_DOCS.preset.choices[base].name}`,run:()=>builtinPresetActions(ctx,base)})),
+  ];
+  const picked=await choose(ctx,`Freehand · Presets — ${presets.size?`${plural(presets.size,"preset")} of yours`:"none of yours yet"}`,rows.map(row=>row.label));
+  return rows.find(row=>row.label===picked)?.run();
+}
+
+// ---- settings-workspace.ts ----
+type WorkspaceTab = "targets" | "config" | "presets" | "advanced";
+
+type WorkspaceAction =
+  | { kind: "cancel" }
+  | { kind: "edit-target"; target: ConfigTarget; result: ConfigEditorResult; before?: TargetConfig; defaults?: PresetDraft }
+  | { kind: "preset-action"; name: string; action: "rename" | "delete" }
+  | { kind: "reset-all-targets" }
+  | { kind: "session-preset"; name: string }
+  | { kind: "freehand-command"; command: FreehandSessionCommand }
+  | { kind: "advanced" }
+  | { kind: "reload" };
+
+type WorkspaceActionOptions = {
+  snapshot: SettingsSnapshot;
+  inventory: RoutingInventory;
+  active: PresetTarget;
+  liveAgents: string | null;
+  liveModels: string | null;
+  sessionPin?: string;
+  activeSessionPins?: ReadonlyMap<string, string>;
+  diagnostics?: readonly string[];
+  explain: string;
+  initialTab?: WorkspaceTab;
+};
+
+type SettingsWorkspaceComponent = {
+  render(width: number): string[];
+  handleInput(data: string): void;
+  invalidate(): void;
+};
+
+type SwTabMeta = { id: WorkspaceTab; label: string };
+type SwScope = "models" | "roles";
+type SwListKey = "models" | "roles" | "presets" | "advanced";
+type SwBuiltin = (typeof PRESET_SPECTRUM)[number];
+type SwPreset = { name: string; config: TargetConfig };
+
+const swTabs: readonly SwTabMeta[] = [
+  { id: "targets", label: "1 Targets" },
+  { id: "presets", label: "2 Presets" },
+  { id: "config", label: "3 Config" },
+  { id: "advanced", label: "4 Advanced" },
+];
+const swTabLabels = swTabs.map((tab) => tab.label);
+const swPresetsTab = swTabs.findIndex((tab) => tab.id === "presets");
+const swConfigTab = swTabs.findIndex((tab) => tab.id === "config");
+const swKindWords: Readonly<Record<ConfigTarget["kind"], string>> = { model: "Model", role: "Role" };
+const swManagerDocs = ["customPresets", "targetConfigs"] as const;
+const swMinColumns = 40;
+const swMinRows = 12;
+const swWideColumns = 96;
+const swOnboardingHint = "No configs assigned yet — OMP runs untouched until you configure a Model or Role.";
+const swPresetHint = "Enter loads this preset into 3 Config for the selected target. It is a preview: nothing is saved until you save there.";
+const swSessionScope = "Scope: this session only. Saved settings and other sessions stay unchanged. No new effort grant is created.";
+const swBuiltinLockedNotice = "Built-in presets are permanent and cannot be renamed or deleted.";
+
+type SwRowKind =
+  | { type: "target"; target: ConfigTarget }
+  | { type: "target-warning" }
+  | { type: "preset-builtin"; name: string; config: TargetConfig }
+  | { type: "preset-custom"; name: string; config: TargetConfig }
+  | { type: "preset-invalid" }
+  | { type: "preset-keep-current" }
+  | { type: "advanced-explain" }
+  | { type: "advanced-session-preset"; name: string }
+  | { type: "advanced-reset-rules"; rule: "agents" | "models" }
+  | { type: "advanced-session-command"; command: FreehandSessionCommand }
+  | { type: "advanced-edit" }
+  | { type: "advanced-reload" }
+  | { type: "advanced-reset-all" };
+
+type SwRow = {
+  label: string;
+  badge: string;
+  searchText: string;
+  detailTitle: string;
+  detailLines: string[];
+  kind: SwRowKind;
+};
+
+type SwConfirm = {
+  title: string;
+  lines: string[];
+  scroll: number;
+  run: Extract<WorkspaceAction, { kind: "session-preset" | "reset-rules" | "reset-all-targets" }>;
+};
+
+type SwMode =
+  | { kind: "search"; query: string; index: number }
+  | { kind: "detail"; title: string; lines: string[]; scroll: number }
+  | { kind: "confirm"; confirm: SwConfirm };
+
+type SwWorkspaceUi = {
+  custom(
+    factory: (host: ConfigEditorHost, theme: ConfigEditorTheme, keys: unknown, done: (action: WorkspaceAction) => void) => unknown,
+    opts: typeof configOverlayOptions,
+  ): Promise<WorkspaceAction | undefined>;
+};
+
+function swLine(text: unknown, max = 320): string {
+  return safeText(text, max).replace(/[\r\n\t]+/g, " ").trim();
+}
+
+function swMultiline(text: unknown): string[] {
+  const raw = String(text ?? "").replace(/\r\n?/g, "\n");
+  return raw.split("\n").map((line) => safeText(line, 2000).replace(/\t/g, "  "));
+}
+
+function swCycle(index: number, delta: number, size: number): number {
+  return size > 0 ? (index + delta + size) % size : 0;
+}
+
+function swPlural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function swRow(label: string, badge: string, detailTitle: string, detailLines: string[], kind: SwRowKind, search = ""): SwRow {
+  return { label, badge, searchText: `${label} ${badge} ${search}`.toLowerCase(), detailTitle, detailLines, kind };
+}
+function swListContentWidth(rows: readonly SwRow[]): number {
+  let width = 0;
+  for (const row of rows) {
+    const badgeWidth = row.badge ? 1 + visibleTextWidth(row.badge) : 0;
+    width = Math.max(width, 2 + visibleTextWidth(row.label) + badgeWidth);
+  }
+  return width;
+}
+
+function swReadOnlyReason(snapshot: SettingsSnapshot): string | undefined {
+  if (snapshot.status !== "native") {
+    const detail = snapshot.reason ? swLine(snapshot.reason, 220) : `settings status is ${snapshot.status}`;
+    return `Saved edits disabled (${detail}). Session-only controls remain available.`;
+  }
+  const ignored = swManagerDocs.filter((key) => snapshot.ignored.includes(key));
+  if (ignored.length) {
+    return `Saved edits blocked while invalid/ignored documents exist (${ignored.join(", ")}). Fix them explicitly in Advanced settings or native plugin CLI.`;
+  }
+  return undefined;
+}
+
+function swEffectiveSourceLine(options: WorkspaceActionOptions): string {
+  const active = options.active;
+  const rule = active.rule ? ` (${swLine(active.rule, 80)})` : "";
+  const pin = options.sessionPin ? ` · session pin: ${swLine(options.sessionPin, 64)}` : "";
+  return `${swLine(active.preset, 64)} via ${swLine(active.source, 48)}${rule}${pin}`;
+}
+
+function swLiveBanner(options: WorkspaceActionOptions): string | undefined {
+  const parts: string[] = [];
+  if (options.liveAgents !== null) parts.push(`agents=${swLine(options.liveAgents, 80)}`);
+  if (options.liveModels !== null) parts.push(`models=${swLine(options.liveModels, 80)}`);
+  if (!parts.length) return undefined;
+  return `! Live process override (survives reload): ${parts.join(" · ")} — reset in 4 Advanced`;
+}
+
+function swSelectedLine(prefs: NativePreferences, target: ConfigTarget): string {
+  const preset = swLine(describeTargetPreset(prefs, getTargetConfig(prefs, target)), 48);
+  return `Selected: ${swKindWords[target.kind]} ${swLine(target.id, 120)}  [${preset}]`;
+}
+
+function swTargetDetailLines(
+  prefs: NativePreferences,
+  target: ConfigTarget,
+  config: TargetConfig | undefined,
+  unlisted: boolean,
+  roleModels: Readonly<Record<string, string>> | undefined,
+): string[] {
+  const lines: string[] = [];
+  if (config === undefined) {
+    lines.push("Status: inherits routing. No exact config is saved for this target.");
+  } else if (config === "stock") {
+    lines.push("Status: exact config saved — Full OMP (stock).");
+    lines.push("Freehand stays out completely for this target: no hooks, prompt edits, or tool overrides.");
+  } else {
+    const n = Object.keys(config.overrides).length;
+    lines.push(`Status: exact config saved — based on ${config.base} (${swPlural(n, "override")}).`);
+    if (n === 0) lines.push("Note: with 0 overrides this exact config still shadows routing rules. In 3 Config, press X to inherit instead.");
+    else lines.push(...presetDiff({ base: config.base, overrides: {} }, config, false));
+    const inactive = inactiveSettingNotes({ preset: config.base, ...config.overrides }, PRESET_OVERRIDE_KEYS);
+    if (inactive.length) lines.push("", ...inactive);
+  }
+  if (unlisted) lines.push("", "Note: saved but not in the current host inventory (kept so it is never lost).");
+  if (target.kind === "role" && target.id === "default") {
+    lines.push("", "Default is OMP's default model role; this badge is its saved Freehand preset.");
+  }
+  const shadow = targetShadowingNotes(prefs, target, roleModels);
+  if (shadow.length) lines.push("", ...shadow);
+  lines.push(
+    "",
+    "Precedence: Model > Role > Inherit. A model config beats a role config; they never merge.",
+    "Enter selects this target and opens 2 Presets. Choose a preset or edit the current config.",
+  );
+  return lines;
+}
+
+function swBuildModelRows(options: WorkspaceActionOptions, currentModel: string | null): SwRow[] {
+  const prefs = options.snapshot.preferences;
+  const { valid, bare } = classifyModelInventory(options.inventory.models ?? []);
+  const discovered = new Set(valid);
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const add = (id: string | null | undefined) => {
+    if (!id || seen.has(id)) return;
+    if (!validConfigTarget({ kind: "model", id })) return;
+    seen.add(id);
+    ordered.push(id);
+  };
+  add(currentModel);
+  for (const id of configuredTargetIds(prefs, "model")) add(id);
+  for (const id of valid) add(id);
+
+  const rows: SwRow[] = ordered.map((id) => {
+    const target: ConfigTarget = { kind: "model", id };
+    const config = getTargetConfig(prefs, target);
+    const isCurrent = currentModel === id;
+    const unlisted = !discovered.has(id) && !isCurrent;
+    const extras: string[] = [];
+    if (isCurrent) extras.push("current");
+    if (unlisted) extras.push("unlisted");
+    const preset = swLine(describeTargetPreset(prefs, config), 48);
+    const safeId = swLine(id, 120);
+    return swRow(
+      safeId,
+      [`[${preset}]`, ...extras.map((tag) => `[${tag}]`)].join(" "),
+      `Model · ${safeId}`,
+      swTargetDetailLines(prefs, target, config, unlisted, options.inventory.roleModels),
+      { type: "target", target },
+      preset,
+    );
+  });
+
+  if (bare.length) {
+    const safeBare = bare.map((id) => swLine(id, 80));
+    rows.push(swRow(
+      `⚠ ${swPlural(bare.length, "model ID")} not in provider/id form`,
+      "[see 4 Advanced]",
+      "Host inventory warning · model IDs without provider/id",
+      [
+        `The host reported ${swPlural(bare.length, "model ID")} that are not in provider/id form:`,
+        ...safeBare.map((id) => `  • ${id}`),
+        "",
+        "Exact model configs need provider/id so Freehand never fabricates a provider or matches the wrong backend.",
+        "To match them anyway, add a glob rule in 4 Advanced › Edit raw plugin settings & glob rules (models setting).",
+      ],
+      { type: "target-warning" },
+      safeBare.join(" "),
+    ));
+  }
+  return rows;
+}
+
+function swBuildRoleRows(options: WorkspaceActionOptions): SwRow[] {
+  const prefs = options.snapshot.preferences;
+  const roleModels = options.inventory.roleModels;
+  const discoveredRaw = (options.inventory.roles ?? []).map((role) => String(role ?? "").trim()).filter(Boolean);
+  const discovered = new Set(discoveredRaw);
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const add = (id: string) => {
+    if (!id || seen.has(id)) return;
+    if (!validConfigTarget({ kind: "role", id })) return;
+    seen.add(id);
+    ordered.push(id);
+  };
+  add("default");
+  for (const id of configuredTargetIds(prefs, "role")) add(id);
+  for (const id of discoveredRaw) add(id);
+
+  return ordered.map((id) => {
+    const target: ConfigTarget = { kind: "role", id };
+    const config = getTargetConfig(prefs, target);
+    const isDefault = id === "default";
+    const unlisted = !isDefault && !discovered.has(id);
+    const extras: string[] = [];
+    if (unlisted) extras.push("unlisted");
+    const preset = swLine(describeTargetPreset(prefs, config), 48);
+    const safeId = swLine(id, 80);
+    const bound = roleModels?.[id];
+    return swRow(
+      safeId,
+      [`[${preset}]`, ...extras.map((tag) => `[${tag}]`)].join(" "),
+      `Role · ${safeId}`,
+      [
+        bound ? `Bound OMP model: ${swLine(bound, 120)}` : "Bound OMP model: not reported by the host.",
+        "",
+        ...swTargetDetailLines(prefs, target, config, unlisted, roleModels),
+      ],
+      { type: "target", target },
+      preset,
+    );
+  });
+}
+
+function swBuiltinDetailLines(base: SwBuiltin): string[] {
+  const doc = SETTING_DOCS.preset.choices[base];
+  const lines: string[] = [
+    ...swMultiline(doc.practical),
+    "",
+    ...swMultiline(doc.detail),
+  ];
+  if (base === "stock") return lines;
+  lines.push("", "Effective feature values:");
+  const sample: NativePreferences = { preset: base };
+  const draft: PresetDraft = { base, overrides: {} };
+  for (const key of PRESET_OVERRIDE_KEYS) {
+    const field = configEditorField(key, draft);
+    const value = effectiveSettingValue(sample, key);
+    const label = [field.base, ...(field.choices ?? [])].find((choice) => choice.value === value)?.label ?? String(value);
+    lines.push(`  • ${field.label}: ${label}`);
+  }
+  return lines;
+}
+
+function swBuildPresetRows(options: WorkspaceActionOptions): SwRow[] {
+  const prefs = options.snapshot.preferences;
+  const rows: SwRow[] = [swRow(
+    "Edit current config", "", "Keep the current config",
+    ["Enter opens 3 Config without loading a preset. Start from the selected target’s saved config or inherited defaults."],
+    { type: "preset-keep-current" },
+  )];
+  const parsed = parseCustomPresets(prefs.customPresets ?? "");
+  if ("error" in parsed) {
+    rows.push(swRow(
+      "⚠ Saved customPresets document is invalid",
+      "[blocked]",
+      "Invalid customPresets document",
+      [
+        swLine(parsed.error, 260),
+        "",
+        "Preset changes are blocked until customPresets is repaired in 4 Advanced › Edit raw plugin settings, or with the native plugin CLI.",
+      ],
+      { type: "preset-invalid" },
+    ));
+  } else {
+    for (const [name, definition] of parsed) {
+      const safeName = swLine(name, 80);
+      const count = Object.keys(definition.overrides).length;
+      const refs = presetReferences(prefs, name, options.activeSessionPins);
+      const pinned = refs.some((ref) => ref.includes("active session"));
+      rows.push(swRow(
+        safeName,
+        `[yours] [${definition.base}${count ? `+${count}` : ""}]`,
+        `Preset · ${safeName} (yours)`,
+        [
+          `Saved preset · based on ${definition.base} (${swPlural(count, "override")}).`,
+          "",
+          ...(count ? presetDiff({ base: definition.base, overrides: {} }, definition, false) : [`All features match ${definition.base}.`]),
+          "",
+          refs.length ? `Referenced by: ${refs.map((ref) => swLine(ref, 120)).join("; ")}` : "Referenced by: none (safe to delete).",
+          ...(pinned ? ["Active session pin: rename and delete stay blocked until /freehand preset auto runs in pinned sessions."] : []),
+          "",
+          swPresetHint,
+          "Actions: r rename · d/x delete",
+        ],
+        { type: "preset-custom", name, config: { base: definition.base, overrides: { ...definition.overrides } } },
+        swLine(definition.base, 32),
+      ));
+    }
+  }
+
+  for (const base of PRESET_SPECTRUM) {
+    const doc = SETTING_DOCS.preset.choices[base];
+    const label = `${swLine(doc.name, 80)} (${base})`;
+    const config: TargetConfig = base === "stock" ? "stock" : { base, overrides: {} };
+    rows.push(swRow(
+      label,
+      "[built-in]",
+      `Built-in preset · ${label}`,
+      [...swBuiltinDetailLines(base), "", swPresetHint],
+      { type: "preset-builtin", name: swLine(doc.name, 80), config },
+      swLine(doc.description, 160),
+    ));
+  }
+  return rows;
+}
+
+function swSessionBadge(options: WorkspaceActionOptions, name: string): string {
+  if (name === "auto") return options.sessionPin ? "[session]" : "[active]";
+  return options.sessionPin === name ? "[pinned]" : "[session]";
+}
+
+function swDiagnosticLines(options: WorkspaceActionOptions): string[] {
+  const { snapshot } = options;
+  const byModel = new Map<string, string[]>();
+  for (const [role, model] of Object.entries(options.inventory.roleModels ?? {})) {
+    byModel.set(model, [...(byModel.get(model) ?? []), role]);
+  }
+  const shared = [...byModel].filter(([, roles]) => roles.length > 1);
+  return [
+    `Settings status: ${snapshot.status}${snapshot.transport ? ` (${snapshot.transport})` : ""}`,
+    ...(snapshot.reason ? [`Reason: ${swLine(snapshot.reason, 220)}`] : []),
+    snapshot.ignored.length
+      ? `Ignored documents: ${snapshot.ignored.map((key) => swLine(key, 64)).join(", ")}`
+      : "Ignored documents: none",
+    "",
+    "Shared role models (roles bound to the same OMP model):",
+    ...(shared.length
+      ? shared.map(([model, roles]) => `  • ${swLine(model, 120)} → ${roles.map((role) => swLine(role, 48)).join(", ")}`)
+      : ["  none"]),
+    "",
+    ...(options.diagnostics?.length
+      ? ["Routing diagnostics:", ...options.diagnostics.map((line) => `  • ${swLine(line, 220)}`)]
+      : ["Routing diagnostics: no warnings."]),
+    "",
+    "Precedence: Session override > Model config > Role config > Routing rules > Inherit.",
+    "Model always beats Role (they do not merge). Unassigned targets inherit routing; stock OMP stays untouched.",
+  ];
+}
+
+function swSessionCommandLines(command: FreehandSessionCommand): string[] {
+  switch (command) {
+    case "meter details":
+      return [
+        "On-demand only with no model text: reads the newest recorded request and the last measured Freehand overlay when you run it.",
+        "For you alone: meter details are never added to model text, the prompt, the meter line, pulses or telemetry, and nothing is collected in the background.",
+        "Unknown usage stays unknown, never zero.",
+        "",
+        "Scope: this session only. No saved plugin setting changes.",
+      ];
+    case "transcript edit":
+      return [
+        "Opens OMP's native editor on this session's editable transcript.",
+        "Committing creates one reversible Freehand overlay only; every original transcript entry stays intact.",
+        "Preview before commit; confirm to apply. Cancel leaves the transcript, overlays and saved settings unchanged.",
+        "",
+        "Scope: this session only. No model request is sent by this action.",
+      ];
+    case "transcript range":
+      return [
+        "Summarizes an exact group range as one reversible Freehand overlay only.",
+        "Preview before commit: you review the exact groups and the change; every original stays intact.",
+        "Cancel changes nothing. Review transcript rollback can undo a committed overlay.",
+        "",
+        "Scope: this session only. No saved plugin setting changes.",
+      ];
+    case "transcript rollback":
+      return [
+        "Previews the latest transaction status and its exact inverse before anything changes.",
+        "Review and confirm: rollback is never automatic for resumed or unproven edits.",
+        "Cancel leaves every overlay and original unchanged.",
+        "",
+        "Scope: this session only. No saved plugin setting changes.",
+      ];
+    case "completion":
+      return [
+        "Default off and session-only: a check is configured with the explicit argv shown before you confirm.",
+        "At most one native continuation and one recheck; it never loops, and validator output is not added to model context.",
+        "Completion check state is cleared when this session is cleared, switched or shut down.",
+        "",
+        "Scope: this session only. No saved plugin setting changes.",
+      ];
+    case "image attach":
+      return [
+        "Only stages a user-selected path in OMP's native composer after you choose it.",
+        "OMP owns file loading, attachment, validation and provider budgets; Freehand never reads the file or adds a model message.",
+        "Cancel stages nothing.",
+        "",
+        "Scope: this session only. No saved plugin setting changes.",
+      ];
+  }
+}
+
+function swBuildAdvancedRows(options: WorkspaceActionOptions, configCount: number): SwRow[] {
+  const prefs = options.snapshot.preferences;
+  const liveBanner = swLiveBanner(options);
+  const readOnly = swReadOnlyReason(options.snapshot);
+  const rows: SwRow[] = [];
+
+  rows.push(swRow(
+    "This session · Inspect active explanation",
+    `[${swLine(options.active.preset, 24)}]`,
+    "This session · Configuration explanation",
+    [`Active source: ${swEffectiveSourceLine(options)}`, ...(liveBanner ? [liveBanner] : []), "", ...swMultiline(options.explain)],
+    { type: "advanced-explain" },
+  ));
+
+  if (options.liveAgents !== null) {
+    rows.push(swRow(
+      "This session · Reset live /freehand agents override",
+      "[live]",
+      "Reset live /freehand agents override",
+      [
+        `Current process-wide override: ${swLine(options.liveAgents, 180)}`,
+        "",
+        "Live /freehand agents overrides affect all sessions in this OMP process and survive /freehand settings reload.",
+        "Resetting returns every session in this process to saved agent routing on its next prompt.",
+      ],
+      { type: "advanced-reset-rules", rule: "agents" },
+    ));
+  }
+
+  if (options.liveModels !== null) {
+    rows.push(swRow(
+      "This session · Reset live /freehand models override",
+      "[live]",
+      "Reset live /freehand models override",
+      [
+        `Current process-wide override: ${swLine(options.liveModels, 180)}`,
+        "",
+        "Live /freehand models overrides affect all sessions in this OMP process and survive /freehand settings reload.",
+        "Resetting returns every session in this process to saved model routing on its next prompt.",
+      ],
+      { type: "advanced-reset-rules", rule: "models" },
+    ));
+  }
+
+  rows.push(swRow(
+    "This session · Preset: auto (follow configs & rules)",
+    swSessionBadge(options, "auto"),
+    "This session · Preset: auto",
+    [
+      "Return this session to automatic routing: exact model and role configs, then routing rules, then the global default.",
+      "Clears any /freehand preset session pin for this session only.",
+      "",
+      swSessionScope,
+    ],
+    { type: "advanced-session-preset", name: "auto" },
+    "auto follow configs rules",
+  ));
+
+  for (const base of PRESET_SPECTRUM) {
+    const doc = SETTING_DOCS.preset.choices[base];
+    const label = swLine(doc.name, 80);
+    rows.push(swRow(
+      `This session · Preset: ${label} (${base})`,
+      swSessionBadge(options, base),
+      `This session · Preset ${base}`,
+      [`Apply ${label} (${base}) to this session only.`, swLine(doc.description, 240), "", swSessionScope],
+      { type: "advanced-session-preset", name: base },
+      base,
+    ));
+  }
+
+  const parsed = parseCustomPresets(prefs.customPresets ?? "");
+  if (!("error" in parsed)) {
+    for (const [name, definition] of parsed) {
+      const safeName = swLine(name, 80);
+      rows.push(swRow(
+        `This session · Preset: ${safeName}`,
+        swSessionBadge(options, name),
+        `This session · Preset ${safeName}`,
+        [
+          `Apply saved preset "${safeName}" to this session only.`,
+          `Based on ${definition.base} (${swPlural(Object.keys(definition.overrides).length, "override")}).`,
+          ...presetDiff({ base: definition.base, overrides: {} }, definition, false),
+          "",
+          swSessionScope,
+        ],
+        { type: "advanced-session-preset", name },
+        safeName,
+      ));
+    }
+  }
+
+  for (const action of FREEHAND_SESSION_ACTIONS) {
+    rows.push(swRow(
+      `This session · ${action.label}`,
+      "[session]",
+      `This session · ${action.label}`,
+      swSessionCommandLines(action.command),
+      { type: "advanced-session-command", command: action.command },
+      `${action.label} ${action.command}`,
+    ));
+  }
+
+  rows.push(swRow(
+    "Diagnostics · Routing, roles & settings health",
+    `[${options.snapshot.status}]`,
+    "Diagnostics · Routing, roles & settings health",
+    swDiagnosticLines(options),
+    { type: "advanced-diagnostics" },
+  ));
+
+  rows.push(swRow(
+    "Advanced · Edit raw plugin settings & glob rules",
+    options.snapshot.status === "native" ? "[native]" : "[unavailable]",
+    "Advanced · Raw plugin settings & glob rules",
+    [
+      "Opens the native plugin settings editor for every saved setting: glob routing rules and repairing invalid documents.",
+      ...(readOnly ? ["", `Unavailable now: ${readOnly}`] : []),
+    ],
+    { type: "advanced-edit" },
+  ));
+
+  rows.push(swRow(
+    "Advanced · Reload saved plugin settings",
+    "[reload]",
+    "Advanced · Reload saved settings",
+    [
+      "Re-reads saved OMP plugin preferences and applies them to this session.",
+      "Live /freehand agents and /freehand models overrides survive reload until reset in 4 Advanced (This session).",
+    ],
+    { type: "advanced-reload" },
+  ));
+
+  rows.push(swRow(
+    "Advanced · Reset all model & role configs",
+    "[destructive]",
+    "Advanced · Reset all model & role configs",
+    [
+      `Removes all ${swPlural(configCount, "exact config")} for models and roles, so every target inherits routing again.`,
+      "Saved presets, saved settings, and the current session are not changed.",
+      ...(readOnly ? ["", `Unavailable now: ${readOnly}`] : []),
+    ],
+    { type: "advanced-reset-all" },
+  ));
+
+  return rows;
+}
+
+function createSettingsWorkspaceComponent(
+  options: WorkspaceActionOptions,
+  currentModel: string | null,
+  tui: ConfigEditorHost,
+  theme: ConfigEditorTheme,
+  done: (action: WorkspaceAction) => void,
+): SettingsWorkspaceComponent {
+  const prefs = options.snapshot.preferences;
+  const parseInput = createTerminalInputParser();
+  const readOnlyReason = swReadOnlyReason(options.snapshot);
+  const effectiveSource = swEffectiveSourceLine(options);
+  const liveBanner = swLiveBanner(options);
+  const configCount = configuredTargetIds(prefs, "model").length + configuredTargetIds(prefs, "role").length;
+  const noConfigs = configCount === 0;
+  const modelRows = swBuildModelRows(options, currentModel);
+  const roleRows = swBuildRoleRows(options);
+  const presetRows = swBuildPresetRows(options);
+  const advancedRows = swBuildAdvancedRows(options, configCount);
+  const listContentWidths = {
+    models: swListContentWidth(modelRows),
+    roles: swListContentWidth(roleRows),
+    presets: swListContentWidth(presetRows),
+    advanced: swListContentWidth(advancedRows),
+  };
+
+  let selectedTarget: ConfigTarget = { kind: "role", id: "default" };
+  let tabIndex = Math.max(0, swTabs.findIndex((tab) => tab.id === (options.initialTab ?? "targets")));
+  let scope: SwScope = "roles";
+  const cursor: Record<SwListKey, number> = { models: 0, roles: 0, presets: 0, advanced: 0 };
+  const listOffsets = { ...cursor };
+  let searchOffset = 0;
+  let detailScroll = 0;
+  let notice: string | undefined;
+  let mode: SwMode | undefined;
+  let embedded: ConfigEditorComponent | undefined;
+  let finished = false;
+  let lastTooSmall = false;
+
+  const finish = (action: WorkspaceAction) => {
+    if (finished) return;
+    finished = true;
+    done(action);
+  };
+
+  const currentTab = (): WorkspaceTab => swTabs[tabIndex].id;
+  const listKey = (): SwListKey => {
+    const tab = currentTab();
+    if (tab === "targets") return scope;
+    return tab === "presets" ? "presets" : "advanced";
+  };
+  const currentRows = (): SwRow[] => {
+    const key = listKey();
+    if (key === "models") return modelRows;
+    if (key === "roles") return roleRows;
+    return key === "presets" ? presetRows : advancedRows;
+  };
+  const currentRowIndex = (): number => {
+    const size = currentRows().length;
+    const key = listKey();
+    const idx = size ? Math.max(0, Math.min(cursor[key], size - 1)) : 0;
+    cursor[key] = idx;
+    return idx;
+  };
+  const currentRow = (): SwRow | undefined => currentRows()[currentRowIndex()];
+  const moveCursor = (idx: number) => {
+    cursor[listKey()] = idx;
+    detailScroll = 0;
+  };
+  const setScope = (next: SwScope) => {
+    scope = next;
+    detailScroll = 0;
+  };
+  const listLabel = (): string => {
+    if (currentTab() === "targets") return scope === "models" ? "Models" : "Roles";
+    return currentTab() === "presets" ? "Presets" : "Advanced";
+  };
+  const searchMatches = (query: string): { rowIndex: number; row: SwRow }[] => {
+    const q = query.trim().toLowerCase();
+    const hits: { rowIndex: number; row: SwRow }[] = [];
+    currentRows().forEach((row, rowIndex) => {
+      if (!q || row.searchText.includes(q)) hits.push({ rowIndex, row });
+    });
+    return hits;
+  };
+
+  const mountEditor = (preset: SwPreset | undefined): ConfigEditorComponent => {
+    const target = selectedTarget;
+    const before = getTargetConfig(prefs, target);
+    const defaults = targetDefaultDraft(prefs) as PresetDraft;
+    const editorOptions: ConfigEditorOptions = {
+      title: `${swKindWords[target.kind]} · ${swLine(target.id, 80)}`,
+      effectiveSource,
+      readOnlyReason,
+      start: before,
+      defaults,
+      ...(preset ? { initialDraft: preset.config, initialLoadedName: preset.name } : {}),
+      sections: PRESET_SECTIONS,
+      field: configEditorField,
+      presets: [],
+      enablePresetKey: false,
+      supportsInheritance: true,
+      supportsSnapshot: true,
+      reviewLines: (next) => buildTargetReviewLines(prefs, target, before, defaults, next, options.inventory.roleModels),
+      topTabs: {
+        labels: swTabLabels,
+        active: swConfigTab,
+        selectedBanner: swSelectedLine(prefs, target),
+        activeBanner: `Active session: ${effectiveSource}`,
+        ...(liveBanner ? { liveBanner } : {}),
+      },
+      onTabKey: (index) => setTab(index),
+    };
+    return createConfigEditorComponent(editorOptions, tui, theme, (result) => {
+      if (result.action === "cancel") {
+        setTab(swPresetsTab);
+        tui.requestRender();
+        return;
+      }
+      finish({ kind: "edit-target", target, result, before, defaults });
+    });
+  };
+
+  const setTab = (next: number, preset?: SwPreset) => {
+    tabIndex = next;
+    mode = undefined;
+    detailScroll = 0;
+    embedded = next === swConfigTab ? mountEditor(preset) : undefined;
+  };
+
+  const openConfirm = (title: string, lines: string[], run: SwConfirm["run"]) => {
+    mode = { kind: "confirm", confirm: { title, lines, scroll: 0, run } };
+  };
+
+  const activateRow = (row: SwRow) => {
+    const kind = row.kind;
+    switch (kind.type) {
+      case "target":
+        selectedTarget = kind.target;
+        cursor.presets = 0;
+        listOffsets.presets = 0;
+        setTab(swPresetsTab);
+        return;
+      case "preset-keep-current":
+        setTab(swConfigTab);
+        return;
+      case "target-warning":
+      case "preset-invalid":
+      case "advanced-explain":
+      case "advanced-diagnostics":
+        mode = { kind: "detail", title: row.detailTitle, lines: row.detailLines, scroll: 0 };
+        return;
+      case "preset-builtin":
+      case "preset-custom":
+        setTab(swConfigTab, { name: kind.name, config: kind.config });
+        return;
+      case "advanced-session-preset":
+        openConfirm(
+          `Review session preset · ${swLine(kind.name, 64)}`,
+          [...row.detailLines, "Press Enter to apply to this session, or Esc to go back."],
+          { kind: "session-preset", name: kind.name },
+        );
+        return;
+      case "advanced-session-command":
+        finish({ kind: "freehand-command", command: kind.command });
+        return;
+      case "advanced-reset-rules":
+        openConfirm(
+          `Confirm reset · /freehand ${kind.rule} reset`,
+          [...row.detailLines, "Press Enter to reset this live process override, or Esc to go back."],
+          { kind: "reset-rules", rule: kind.rule },
+        );
+        return;
+      case "advanced-edit":
+        if (options.snapshot.status !== "native") {
+          notice = readOnlyReason ?? "Saved settings are unavailable in this OMP session.";
+          return;
+        }
+        finish({ kind: "advanced" });
+        return;
+      case "advanced-reload":
+        finish({ kind: "reload" });
+        return;
+      case "advanced-reset-all":
+        if (readOnlyReason) {
+          notice = readOnlyReason;
+          return;
+        }
+        if (configCount === 0) {
+          notice = "There are no model or role configs to reset.";
+          return;
+        }
+        openConfirm(
+          "Confirm reset · all model & role configs",
+          [...row.detailLines, "This cannot be undone from here. Press Enter to reset every model and role config, or Esc to go back."],
+          { kind: "reset-all-targets" },
+        );
+        return;
+    }
+  };
+
+  const triggerPresetAction = (row: SwRow | undefined, action: "rename" | "delete") => {
+    if (!row) return;
+    const kind = row.kind;
+    if (kind.type === "preset-builtin") {
+      notice = swBuiltinLockedNotice;
+      return;
+    }
+    if (kind.type === "preset-invalid") {
+      notice = "Repair the invalid customPresets document in 4 Advanced first.";
+      return;
+    }
+    if (kind.type !== "preset-custom") return;
+    if (readOnlyReason) {
+      notice = readOnlyReason;
+      return;
+    }
+    const name = kind.name;
+    const refs = presetReferences(prefs, name, options.activeSessionPins);
+    if (action === "rename") {
+      if (refs.some((ref) => ref.includes("active session"))) {
+        notice = `Cannot rename ${swLine(name, 48)}: an active session pin uses it. Run /freehand preset auto in pinned sessions first.`;
+        return;
+      }
+      finish({ kind: "preset-action", name, action: "rename" });
+      return;
+    }
+    if (refs.length) {
+      notice = `Cannot delete ${swLine(name, 48)}: still used by ${refs.map((ref) => swLine(ref, 80)).join(", ")}.`;
+      return;
+    }
+    finish({ kind: "preset-action", name, action: "delete" });
+  };
+
+  const fit = (text: string, width: number) => clipConfigText(text, Math.max(1, width));
+  const selectedBanner = (width: number) => theme.bold(theme.fg("accent", fit(swSelectedLine(prefs, selectedTarget), width)));
+
+  const renderOverlay = (view: { title: string; lines: string[]; scroll: number }, footer: string, cols: number, rows: number): string[] => {
+    const { width: viewportWidth, padding } = settingsViewport(cols);
+    const W = viewportWidth - 4;
+    const inner = Math.max(1, W - 2);
+    const wrapped = view.lines.flatMap((line) => (line ? wrapConfigLines(line, inner) : [""]));
+    const bodyHeight = rows - 5;
+    const maxScroll = Math.max(0, wrapped.length - bodyHeight);
+    if (view.scroll > maxScroll) view.scroll = maxScroll;
+    const slice = wrapped.slice(view.scroll, view.scroll + bodyHeight);
+    const pos = maxScroll > 0 ? ` (${view.scroll + 1}-${view.scroll + slice.length}/${wrapped.length})` : "";
+    const out: string[] = [
+      selectedBanner(W),
+      theme.bold(theme.fg("accent", fit(`${view.title}${pos}`, W))),
+      theme.fg("muted", "─".repeat(W)),
+    ];
+    for (let i = 0; i < bodyHeight; i++) {
+      out.push(` ${padConfigText(fit(slice[i] ?? "", inner), inner)} `);
+    }
+    out.push(theme.fg("muted", "─".repeat(W)));
+    out.push(theme.fg("muted", fit(footer, W)));
+    return out.map((line) => `${padding}${line}`).slice(0, rows);
+  };
+
+  const renderSearch = (search: Extract<SwMode, { kind: "search" }>, cols: number, rows: number): string[] => {
+    const { width: viewportWidth, padding } = settingsViewport(cols);
+    const W = viewportWidth - 4;
+    const matches = searchMatches(search.query);
+    const head = [
+      selectedBanner(W),
+      theme.bold(theme.fg("accent", fit(`Search ${listLabel()}`, W))),
+      fit(`Query: ${swLine(search.query, 64)}█  (${swPlural(matches.length, "match")})`, W),
+      theme.fg("muted", "─".repeat(W)),
+    ];
+    const foot = [
+      theme.fg("muted", "─".repeat(W)),
+      theme.fg("muted", fit("Type or paste to filter · ↑/↓ select · Enter jump · Backspace erase · Esc cancel", W)),
+    ];
+    const bodyHeight = Math.max(1, rows - head.length - foot.length);
+    const idx = matches.length ? Math.min(search.index, matches.length - 1) : 0;
+    search.index = idx;
+    searchOffset = followListCursor(searchOffset, idx, bodyHeight, matches.length);
+    const body: string[] = [];
+    for (let i = 0; i < bodyHeight; i++) {
+      const hit = matches[searchOffset + i];
+      if (!hit) {
+        body.push(i === 0 && !matches.length ? theme.fg("muted", fit("No matches.", W)) : "");
+        continue;
+      }
+      const active = searchOffset + i === idx;
+      const badge = hit.row.badge ? ` ${hit.row.badge}` : "";
+      const line = fit(`${active ? "▸ " : "  "}${hit.row.label}${badge}`, W);
+      body.push(active ? theme.bold(theme.fg("accent", line)) : line);
+    }
+    return [...head, ...body, ...foot].map((line) => `${padding}${line}`).slice(0, rows);
+  };
+
+  const renderBrowse = (cols: number, rows: number): string[] => {
+    const { width: viewportWidth, padding } = settingsViewport(cols);
+    const W = viewportWidth - 4;
+    const wide = cols >= swWideColumns;
+    const tab = currentTab();
+    const list = currentRows();
+    const header: string[] = [
+      theme.bold(theme.fg("accent", fit("Freehand · Settings", W))),
+      selectedBanner(W),
+      theme.fg("muted", fit(`Active session: ${effectiveSource}`, W)),
+      ...(liveBanner ? [theme.fg("warning", fit(liveBanner, W))] : []),
+      ...(readOnlyReason ? [theme.fg("warning", fit(`Read-only: ${readOnlyReason}`, W))] : []),
+      theme.fg("accent", configSectionStrip(swTabLabels, tabIndex, W)),
+      theme.fg("muted", "─".repeat(W)),
+    ];
+    const sub: string[] = [];
+    if (tab === "targets") {
+      const scopeText = scope === "roles" ? "[Roles] / Models" : "Roles / [Models]";
+      sub.push(theme.fg("accent", fit(`Scope: ${scopeText}  ·  ${list.length} listed  ·  r Roles · m Models · ←/→ or Space switch`, W)));
+      if (noConfigs) sub.push(theme.fg("warning", fit(swOnboardingHint, W)));
+    } else if (tab === "presets") {
+      sub.push(theme.fg("accent", fit("Preset preview → 3 Config for the selected target", W)));
+    }
+    const actions = tab === "targets"
+      ? "Enter select → 2 Presets · ←/→ scope · / search · ? details"
+      : tab === "presets"
+        ? "Enter → 3 Config · r rename · d/x delete · / search · ? details"
+        : "Enter run · ? details";
+    const nav = `↑/↓ move · Tab/1-4 tabs · ${wide ? "[/] scroll · " : ""}Esc close`;
+    const foot: string[] = [theme.fg("muted", "─".repeat(W))];
+    if (notice) foot.push(theme.fg("warning", fit(`! ${notice}`, W)));
+    const navRows = Math.max(0, rows - header.length - sub.length - foot.length - 1);
+    foot.push(...wrapConfigText(`${actions} · ${nav}`, W, 2).slice(0, navRows).map((line) => theme.fg("muted", line)));
+    const bodyHeight = rows - header.length - sub.length - foot.length;
+    const sel = currentRowIndex();
+
+    const renderList = (listWidth: number, cap: number): string[] => {
+      if (!list.length) return [theme.fg("muted", fit("Nothing to show here. Press → for Roles or Esc to close.", listWidth))];
+      const key = listKey();
+      const start = followListCursor(listOffsets[key], sel, cap, list.length);
+      listOffsets[key] = start;
+      const out: string[] = [];
+      for (let i = 0; i < cap; i++) {
+        const item = list[start + i];
+        if (!item) {
+          out.push(" ".repeat(listWidth));
+          continue;
+        }
+        const active = start + i === sel;
+        const prefix = active ? "▸ " : "  ";
+        const badge = item.badge ? ` ${item.badge}` : "";
+        const budget = Math.max(4, listWidth - visibleTextWidth(prefix) - visibleTextWidth(badge));
+        const line = padConfigText(`${prefix}${clipConfigText(item.label, budget)}${badge}`, listWidth);
+        out.push(active ? theme.bold(theme.fg("accent", clipConfigText(line, listWidth))) : clipConfigText(line, listWidth));
+      }
+      return out;
+    };
+
+    const body: string[] = [];
+    const row = currentRow();
+    if (wide) {
+      const leftWidth = Math.max(30, Math.min(Math.floor(W * 0.55), listContentWidths[listKey()]));
+      const rightWidth = Math.max(16, W - leftWidth - 3);
+      const left = renderList(leftWidth, bodyHeight);
+      const detail = row ? [row.detailTitle, "", ...row.detailLines] : ["Select a row to inspect details."];
+      const wrapped = detail.flatMap((line) => (line ? wrapConfigLines(line, rightWidth) : [""]));
+      detailScroll = Math.min(detailScroll, Math.max(0, wrapped.length - bodyHeight));
+      for (let i = 0; i < bodyHeight; i++) {
+        const text = padConfigText(fit(wrapped[detailScroll + i] ?? "", rightWidth), rightWidth);
+        const right = detailScroll + i === 0 ? theme.bold(text) : theme.fg("muted", text);
+        body.push(`${left[i] ?? " ".repeat(leftWidth)} ${theme.fg("muted", "│")} ${right}`);
+      }
+    } else {
+      const summaryRows = bodyHeight >= 3 ? 2 : 0;
+      body.push(...renderList(W, Math.max(1, bodyHeight - summaryRows)));
+      if (summaryRows) {
+        const summary = row ? `${row.detailTitle}: ${row.detailLines.find((line) => line.trim()) ?? ""}` : "";
+        body.push(theme.fg("muted", "─".repeat(W)));
+        body.push(theme.fg("muted", fit(summary || "Press ? for full details.", W)));
+      }
+    }
+
+    return [...header, ...sub, ...body, ...foot].map((line) => `${padding}${line}`).slice(0, rows);
+  };
+
+  if (tabIndex === swConfigTab) embedded = mountEditor(undefined);
+
+  return {
+    invalidate() {
+      embedded?.invalidate();
+    },
+    render(width: number): string[] {
+      const size = tui.size();
+      const cols = Math.max(1, width || size.columns || 80);
+      const rows = Math.max(1, size.rows || 24);
+      lastTooSmall = cols < swMinColumns || rows < swMinRows;
+      if (lastTooSmall) {
+        return [
+          theme.bold(theme.fg("warning", fit("Freehand settings", cols))),
+          theme.fg("muted", fit(`Resize terminal to at least ${swMinColumns}x${swMinRows} (now ${cols}x${rows}).`, cols)),
+          theme.fg("muted", fit("Esc to close", cols)),
+        ].slice(0, rows);
+      }
+      if (embedded) return embedded.render(cols);
+      if (mode?.kind === "detail") return renderOverlay(mode, "↑/↓/PgUp/PgDn scroll · ? or Esc back", cols, rows);
+      if (mode?.kind === "confirm") return renderOverlay(mode.confirm, "↑/↓/PgUp/PgDn scroll · Enter confirm · Esc back", cols, rows);
+      if (mode?.kind === "search") return renderSearch(mode, cols, rows);
+      return renderBrowse(cols, rows);
+    },
+    handleInput(data: string): void {
+      if (finished) return;
+      if (embedded && !lastTooSmall) {
+        embedded.handleInput(data);
+        if (!finished) tui.requestRender();
+        return;
+      }
+
+      const events = parseInput(data);
+      for (const ev of events) {
+        if (finished) break;
+        if (ev.kind === "noop") continue;
+
+        if (lastTooSmall) {
+          if (ev.kind === "key" && ev.key === "escape") {
+            if (mode) mode = undefined;
+            else if (embedded) setTab(0);
+            else finish({ kind: "cancel" });
+          }
+          continue;
+        }
+        // A tab switch earlier in this chunk mounted the editor; the rest of the chunk is dropped.
+        if (embedded) break;
+
+        const key = ev.kind === "key" ? ev.key : undefined;
+        const ch = ev.kind === "char" ? ev.text : undefined;
+        const lower = ch?.toLowerCase();
+
+        if (mode?.kind === "detail") {
+          if (key === "escape" || ch === "?") mode = undefined;
+          else if (key === "up") mode.scroll = Math.max(0, mode.scroll - 1);
+          else if (key === "down") mode.scroll += 1;
+          else if (key === "pageup") mode.scroll = Math.max(0, mode.scroll - 8);
+          else if (key === "pagedown") mode.scroll += 8;
+          else if (key === "home") mode.scroll = 0;
+          continue;
+        }
+
+        if (mode?.kind === "confirm") {
+          const confirm = mode.confirm;
+          if (key === "escape") mode = undefined;
+          else if (key === "up") confirm.scroll = Math.max(0, confirm.scroll - 1);
+          else if (key === "down") confirm.scroll += 1;
+          else if (key === "pageup") confirm.scroll = Math.max(0, confirm.scroll - 8);
+          else if (key === "pagedown") confirm.scroll += 8;
+          else if (key === "enter") finish(confirm.run);
+          continue;
+        }
+
+        if (mode?.kind === "search") {
+          const matches = searchMatches(mode.query);
+          if (key === "escape") {
+            mode = undefined;
+          } else if (key === "backspace") {
+            mode = mode.query ? { kind: "search", query: Array.from(mode.query).slice(0, -1).join(""), index: 0 } : undefined;
+          } else if ((key === "up" || key === "down") && matches.length > 0) {
+            mode.index = swCycle(mode.index, key === "up" ? -1 : 1, matches.length);
+          } else if (key === "enter") {
+            const hit = matches[mode.index];
+            if (hit) moveCursor(hit.rowIndex);
+            mode = undefined;
+          } else if (ev.kind === "char") {
+            mode = { kind: "search", query: (mode.query + ev.text).slice(0, 64), index: 0 };
+          } else if (ev.kind === "paste") {
+            const cleaned = ev.text.replace(/[\r\n\t\x00-\x1f\x7f-\x9f]/g, "");
+            if (cleaned) mode = { kind: "search", query: (mode.query + cleaned).slice(0, 64), index: 0 };
+          }
+          continue;
+        }
+
+        // Browse screen: paste is ignored outside search mode.
+        if (ev.kind === "paste") continue;
+        notice = undefined;
+
+        if (key === "escape") {
+          finish({ kind: "cancel" });
+          continue;
+        }
+        if (key === "tab" || key === "backtab") {
+          setTab(swCycle(tabIndex, key === "tab" ? 1 : -1, swTabs.length));
+          continue;
+        }
+        if (ch && ch >= "1" && ch <= "4") {
+          setTab(Number(ch) - 1);
+          continue;
+        }
+        if (currentTab() === "targets") {
+          if (key === "left" || key === "right" || ch === " ") {
+            setScope(scope === "models" ? "roles" : "models");
+            continue;
+          }
+          if (lower === "m") {
+            setScope("models");
+            continue;
+          }
+          if (lower === "r") {
+            setScope("roles");
+            continue;
+          }
+        }
+
+        const list = currentRows();
+        if (key === "up" || key === "down") {
+          if (list.length) moveCursor(swCycle(currentRowIndex(), key === "up" ? -1 : 1, list.length));
+          continue;
+        }
+        if (key === "home") {
+          moveCursor(0);
+          continue;
+        }
+        if (key === "end") {
+          moveCursor(Math.max(0, list.length - 1));
+          continue;
+        }
+        if (key === "pageup") {
+          moveCursor(Math.max(0, currentRowIndex() - 8));
+          continue;
+        }
+        if (key === "pagedown") {
+          moveCursor(Math.min(Math.max(0, list.length - 1), currentRowIndex() + 8));
+          continue;
+        }
+        if (ch === "[") {
+          detailScroll = Math.max(0, detailScroll - 3);
+          continue;
+        }
+        if (ch === "]") {
+          detailScroll += 3;
+          continue;
+        }
+        if (ch === "?") {
+          const row = currentRow();
+          if (row) mode = { kind: "detail", title: row.detailTitle, lines: row.detailLines, scroll: 0 };
+          continue;
+        }
+        if (ch === "/") {
+          if (currentTab() === "targets" || currentTab() === "presets") {
+            searchOffset = 0;
+            mode = { kind: "search", query: "", index: 0 };
+          } else notice = "Search is available on Targets and Presets.";
+          continue;
+        }
+        if (key === "enter") {
+          const row = currentRow();
+          if (row) activateRow(row);
+          continue;
+        }
+        if (currentTab() === "presets" && lower === "r") {
+          triggerPresetAction(currentRow(), "rename");
+          continue;
+        }
+        if (currentTab() === "presets" && (lower === "d" || lower === "x")) {
+          triggerPresetAction(currentRow(), "delete");
+          continue;
+        }
+      }
+
+      if (!finished) tui.requestRender();
+    },
+  };
+}
+
+async function openSettingsWorkspace(
+  ctx: ConfigEditorContext & { model?: { provider?: unknown; id?: unknown } },
+  options: WorkspaceActionOptions,
+): Promise<WorkspaceAction | undefined> {
+  if (typeof ctx?.ui?.custom !== "function") return undefined;
+  return (ctx?.ui as unknown as SwWorkspaceUi).custom(
+    (host: ConfigEditorHost, theme: ConfigEditorTheme, _keys: unknown, done: (action: WorkspaceAction) => void) =>
+      createSettingsWorkspaceComponent(options, modelIdentity(ctx), host, theme, done),
+    configOverlayOptions,
+  );
+}
+
 // ---- common.ts ----
-
-
 // Freehand V40: derived from the verified V36 source. OMP retains native authority.
 // No global settings, provider permissions, or compaction policy are changed.
 const TOOL = "freehand_context";
@@ -871,6 +4286,9 @@ const TOOL = "freehand_context";
 // surfaced (direct schema, mounted command, etc.); selection is unchanged.
 
 const ENTRY = "local.omp-freehand.context-edit.v1"; // compatible with v1 edits
+// These use the live OMP session, not the shell. Keep only tools already selected by OMP.
+const OMP_COORDINATION_TOOLS = new Set(["task", "wait", "yield"]);
+const OMP_CHECKPOINT_TOOLS = ["checkpoint", "rewind"] as const;
 const KEEP = new Set(["bash", "task", "wait", "yield", "write", "out", "read", "grep", "context_notes", "new_context", "checkpoint", "rewind"]);
 // Preserve only native memory tools that were already in the session selection.
 // This is exposure, not permission, backend configuration, or a memory policy.
@@ -907,7 +4325,7 @@ type ContextLayout = {messageCount:number; positions:Map<string,number[]>};
 type AssistantRow = {id:string; fingerprint:string; activeFingerprint?:string; text:string; index:number; blockIndex:number};
 type DynamicGrant = {model:string; names:string[]; added:Set<string>; revoked?:boolean};
 type InterventionEvent = "ttsr_triggered" | "todo_reminder" | "auto_compaction_start" | "auto_retry_start";
-type State = {preset?:string;presetSource?:string;profileLocation?:{path:string|null;source:string};nativeSettings?:SettingsSnapshot;uiPrefs?:UiPreferences;uiStatusKnown?:boolean;uiStatus?:string;lastUiPulse?:number;coldCachePending?:boolean;cleanupOpportunityOpen?:boolean;lastAlertKey?:string;editedIds?:Set<string>;promptCache?:PromptCache;perf?:{promptHits:number;promptMisses:number;promptBypasses:number;contextScans:number;contextMessages:number;branchEntries:number;actions?:Record<string,number>;lastAction?:string;lastActionTurn?:number;missedOpportunities?:number;peakReclaimableChars?:number;peakContextPercent?:number};interventionCounts?:Partial<Record<InterventionEvent,number>>;dynamicGrant?:DynamicGrant; dynamicBusy?:boolean;assistantGrant?:string; assistantRows?:AssistantRow[]; assistantReplay?:unknown; assistantDiagnostics?:Record<string,number>; assistantApplied?:number; assistantRecovery?:string; editsPaused?:boolean; ambiguousIds?:Set<string>; layout?:ContextLayout;lastModel?:string|null; savedScope?:SavedProfile; customTools?:string[];memoryMode:MemoryMode; effortGrant?:EffortGrant; promptMode:PromptMode;transcript?:TranscriptWorkspace; transcriptBusy?:boolean;skillMode:"full"|"catalog"|"off"; catalog:SkillRow[]; promptReport?:PromptReport;  profile: Profile; original: string[]; active: Result[]; started: number; samples: Sample[]; observedTurns: number; autoTelemetry: boolean; telemetryPrepared: number; lastFooter?: {turnCount: number; text: string}; cues?:CueMode; meter?:boolean; meterStyle?:MeterStyle; editTiming?:EditTiming; contextAccess?:ContextAccess; transcriptScope?:TranscriptScope; compactionMode?:CompactionMode; compactionReserve?:number; promptProjectContext?:boolean; reminders?:RemindersMode; ttsr?:TtsrMode; intentTracing?:IntentTracingMode; bashOutput?:BashOutputMode; autoPrune?:AutoPruneMode; nativeStatus?:{available:boolean;reason?:string;applied:string[];cleared:string[];compaction?:{mode:"last-resort"|"freehand";window:number|null;thresholdTokens:number|null;fallback:boolean;note?:string}}; promptTemplate?:{pattern:string;path:string}|null; promptTemplateReason?:string; };
+type State = {ompNotes?:boolean;preset?:string;presetLabel?:string;presetSource?:PresetTarget["source"];presetRule?:string;profileLocation?:{path:string|null;source:string};nativeSettings?:SettingsSnapshot;uiPrefs?:UiPreferences;uiStatusKnown?:boolean;uiStatus?:string;lastUiPulse?:number;coldCachePending?:boolean;cleanupOpportunityOpen?:boolean;lastAlertKey?:string;editedIds?:Set<string>;promptCache?:PromptCache;perf?:{promptHits:number;promptMisses:number;promptBypasses:number;contextScans:number;contextMessages:number;branchEntries:number;actions?:Record<string,number>;lastAction?:string;lastActionTurn?:number;missedOpportunities?:number;peakReclaimableChars?:number;peakContextPercent?:number};interventionCounts?:Partial<Record<InterventionEvent,number>>;dynamicGrant?:DynamicGrant; dynamicBusy?:boolean;assistantGrant?:string; assistantRows?:AssistantRow[]; assistantReplay?:unknown; assistantDiagnostics?:Record<string,number>; assistantApplied?:number; assistantRecovery?:string; editsPaused?:boolean; ambiguousIds?:Set<string>; layout?:ContextLayout;lastModel?:string|null; savedScope?:SavedProfile; customTools?:string[];memoryMode:MemoryMode; effortGrant?:EffortGrant; promptMode:PromptMode;transcript?:TranscriptWorkspace; transcriptBusy?:boolean;skillMode:"full"|"catalog"|"off"; catalog:SkillRow[]; promptReport?:PromptReport;  profile: Profile; original: string[]; active: Result[]; started: number; samples: Sample[]; observedTurns: number; autoTelemetry: boolean; telemetryPrepared: number; lastFooter?: {turnCount: number; text: string}; cues?:CueMode; meter?:boolean; meterStyle?:MeterStyle; editTiming?:EditTiming; contextAccess?:ContextAccess; transcriptScope?:TranscriptScope; compactionMode?:CompactionMode; compactionReserve?:number; promptProjectContext?:boolean; reminders?:RemindersMode; ttsr?:TtsrMode; intentTracing?:IntentTracingMode; bashOutput?:BashOutputMode; autoPrune?:AutoPruneMode; nativeStatus?:{available:boolean;reason?:string;applied:string[];cleared:string[];compaction?:{mode:"last-resort"|"freehand";window:number|null;thresholdTokens:number|null;fallback:boolean;note?:string}}; promptTemplate?:{pattern:string;path:string}|null; promptTemplateReason?:string; };
 // Explicit user-saved preferences only. Never save history, credentials,
 // context text, or usage. No changes to the OMP configuration file.
 
@@ -996,9 +4414,229 @@ async function breakdown(ctx: any) {
 }
 
 
+// ---- transcript-journal.ts ----
+// Versioned OMP custom-entry envelope for Freehand transcript overlay changes.
+// A commit entry carries a complete forward change (journal) and its exact inverse
+// (revert), so one appended entry lands the whole change or nothing. Later markers
+// are appended, never rewritten: "settle" records acceptance, and "rollback" carries
+// the recorded inverse back into the overlay. Legacy overlay entries pass through.
+const TRANSCRIPT_TRANSACTION_ENTRY = "local.omp-freehand.transcript-transaction.v1";
+const TRANSCRIPT_TRANSACTION_VERSION = 1;
+
+// Equal to transcript.ts TRANSCRIPT_ENTRY. Kept as a literal because transcript.ts
+// imports context.ts, which imports this module; a runtime import would form a cycle.
+const TRANSCRIPT_OVERLAY_ENTRY = "omp-freehand-transcript";
+
+type TranscriptTransactionStatus = "pending" | "accepted" | "review-only";
+type TranscriptRecovery = { id: string; status: TranscriptTransactionStatus; reason?: string; inverse?: TranscriptJournalEntry[] };
+type TranscriptOverlayRecord = { type: "custom"; customType: string; data: unknown };
+
+type Commit = { kind: "commit"; id: string; owner: string; journal: TranscriptJournalEntry[]; revert: TranscriptJournalEntry[] };
+type Rollback = { kind: "rollback"; id: string; owner: string; revert: TranscriptJournalEntry[] };
+type Settle = { kind: "settle"; id: string; owner: string };
+type Envelope = Commit | Rollback | Settle;
+type ScanKind = "cut" | "overlay" | "envelope" | "other";
+
+const NO_PARTS: readonly TranscriptOverlayRecord[] = Object.freeze([]);
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const MAX_OWNER_LENGTH = 512;
+const FOREIGN_REASON = "written by another owner or forked session; review manually";
+const SUPERSEDED_REASON = "a later overlay edit superseded it; review manually";
+const NOT_REVERSIBLE_REASON = "no recorded inverse; cannot roll back automatically";
+
+// Only candidates issued here can roll back, and only in the exact shape issued.
+const issued = new WeakMap<object, { owner: string; snapshot: string }>();
+// At most one rollback per owner and transaction in this process, so a repeated
+// confirmation cannot apply the same inverse twice.
+const emitted = new Set<string>();
+
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const validOwner = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= MAX_OWNER_LENGTH;
+const validTransactionId = (value: unknown): value is string => typeof value === "string" && ID_PATTERN.test(value);
+const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).every(key => keys.includes(key));
+// Composite key. Transaction ids never contain ":", so the pair stays unambiguous.
+const ackKey = (owner: string, id: string): string => `${id}:${owner}`;
+
+function isOverlayType(type: unknown): boolean {
+  switch (type) {
+    case ENTRY:
+    case BATCH_ENTRY:
+    case TRANSCRIPT_OVERLAY_ENTRY:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Recovery-scan classification. Cuts are a /clear boundary or an OMP compaction.
+function scanKind(entry: Record<string, unknown>): ScanKind {
+  switch (entry.type) {
+    case "reset_boundary":
+    case "compaction":
+      return "cut";
+    case "custom":
+      if (entry.customType === TRANSCRIPT_TRANSACTION_ENTRY) return "envelope";
+      return isOverlayType(entry.customType) ? "overlay" : "other";
+    default:
+      return "other";
+  }
+}
+
+function validEdit(value: unknown): boolean {
+  return isObject(value) && onlyKeys(value, ["id", "replacement"]) && typeof value.id === "string" && (typeof value.replacement === "string" || value.replacement === null);
+}
+function validRecord(value: unknown): value is TranscriptJournalEntry {
+  if (!isObject(value) || !onlyKeys(value, ["entryType", "payload"])) return false;
+  const { entryType, payload } = value;
+  if (typeof entryType !== "string" || !isOverlayType(entryType) || !isObject(payload)) return false;
+  if (entryType === ENTRY) return validEdit(payload);
+  if (entryType === BATCH_ENTRY) return Array.isArray(payload.edits) && payload.edits.every(validEdit);
+  return true;
+}
+function validRecords(value: unknown, minimum: number): TranscriptJournalEntry[] | null {
+  return Array.isArray(value) && value.length >= minimum && value.every(validRecord) ? value : null;
+}
+
+// Shape check only. Any malformed field, foreign or nested record type, or unknown
+// version makes the whole envelope inert, so forward and inverse stay atomic.
+function parseEnvelope(data: unknown): Envelope | null {
+  if (!isObject(data) || data.version !== TRANSCRIPT_TRANSACTION_VERSION) return null;
+  const { kind, id, owner } = data;
+  if (!validTransactionId(id) || !validOwner(owner)) return null;
+  if (kind === "commit") {
+    if (!onlyKeys(data, ["version", "kind", "id", "owner", "journal", "revert"])) return null;
+    const journal = validRecords(data.journal, 1);
+    const revert = data.revert === undefined ? [] : validRecords(data.revert, 0);
+    return journal && revert ? { kind: "commit", id, owner, journal, revert } : null;
+  }
+  if (kind === "rollback") {
+    if (!onlyKeys(data, ["version", "kind", "id", "owner", "revert"])) return null;
+    const revert = validRecords(data.revert, 1);
+    return revert ? { kind: "rollback", id, owner, revert } : null;
+  }
+  if (kind === "settle") return onlyKeys(data, ["version", "kind", "id", "owner"]) ? { kind: "settle", id, owner } : null;
+  return null;
+}
+
+// Copies through JSON so the persisted entry never aliases caller-owned objects,
+// then re-validates exactly what will be written.
+function persist(envelope: Record<string, unknown>): TranscriptJournalEntry {
+  let json: string;
+  try { json = JSON.stringify(envelope); }
+  catch { throw new Error("Transcript transaction must be JSON-serializable."); }
+  const payload: unknown = JSON.parse(json);
+  if (!isObject(payload) || !parseEnvelope(payload)) throw new Error("Invalid transcript transaction; nothing was recorded.");
+  return { entryType: TRANSCRIPT_TRANSACTION_ENTRY, payload };
+}
+
+// Hot-scan adapter. Ordinary entries return undefined without allocating. Envelopes
+// return the overlay records they contribute: forward for a commit, inverse for a
+// rollback, and none for status-only or malformed envelopes.
+function transcriptTransactionParts(entry: unknown): readonly TranscriptOverlayRecord[] | undefined {
+  if (!isObject(entry) || entry.type !== "custom" || entry.customType !== TRANSCRIPT_TRANSACTION_ENTRY) return undefined;
+  const envelope = parseEnvelope(entry.data);
+  if (!envelope || envelope.kind === "settle") return NO_PARTS;
+  const records = envelope.kind === "commit" ? envelope.journal : envelope.revert;
+  return records.map(record => ({ type: "custom" as const, customType: record.entryType, data: record.payload }));
+}
+
+// Overlay view of one entry: ordinary entries pass through as [entry].
+function transcriptOverlayRecords<T>(entry: T): readonly (T | TranscriptOverlayRecord)[] {
+  return transcriptTransactionParts(entry) ?? [entry];
+}
+
+// Builds one atomic commit entry. Nothing is written here; the caller appends it.
+function stageTranscriptTransaction(owner: string, edit: { journal: TranscriptJournalEntry[]; revert?: TranscriptJournalEntry[] }): { id: string; entry: TranscriptJournalEntry } {
+  if (!validOwner(owner)) throw new Error("Transcript transaction owner must be a non-empty string.");
+  const journal = validRecords(edit?.journal, 1);
+  if (!journal) throw new Error("Transcript transaction needs one or more Freehand overlay records.");
+  const revert = edit.revert == null ? [] : validRecords(edit.revert, 0);
+  if (!revert) throw new Error("Transcript transaction inverse holds an invalid overlay record.");
+  const id = randomUUID();
+  return { id, entry: persist({ version: TRANSCRIPT_TRANSACTION_VERSION, kind: "commit", id, owner, journal, revert }) };
+}
+
+// Status-only marker recording that the request after this commit was accepted. The
+// integration decides when that is proven; this module only records the marker.
+function settleTranscriptTransaction(owner: string, id: string): TranscriptJournalEntry {
+  if (!validOwner(owner) || !validTransactionId(id)) throw new Error("Settle needs an owner and a valid transaction id.");
+  return persist({ version: TRANSCRIPT_TRANSACTION_VERSION, kind: "settle", id, owner });
+}
+
+// Reads the active ancestry only, newest first. The latest overlay mutation decides:
+// a same-owner commit is the candidate; a rollback leaves nothing to undo; a foreign
+// commit is review-only; a later legacy edit makes the nearest live commit review-only.
+// A /clear boundary or compaction ends eligibility, so nothing before it is offered.
+function transcriptRecovery(branch: readonly unknown[], owner: string): TranscriptRecovery | undefined {
+  if (!validOwner(owner) || !Array.isArray(branch)) return undefined;
+  const settled = new Set<string>();
+  let tail: Commit | null = null;
+  let legacyTail = false;
+  let index = branch.length - 1;
+  for (; index >= 0; index--) {
+    const entry = branch[index];
+    if (!isObject(entry)) continue;
+    const kind = scanKind(entry);
+    if (kind === "cut") return undefined;
+    if (kind === "overlay") { legacyTail = true; break; }
+    if (kind !== "envelope") continue;
+    const envelope = parseEnvelope(entry.data);
+    if (envelope?.kind === "settle") settled.add(ackKey(envelope.owner, envelope.id));
+    else if (envelope?.kind === "commit") { tail = envelope; break; }
+    else if (envelope?.kind === "rollback") return undefined;
+  }
+  if (tail) return judge(owner, tail, settled);
+  return legacyTail ? superseded(owner, branch, index - 1) : undefined;
+}
+
+// A later legacy edit superseded the nearest commit that no rollback has undone.
+function superseded(owner: string, branch: readonly unknown[], from: number): TranscriptRecovery | undefined {
+  const rolledBack = new Set<string>();
+  for (let index = from; index >= 0; index--) {
+    const entry = branch[index];
+    if (!isObject(entry)) continue;
+    const kind = scanKind(entry);
+    if (kind === "cut") return undefined;
+    if (kind !== "envelope") continue;
+    const envelope = parseEnvelope(entry.data);
+    if (envelope?.kind === "rollback") rolledBack.add(envelope.id);
+    else if (envelope?.kind === "commit" && !rolledBack.has(envelope.id)) {
+      return { id: envelope.id, status: "review-only", reason: envelope.owner === owner ? SUPERSEDED_REASON : FOREIGN_REASON };
+    }
+  }
+  return undefined;
+}
+
+function judge(owner: string, commit: Commit, settled: ReadonlySet<string>): TranscriptRecovery {
+  if (commit.owner !== owner) return { id: commit.id, status: "review-only", reason: FOREIGN_REASON };
+  if (!commit.revert.length) return { id: commit.id, status: "review-only", reason: NOT_REVERSIBLE_REASON };
+  return candidate(owner, commit.id, settled.has(ackKey(commit.owner, commit.id)) ? "accepted" : "pending", commit.revert);
+}
+
+// Returns a fresh object and remembers its exact snapshot for rollback to verify.
+function candidate(owner: string, id: string, status: "pending" | "accepted", inverse: TranscriptJournalEntry[]): TranscriptRecovery {
+  const snapshot = JSON.stringify({ id, status, inverse });
+  const recovery: TranscriptRecovery = JSON.parse(snapshot);
+  issued.set(recovery, { owner, snapshot });
+  return recovery;
+}
+
+// Emits a rollback marker that re-applies the recorded inverse. Only an unaltered,
+// same-owner, not-yet-emitted candidate from transcriptRecovery qualifies. The
+// caller appends the entry; the next recovery read then sees the rollback.
+function rollbackTranscriptTransaction(owner: string, recovery: TranscriptRecovery | undefined): TranscriptJournalEntry | undefined {
+  if (!validOwner(owner) || !recovery) return undefined;
+  const record = issued.get(recovery);
+  if (!record || record.owner !== owner || JSON.stringify(recovery) !== record.snapshot) return undefined;
+  const { id, inverse }: TranscriptRecovery = JSON.parse(record.snapshot);
+  const key = ackKey(owner, id);
+  if (!inverse || emitted.has(key)) return undefined;
+  const entry = persist({ version: TRANSCRIPT_TRANSACTION_VERSION, kind: "rollback", id, owner, revert: inverse });
+  emitted.add(key);
+  return entry;
+}
+
 // ---- context.ts ----
-
-
 function isResult(m: unknown): m is Result {
   if (!m || typeof m !== "object") return false;
   const r = m as Partial<Result>;
@@ -1040,8 +4678,18 @@ function textOnly(m: Result): boolean {
 }
 function applyRecordedEdit(edits:Map<string,string>,e:any){
   if(e.type!=="custom")return;
-  const records=e.customType===ENTRY?[e.data]:e.customType===BATCH_ENTRY&&Array.isArray(e.data?.edits)?e.data.edits:[];
-  for(const value of records){const d=value as Edit|undefined;if(!d||typeof d.id!=="string")continue;if(typeof d.replacement==="string")edits.set(d.id,d.replacement);else if(d.replacement===null)edits.delete(d.id);}
+  // A transaction envelope contributes its forward (commit) or inverse (rollback) records.
+  const parts=transcriptTransactionParts(e);
+  if(parts){for(const part of parts)applyOverlayRecord(edits,part);return;}
+  applyOverlayRecord(edits,e);
+}
+function applyOverlayRecord(edits:Map<string,string>,e:TranscriptOverlayRecord){
+  if(e.customType===ENTRY)applyEditValue(edits,e.data);
+  else if(e.customType===BATCH_ENTRY&&typeof e.data==="object"&&e.data!==null&&"edits" in e.data&&Array.isArray(e.data.edits))for(const value of e.data.edits)applyEditValue(edits,value);
+}
+function applyEditValue(edits:Map<string,string>,value:unknown){
+  const d=value as Edit|undefined;if(!d||typeof d.id!=="string")return;
+  if(typeof d.replacement==="string")edits.set(d.id,d.replacement);else if(d.replacement===null)edits.delete(d.id);
 }
 function readEdits(branch:readonly any[]):Map<string,string>{const edits=new Map<string,string>();for(const e of branch)applyRecordedEdit(edits,e);return edits;}
 function scanContextBranch(branch:readonly any[],activeIds:ReadonlyMap<string,number[]>,includeEdits:boolean){
@@ -1526,7 +5174,6 @@ function prepareTranscriptEdits(s:State, edits:Map<string,string>):Edit[] {
 }
 
 // ---- transcript.ts ----
-
 // The live transcript holds the whole visible conversation, unlike the bounded
 // 1 MiB export workspace, so long sessions need a larger ceiling.
 const MAX_TRANSCRIPT_FILE_BYTES = 32 * 1024 * 1024;
@@ -1633,6 +5280,7 @@ type AdoptResult = {
   revert?: TranscriptJournalEntry[];
   changes?: TranscriptChanges;
 };
+type BranchEntry = { id: string; message: unknown; index: number; key: string | null };
 type Located = {
   index: number;
   message: any;
@@ -1857,6 +5505,12 @@ function locateMessages(messages: readonly any[], branch: readonly any[]): Locat
   }
   return rows;
 }
+
+// A message the host added without its own session entry is located by position
+// ("pos:N"). Positions shift when the host rebuilds context (compaction, notes-backed
+// rollover, injected notes), so an omission keyed by position could later remove an
+// unrelated message such as OMP's context notes. Such groups are never omitted.
+const isPositionalGroup = (group: string): boolean => group.startsWith("g:pos:");
 
 function roleFor(message: any): TranscriptRole | null {
   if (isResult(message)) return "toolResult";
@@ -2118,7 +5772,7 @@ function buildTranscript(messages: any[], branch: readonly any[], edits: Map<str
   const state = normalizeStructural(structural);
   const textMap = textEditMap(state);
   const rows = locateMessages(messages, branch);
-  const omitted = new Set(state.omitGroups);
+  const omitted = new Set(state.omitGroups.filter(group => !isPositionalGroup(group)));
   const entries: TranscriptEntry[] = [];
   const usedNoteIds = new Set<string>();
   for (const row of rows) {
@@ -2212,7 +5866,8 @@ function validId(value: any): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 512 && !/[\u0000\r\n]/.test(value);
 }
 
-function noteAnchors(entries: readonly any[]): { notes: TranscriptNoteChange[]; ids: string[]; byId: Map<string, TranscriptNoteChange & { id: string }> } {
+type NoteAnchors = { notes: TranscriptNoteChange[]; ids: string[]; byId: Map<string, TranscriptNoteChange & { id: string }> };
+function noteAnchors(entries: readonly any[]): NoteAnchors {
   const notes: TranscriptNoteChange[] = [];
   const ids: string[] = [];
   const byId = new Map<string, TranscriptNoteChange & { id: string }>();
@@ -2254,10 +5909,44 @@ function groupShapeRestorable(entries: TranscriptEntry[], group: string): string
   return null;
 }
 
+// Preflight shared by every planner. Scope and previous-document checks run
+// before any file or text is inspected, so every caller gets the same reasons.
+function transcriptPreflight(lastDoc: TranscriptDoc, scope: TranscriptScope): string | null {
+  if (scope !== "safe" && scope !== "full") return "Transcript scope must be safe or full.";
+  if (!lastDoc || lastDoc.version !== TRANSCRIPT_VERSION || !Array.isArray(lastDoc.entries)) return "The previous transcript document is invalid.";
+  if (lastDoc.scope !== scope) return `Transcript scope changed: previous document is ${String(lastDoc.scope)}, requested ${scope}. Rebuild the transcript.`;
+  return null;
+}
+
+type PreviousDoc = {
+  byId: Map<string, TranscriptEntry>;
+  groups: Map<string, TranscriptEntry[]>;
+  order: string[];
+  notes: NoteAnchors;
+};
+// Validates the previous document once. Every planner (file, draft and range)
+// judges the previous transcript by this single set of rules.
+function indexPreviousDoc(lastDoc: TranscriptDoc): PreviousDoc | string {
+  const byId = new Map<string, TranscriptEntry>();
+  const groups = new Map<string, TranscriptEntry[]>();
+  const order: string[] = [];
+  for (const entry of lastDoc.entries) {
+    if (!entry || typeof entry !== "object" || !validId(entry.id)) return "The previous transcript has an invalid entry id.";
+    if (entry.role === "note") continue;
+    if (entry.role !== "user" && entry.role !== "assistant" && entry.role !== "toolResult") return "The previous transcript has an invalid role.";
+    if (byId.has(entry.id)) return `The previous transcript has a duplicate id: ${entry.id}.`;
+    byId.set(entry.id, entry);
+    order.push(entry.id);
+    if (typeof entry.group !== "string" || !entry.group.length) return `The previous transcript entry ${entry.id} has no group.`;
+    const group = groups.get(entry.group);
+    if (group) group.push(entry); else groups.set(entry.group, [entry]);
+  }
+  return { byId, groups, order, notes: noteAnchors(lastDoc.entries) };
+}
+
 function readTranscriptChanges(path: string, lastDoc: TranscriptDoc, scope: TranscriptScope): TranscriptChanges {
-  if (scope !== "safe" && scope !== "full") return rejected("Transcript scope must be safe or full.");
-  if (!lastDoc || lastDoc.version !== TRANSCRIPT_VERSION || !Array.isArray(lastDoc.entries)) return rejected("The previous transcript document is invalid.");
-  if (lastDoc.scope !== scope) return rejected(`Transcript scope changed: previous document is ${String(lastDoc.scope)}, requested ${scope}. Rebuild the transcript.`);
+  const preflight = transcriptPreflight(lastDoc, scope);
+  if (preflight) return rejected(preflight);
   let stat;
   try { stat = lstatSync(path); } catch (e: any) {
     return rejected(e?.code === "ENOENT" ? "The transcript file no longer exists." : `Cannot inspect the transcript file: ${String(e?.message ?? e)}`);
@@ -2265,7 +5954,17 @@ function readTranscriptChanges(path: string, lastDoc: TranscriptDoc, scope: Tran
   if (!stat.isFile() || stat.isSymbolicLink()) return rejected("Expected a regular transcript file, not a symlink or directory.");
   if (stat.size > MAX_TRANSCRIPT_FILE_BYTES) return rejected("Transcript exceeds the 32 MiB limit.");
   let raw: string;
-  try { raw = readFileSync(path, "utf8").replace(/^\uFEFF/, ""); } catch (e: any) { return rejected(`Cannot read the transcript file: ${String(e?.message ?? e)}`); }
+  try { raw = readFileSync(path, "utf8"); } catch (e: any) { return rejected(`Cannot read the transcript file: ${String(e?.message ?? e)}`); }
+  return planTranscriptText(raw, lastDoc, scope);
+}
+
+// The one parser and validator for transcript JSON. The file path and the
+// in-memory path both come through here, so their accept and reject rules match.
+function planTranscriptText(text: string, lastDoc: TranscriptDoc, scope: TranscriptScope): TranscriptChanges {
+  const preflight = transcriptPreflight(lastDoc, scope);
+  if (preflight) return rejected(preflight);
+  if (typeof text !== "string") return rejected("Transcript text must be a string.");
+  const raw = text.replace(/^\uFEFF/, "");
   if (byteSize(raw) > MAX_TRANSCRIPT_FILE_BYTES) return rejected("Transcript exceeds the 32 MiB limit.");
   let doc: any;
   try { doc = JSON.parse(raw); } catch (e: any) { return rejected(`Invalid transcript JSON: ${String(e?.message ?? e)}`); }
@@ -2281,21 +5980,9 @@ function readTranscriptChanges(path: string, lastDoc: TranscriptDoc, scope: Tran
     return { status: "unchanged", toolEdits: [], omitGroups: [], restoreGroups: [], notes: noteAnchors(lastDoc.entries as any).notes, textEdits: [], assistantEdits: [], noteDrops: [], notesChanged: false };
   }
 
-  const lastById = new Map<string, TranscriptEntry>();
-  const lastGroups = new Map<string, TranscriptEntry[]>();
-  const lastOrder: string[] = [];
-  const lastNotes = noteAnchors(lastDoc.entries as any);
-  for (const entry of lastDoc.entries) {
-    if (!entry || typeof entry !== "object" || !validId(entry.id)) return rejected("The previous transcript has an invalid entry id.");
-    if (entry.role === "note") continue;
-    if (entry.role !== "user" && entry.role !== "assistant" && entry.role !== "toolResult") return rejected("The previous transcript has an invalid role.");
-    if (lastById.has(entry.id)) return rejected(`The previous transcript has a duplicate id: ${entry.id}.`);
-    lastById.set(entry.id, entry);
-    lastOrder.push(entry.id);
-    if (typeof entry.group !== "string" || !entry.group.length) return rejected(`The previous transcript entry ${entry.id} has no group.`);
-    const group = lastGroups.get(entry.group);
-    if (group) group.push(entry); else lastGroups.set(entry.group, [entry]);
-  }
+  const indexed = indexPreviousDoc(lastDoc);
+  if (typeof indexed === "string") return rejected(indexed);
+  const { byId: lastById, groups: lastGroups, order: lastOrder, notes: lastNotes } = indexed;
 
   const incoming: TranscriptEntry[] = [];
   const incomingById = new Map<string, TranscriptEntry>();
@@ -2353,7 +6040,11 @@ function readTranscriptChanges(path: string, lastDoc: TranscriptDoc, scope: Tran
   const omitGroups: string[] = [];
   for (const [group, previousEntries] of lastGroups) {
     const present = incomingGroups.get(group) ?? [];
-    if (present.length === 0) { omitGroups.push(group); continue; }
+    if (present.length === 0) {
+      if (isPositionalGroup(group)) return rejected(`Group ${group} has no stable id (the host added it without a session entry), so it cannot be omitted; keep its entries.`);
+      omitGroups.push(group);
+      continue;
+    }
     const previousIds = previousEntries.map(e => e.id);
     const presentIds = present.map(e => e.id);
     if (presentIds.length !== previousIds.length || presentIds.some(id => !previousEntries.some(e => e.id === id)) ||
@@ -2503,7 +6194,9 @@ function readStructural(branch: readonly any[]): StructuralState {
   const textEdits = new Map<string, string>();
   const usedNoteIds = new Set<string>();
   let noteCounter = 0;
-  for (const entry of branch) {
+  // A custom overlay transaction expands into its projection parts; a legacy
+  // entry is its own record, and a state marker yields no records at all.
+  for (const branchEntry of branch) for (const entry of transcriptOverlayRecords(branchEntry)) {
     if (entry?.type !== "custom" || entry.customType !== TRANSCRIPT_ENTRY || !entry.data || typeof entry.data !== "object") continue;
     const data = entry.data as any;
     if (Array.isArray(data.omitGroups)) for (const group of data.omitGroups) if (typeof group === "string" && group.length) { omitted.add(group); restored.delete(group); }
@@ -2552,7 +6245,7 @@ function readStructural(branch: readonly any[]): StructuralState {
 function applyStructural(messages: any[], branch: readonly any[], structural: StructuralState): any[] {
   const state = normalizeStructural(structural);
   const restored = new Set(state.restoreGroups);
-  const omitted = new Set(state.omitGroups.filter(group => !restored.has(group)));
+  const omitted = new Set(state.omitGroups.filter(group => !restored.has(group) && !isPositionalGroup(group)));
   const textMap = textEditMap(state);
   const rows = locateMessages(messages, branch);
   const kept = rows.filter(row => !omitted.has(row.group));
@@ -2649,11 +6342,17 @@ function adoptTranscript(opts: { path: string; lastDoc: TranscriptDoc; scope: Tr
   // Stat fast path: when size and mtimeMs still match the plugin's own last
   // write, the file is exactly that write; skip read+parse+hash.
   if (writtenStat && statMatches(path, writtenStat)) return { status: "unchanged", journal: [] };
-  const changes = readTranscriptChanges(path, lastDoc, scope);
+  return adoptChanges(readTranscriptChanges(path, lastDoc, scope), lastDoc, branch, edits);
+}
+
+// The one planner every adopter uses (file, in-memory draft, range summary). It
+// checks a planned change set against the live branch and returns the forward
+// journal together with its exact inverse.
+function adoptChanges(changes: TranscriptChanges, lastDoc: TranscriptDoc, branch: readonly unknown[], edits: Map<string, string>, known?: BranchFacts): AdoptResult {
   const skipped = changes.ignored?.length ? { ignored: changes.ignored } : {};
   if (changes.status !== "changed") return { status: changes.status, ...(changes.reason ? { reason: changes.reason } : {}), ...skipped, journal: [] };
 
-  const facts = branchFacts(branch, edits);
+  const facts = known ?? branchFacts(branch, edits);
   const lastById = new Map<string, TranscriptEntry>();
   for (const entry of lastDoc.entries) if (entry.role !== "note") lastById.set(entry.id, entry);
 
@@ -2747,9 +6446,265 @@ function adoptTranscript(opts: { path: string; lastDoc: TranscriptDoc; scope: Tr
   return { status: "changed", ...skipped, journal, changes, revert };
 }
 
+// In-memory drafts and range summaries use the file path's parser and planner
+// (adoptChanges) and its overlay, so one set of rules judges every adoption.
+type TranscriptRangeOptions = {
+  lastDoc: TranscriptDoc;
+  scope: TranscriptScope;
+  branch: readonly unknown[];
+  edits: Map<string, string>;
+  firstGroup: string;
+  lastGroup: string;
+  summary: string;
+};
+
+function prepareTranscriptEdit(opts: { text: string; lastDoc: TranscriptDoc; scope: TranscriptScope; branch: readonly unknown[]; edits: Map<string, string> }): AdoptResult {
+  const { text, lastDoc, scope, branch, edits } = opts;
+  return adoptChanges(planTranscriptText(text, lastDoc, scope), lastDoc, branch, edits);
+}
+
+// Replaces an inclusive run of whole, complete groups with one reversible note.
+// The groups are omitted, the note keeps their ordinal place, and nothing else
+// (existing notes, raw messages, native rows) is rewritten.
+function prepareTranscriptRange(opts: TranscriptRangeOptions): AdoptResult {
+  const { lastDoc, scope, branch, edits } = opts;
+  const preflight = transcriptPreflight(lastDoc, scope);
+  if (preflight) return { status: "rejected", reason: preflight, journal: [] };
+  const facts = branchFacts(branch, edits);
+  return adoptChanges(planGroupRange(opts, facts), lastDoc, branch, edits, facts);
+}
+
+// Branch entries that never reach the provider context; a range may span them.
+const CONTEXT_INERT_BRANCH_TYPES: Record<string, true> = { custom: true, label: true, model_change: true, thinking_level_change: true, session_info: true };
+
+// Image, non-text and provider-private content cannot become summary text: the
+// provider still needs it, or the summary would re-expose private data.
+function unsummarizable(message: Record<string, unknown>): string | null {
+  if (message.providerPayload != null) return "carries provider-private payload";
+  for (const key of Object.keys(message)) {
+    if (key !== "content" && /signature|thinking/i.test(key) && message[key] != null) return "carries signed or thinking data";
+  }
+  if (imageCount(message) > 0) return "contains an image";
+  const content = message.content;
+  if (typeof content === "string") return null;
+  if (!Array.isArray(content)) return "has no content array";
+  const blocks: unknown[] = content;
+  for (const block of blocks) {
+    if (!block || typeof block !== "object") return "has a malformed content block";
+    const type = "type" in block ? block.type : undefined;
+    if (type === "text") continue;
+    if (message.role === "assistant" && type === "toolCall") continue;
+    if (type === "thinking" || type === "redactedThinking" || hasSignature(block)) return "carries signed or thinking data";
+    return `contains a non-text ${String(type)} block`;
+  }
+  return null;
+}
+
+function planGroupRange(opts: TranscriptRangeOptions, facts: BranchFacts): TranscriptChanges {
+  const { lastDoc, branch, edits, firstGroup, lastGroup, summary } = opts;
+  if (!validId(firstGroup) || !validId(lastGroup)) return rejected("Range bounds must be non-empty group ids.");
+  if (isPositionalGroup(firstGroup) || isPositionalGroup(lastGroup)) return rejected("A positional group has no stable id (the host added it without a session entry), so it cannot be summarized.");
+  if (typeof summary !== "string" || !summary.trim().length) return rejected("The summary is empty.");
+  const text = summary.trim();
+  const indexed = indexPreviousDoc(lastDoc);
+  if (typeof indexed === "string") return rejected(indexed);
+
+  // Positions in the previous document. A group is whole only when its entries
+  // form one unbroken run: a note or another entry between them breaks it.
+  const entries = lastDoc.entries;
+  const positionOf = new Map<string, number>();
+  const spans = new Map<string, { first: number; last: number; contiguous: boolean }>();
+  entries.forEach((entry, index) => {
+    if (entry.role === "note") return;
+    positionOf.set(entry.id, index);
+    const span = spans.get(entry.group);
+    if (!span) {
+      spans.set(entry.group, { first: index, last: index, contiguous: true });
+      return;
+    }
+    if (index !== span.last + 1) span.contiguous = false;
+    span.last = index;
+  });
+  const head = spans.get(firstGroup);
+  const tail = spans.get(lastGroup);
+  if (!head || !tail) {
+    const missing = head ? lastGroup : firstGroup;
+    return rejected(facts.byGroup.has(missing) ? `Group ${missing} is already omitted from the previous transcript; rebuild it.` : `Unknown group ${missing}.`);
+  }
+  if (!head.contiguous || !tail.contiguous) return rejected("Range bounds must be whole groups; a note or other entry splits one of them.");
+  const start = head.first;
+  const end = tail.last;
+  if (start > end) return rejected(`The range is reversed: ${firstGroup} comes after ${lastGroup}.`);
+
+  // The span may hold no note, and every group inside it must lie wholly inside it.
+  const groups: string[] = [];
+  const members = new Map<string, TranscriptEntry[]>();
+  for (let index = start; index <= end; index++) {
+    const entry = entries[index]!;
+    if (entry.role === "note") return rejected("An existing note sits inside the range; move or remove it before summarizing.");
+    const list = members.get(entry.group);
+    if (list) list.push(entry);
+    else { members.set(entry.group, [entry]); groups.push(entry.group); }
+  }
+  for (const group of groups) {
+    const span = spans.get(group)!;
+    if (isPositionalGroup(group)) return rejected(`Positional group ${group} cannot be summarized.`);
+    if (!span.contiguous || span.first < start || span.last > end) return rejected(`Group ${group} extends beyond the range; a range must contain whole groups.`);
+  }
+
+  // The live branch must still hold each group exactly as the previous document shows it.
+  const omitted = new Set(facts.structural.omitGroups);
+  const rowsByGroup = new Map<string, Located[]>();
+  const rangeRows: Located[] = [];
+  let chars = 0;
+  for (const group of groups) {
+    if (omitted.has(group)) return rejected(`Group ${group} is already omitted on the current branch; rebuild the transcript.`);
+    const docEntries = members.get(group)!;
+    const rows = facts.byGroup.get(group) ?? [];
+    const byId = new Map<string, Located>();
+    for (const row of rows) byId.set(row.entryId, row);
+    if (rows.length !== docEntries.length || byId.size !== rows.length) return rejected(`Group ${group} changed since the transcript was built; rebuild it.`);
+    const ordered: Located[] = [];
+    for (const entry of docEntries) {
+      const row = byId.get(entry.id);
+      if (!row || row.group !== group || visibleAt(row, edits, facts.structural) !== entry.text) return rejected(`Entry ${entry.id} changed since the transcript was built; rebuild it.`);
+      ordered.push(row);
+      chars += (entry.text ?? "").length;
+    }
+    rowsByGroup.set(group, ordered);
+    rangeRows.push(...ordered);
+  }
+  for (const row of rangeRows) {
+    if (!row.entry || row.realId === null) return rejected(`Entry ${row.entryId} has no stable session entry; it cannot be summarized.`);
+    const role = roleFor(row.message);
+    if (!role) return rejected(`Entry ${row.entryId} is not a transcript message; it cannot be summarized.`);
+    const problem = unsummarizable(row.message);
+    if (problem) return rejected(`Entry ${row.entryId} ${problem}; it cannot be summarized.`);
+    if (role === "assistant" && protectedAssistant(row.message)) return rejected(`Assistant entry ${row.entryId} carries signed reasoning or provider data; it cannot be summarized.`);
+    if (role === "toolResult" && !textOnly(row.message)) return rejected(`Tool result ${row.entryId} is not text-only; it cannot be summarized.`);
+  }
+
+  // Each call is answered exactly once inside its own group, and each result
+  // belongs to a call in that same group.
+  for (const group of groups) {
+    const rows = rowsByGroup.get(group)!;
+    const calls = new Map<string, { count: number; index: number }>();
+    for (const row of rows) {
+      const message = row.message;
+      if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+      for (const block of message.content) {
+        if (block?.type !== "toolCall" || typeof block.id !== "string" || !block.id.length) continue;
+        const call = calls.get(block.id);
+        if (call) call.count++;
+        else calls.set(block.id, { count: 1, index: row.index });
+      }
+    }
+    const answers = new Map<string, number>();
+    for (const row of rows) {
+      if (!isResult(row.message)) continue;
+      const id = row.message.toolCallId;
+      const call = calls.get(id);
+      if (!call) return rejected(`Tool result ${id} is orphaned: its call is not in the same group, so it cannot be summarized.`);
+      if (call.index > row.index) return rejected(`Tool result ${id} precedes its call; it cannot be summarized.`);
+      answers.set(id, (answers.get(id) ?? 0) + 1);
+    }
+    for (const [id, call] of calls) {
+      if (call.count !== 1) return rejected(`Tool call ${id} is duplicated; duplicate tool pairs cannot be summarized.`);
+      if ((answers.get(id) ?? 0) !== 1) return rejected(`Tool call ${id} needs exactly one result in its group; partial, dangling or duplicate pairs cannot be summarized.`);
+    }
+  }
+
+  // The latest user turn and everything after it form the active turn.
+  let latest: Located | null = null;
+  for (let index = facts.rows.length - 1; index >= 0 && !latest; index--) {
+    const row = facts.rows[index]!;
+    if (!isResult(row.message) && row.message?.role === "user") latest = row;
+  }
+  if (!latest) return rejected("No user turn anchors the active turn, so no range can be summarized safely.");
+  for (const row of rangeRows) {
+    if (row.index >= latest.index) return rejected(`Entry ${row.entryId} belongs to the current user turn; the active turn cannot be summarized.`);
+  }
+
+  // Only range members, already-omitted messages and inert branch records may
+  // sit between the range's first and last row; anything else would be crossed.
+  const byBranch = new Map<number, Located>();
+  for (const row of facts.rows) if (row.entry) byBranch.set(row.entry.index, row);
+  const inRange = new Set<Located>(rangeRows);
+  let low = Infinity;
+  let high = -1;
+  for (const row of rangeRows) {
+    const at = row.entry!.index;
+    if (at < low) low = at;
+    if (at > high) high = at;
+  }
+  for (let at = low; at <= high; at++) {
+    const item = branch[at];
+    if (!item || typeof item !== "object") continue;
+    const type = "type" in item ? item.type : undefined;
+    if (type === "message") {
+      const message = "message" in item ? item.message : undefined;
+      if (!message || typeof message !== "object") continue;
+      const row = byBranch.get(at);
+      if (!row) return rejected("A host message sits inside the range, so the range is not contiguous; it cannot be summarized.");
+      if (inRange.has(row) || omitted.has(row.group)) continue;
+      return rejected(`Entry ${row.entryId} sits inside the range but is not part of it; it cannot be summarized.`);
+    }
+    if (typeof type === "string" && CONTEXT_INERT_BRANCH_TYPES[type] === true) continue;
+    return rejected(`A native ${String(type)} row sits inside the range; native summaries cannot be crossed.`);
+  }
+
+  if (text.length >= chars) return rejected("The summary must be shorter than the range it replaces.");
+
+  // Existing notes keep their anchors. None may sit inside the range, and each
+  // live anchor must still agree with the previous document, so nothing is
+  // re-anchored silently.
+  const stale = "Notes changed since the transcript was built; rebuild it.";
+  const derived = indexed.notes.notes;
+  const stateNotes = facts.structural.notes;
+  if (derived.length !== stateNotes.length) return rejected(stale);
+  const stateById = new Map(stateNotes.map(note => [note.id, note] as const));
+  for (const note of derived) {
+    const state = note.id ? stateById.get(note.id) : undefined;
+    if (!note.id || !state || state.text !== note.text) return rejected(stale);
+    const anchorAt = note.afterId === null ? -1 : (positionOf.get(note.afterId) ?? -1);
+    if (anchorAt >= start && anchorAt <= end) return rejected(`Existing note ${note.id} is anchored inside the range; summarizing it would move the note.`);
+    const liveAt = state.afterId === null ? -1 : (positionOf.get(state.afterId) ?? spans.get(state.afterId)?.last);
+    if (liveAt !== undefined && liveAt !== anchorAt) return rejected(`Existing note ${note.id} moved since the transcript was built; rebuild it.`);
+  }
+
+  // The summary takes the range's ordinal place: it follows the last entry before
+  // the range, or opens the transcript when nothing real precedes the range.
+  let afterId: string | null = null;
+  for (let index = start - 1; index >= 0; index--) {
+    if (entries[index]!.role !== "note") {
+      afterId = entries[index]!.id;
+      break;
+    }
+  }
+  const taken = new Set<string>([...positionOf.keys(), ...derived.map(note => note.id ?? ""), ...stateNotes.map(note => note.id)]);
+  let id = `note:${digest(`range\u0000${afterId ?? ""}\u0000${groups.join("\u0001")}\u0000${text}`).slice(0, 16)}`;
+  for (let attempt = 1; taken.has(id); attempt++) id = `note:${digest(`range\u0000${id}\u0000${attempt}`).slice(0, 16)}`;
+  // Existing notes are restated exactly as the live branch holds them (same
+  // anchors, same order), so the journal changes nothing about them; the new
+  // note is appended and therefore lands after any note sharing its anchor.
+  const notes: TranscriptNoteChange[] = [
+    ...stateNotes.map(note => ({ id: note.id, afterId: note.afterId, text: note.text })),
+    { id, afterId, text },
+  ];
+  return {
+    status: "changed",
+    toolEdits: [],
+    omitGroups: groups,
+    restoreGroups: [],
+    notes,
+    textEdits: [],
+    assistantEdits: [],
+    noteDrops: [],
+    notesChanged: true,
+  };
+}
+
 // ---- resources.ts ----
-
-
 function usageFrom(branch: readonly any[]) {
   const total = { calls:0, reportedCalls:0, partialCalls:0, unknownCalls:0, input:0, output:0, cacheRead:0, cacheWrite:0, reportedCostUSD:0 };
   const coverage = {input:0,output:0,cacheRead:0,cacheWrite:0,reportedCostUSD:0};
@@ -2976,14 +6931,20 @@ async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<strin
   const cost=typeof recorded==="number"&&recorded>0?`$${recorded.toFixed(4)}`:"?";
   const share=typeof cache==="number"&&Number.isFinite(cache)?`${(100*cache).toFixed(1)}%`:"?";
   const elapsed=Math.max(0,Math.floor((Date.now()-s.started)/1000));
-  const base=`[FH pulse] ctx~${tokens??"?"}/${window??"?"} | recorded session cost~${cost} | cache~${share} | load elapsed=${elapsed}s | observed turns=${s.observedTurns}.`;
+  // Meter style formats every Freehand resource line: the FreeHand style gives pulses the
+  // same status line as the meter; Percent keeps the compact pulse line.
+  const base=s.meterStyle==="freehand"
+    ? `[FH pulse] ${freehandMeterLine(ctx,s,context,{turn:s.observedTurns},"")}.`
+    : `[FH pulse] ctx~${tokens??"?"}/${window??"?"} | recorded session cost~${cost} | cache~${share} | load elapsed=${elapsed}s | observed turns=${s.observedTurns}.`;
   const reportedPct=finite(context?.percent);
   const pressure=reportedPct!==null?reportedPct:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
   const rec=reclaimableSummary(s,opts?.edits);
   const alert=shouldAlertPulse(s,pressure,rec,opts?.coldCache);
+  if(s.cues==="off")return base;
   if(!alert.triggered)return `${base} Estimates/partial ledger; no action needed.`;
   const topList=rec.top.map(r=>`${r.id}(${r.tool}:${r.chars})`).join(", ");
-  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:""}. Review: freehand_context(action="inspect"). If results are stale, use action="drop" with exact ids[]; shorten useful evidence instead. Keep what you still need. Candidates: [${topList}].`;
+  const review=s.contextAccess==="file"?"Review the editable transcript and shorten or drop stale tool results there.":'Review: freehand_context(action="inspect"). If results are stale, use action="drop" with exact ids[]; shorten useful evidence instead.';
+  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:""}. ${review} Keep what you still need. Candidates: [${topList}].`;
 }
 
 // One neutral, model-facing resource line. Values only: no advice or candidates.
@@ -3073,10 +7034,239 @@ async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:s
   return status?`${line} | ${status}`:line;
 }
 
+// ---- On-demand measured detail ----
+// Explicit meter-details requests only. These helpers read existing ledgers when called
+// and collect nothing in the background. meterLine(), footer() and prompts never use
+// them, so the model-facing meter line, pulse cadence and prompt text are unchanged.
+const REQUEST_SCOPE = "Newest assistant response on the active branch only; never summed, averaged or replaced by an older response. Unknown fields are null, never zero. uncached is the provider's non-cached input count; input = uncached + cacheRead + cacheWrite, only when all three are known. Auxiliary model_usage calls and cost are excluded.";
+const PROJECTION_SCOPE = "UTF-8 bytes of visible text only: plain strings, text blocks, and summary or execution text. Excludes reasoning, tool-call arguments, signatures, images, IDs and provider wire framing. Not tokens.";
+const OVERLAY_SCOPE = "One context edit, before and after. Projection is UTF-8 bytes of visible text, not tokens. The post-edit request is measured only after a later response is recorded; requestDelta covers everything added in between, so it is not an isolated edit effect.";
+const DETAILS_SCOPE = "On-demand report. Recorded values are OMP's own measurements; the estimate is the host's context estimate and is kept separate. Never add the branch, nativeLedger, tree or overlay views together.";
+const CHILD_SCOPE = "Linked task child journals only. A total is reported only when every linked call reported that field and no task call, journal or record was left out; otherwise it is null. knownSubtotal sums only reported values and is not a total.";
+const CHILD_NOTES: Record<string, string> = {
+  "none-recorded": "No task calls or unlinked journals recorded; there is no child usage to add.",
+  "unknown": "Task calls or journals exist but no child is linked; child usage is unknown, not zero.",
+  "partial": "Some task calls, journals or records could not be linked or read; their usage is unknown, not zero.",
+  "linked-incomplete": "Linked child journals only; in-flight, unpersisted or evicted children may be absent.",
+  "unavailable": "Child usage is unknown, not zero.",
+};
+
+type Obj = Record<string, unknown>;
+function isObj(value: unknown): value is Obj {
+  return typeof value === "object" && value !== null;
+}
+function field(value: unknown, key: string): unknown {
+  return isObj(value) ? value[key] : undefined;
+}
+
+// Visible text only. Strings, text blocks and model-visible summary or execution text count;
+// reasoning, tool-call arguments, signatures, images, IDs and framing never do.
+function visibleTexts(message: unknown): string[] {
+  if (typeof message === "string") return [message];
+  if (!isObj(message)) return [];
+  const out: string[] = [];
+  const content = message.content;
+  if (typeof content === "string") out.push(content);
+  else if (Array.isArray(content)) {
+    for (const block of content) if (isObj(block) && block.type === "text" && typeof block.text === "string") out.push(block.text);
+  }
+  const role = message.role;
+  if ((role === "branchSummary" || role === "compactionSummary") && typeof message.summary === "string") out.push(message.summary);
+  if ((role === "bashExecution" || role === "pythonExecution") && message.excludeFromContext !== true) {
+    const source = role === "bashExecution" ? message.command : message.code;
+    if (typeof source === "string") out.push(source);
+    if (typeof message.output === "string") out.push(message.output);
+  }
+  return out;
+}
+function visibleSegments(messages: readonly unknown[]): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(messages)) return out;
+  for (const message of messages) for (const text of visibleTexts(message)) out.push(text);
+  return out;
+}
+function utf8Bytes(texts: readonly string[]): number {
+  let bytes = 0;
+  for (const text of texts) bytes += Buffer.byteLength(text, "utf8");
+  return bytes;
+}
+type ContextEditProjection = {unit: "utf8-bytes"; scope: string; before: number; after: number; delta: number};
+// Undefined when the visible text sequence is unchanged. Otherwise UTF-8 byte counts only.
+function measureContextEdit(before: readonly unknown[], after: readonly unknown[]): ContextEditProjection | undefined {
+  const a = visibleSegments(before), b = visibleSegments(after);
+  if (a.length === b.length && a.every((text, i) => text === b[i])) return undefined;
+  const beforeBytes = utf8Bytes(a), afterBytes = utf8Bytes(b);
+  return {unit: "utf8-bytes", scope: PROJECTION_SCOPE, before: beforeBytes, after: afterBytes, delta: afterBytes - beforeBytes};
+}
+
+type RecordedRequestQuality = "reported" | "partial" | "zero-or-unreported" | "missing";
+type RecordedRequest = {
+  status: "recorded" | "none" | "unavailable";
+  quality: RecordedRequestQuality | null;
+  reason: string | null;
+  entryId: string | null;
+  at: number | null;
+  provider: string | null;
+  model: string | null;
+  matchesCurrentModel: boolean | null;
+  stopReason: string | null;
+  usage: {uncached: number | null; cacheRead: number | null; cacheWrite: number | null; input: number | null; output: number | null};
+  coverage: {uncached: boolean; cacheRead: boolean; cacheWrite: boolean; input: boolean; output: boolean};
+  scope: string;
+};
+function noRequest(status: "none" | "unavailable", reason: string): RecordedRequest {
+  return {status, quality: null, reason, entryId: null, at: null, provider: null, model: null, matchesCurrentModel: null, stopReason: null,
+    usage: {uncached: null, cacheRead: null, cacheWrite: null, input: null, output: null},
+    coverage: {uncached: false, cacheRead: false, cacheWrite: false, input: false, output: false}, scope: REQUEST_SCOPE};
+}
+function epochMs(value: unknown): number | null {
+  const ms = typeof value === "string" ? Date.parse(value) : value;
+  return typeof ms === "number" && Number.isFinite(ms) ? ms : null;
+}
+function activeBranch(ctx: unknown): unknown[] | null {
+  const sessionManager = field(ctx, "sessionManager");
+  try {
+    const getBranch = field(sessionManager, "getBranch");
+    if (typeof getBranch !== "function") return null;
+    const branch: unknown = getBranch.call(sessionManager);
+    return Array.isArray(branch) ? branch : null;
+  } catch {
+    return null;
+  }
+}
+function projectRequest(ctx: unknown, entry: Obj, message: Obj): RecordedRequest {
+  const normalized = normalizeUsage(isObj(message.usage) ? message.usage : undefined);
+  const u = normalized.usage;
+  const uncached = u?.input ?? null, cacheRead = u?.cacheRead ?? null, cacheWrite = u?.cacheWrite ?? null, output = u?.output ?? null;
+  // Token fields decide quality field by field; a missing cost never makes known tokens partial.
+  const known = [uncached, cacheRead, cacheWrite, output].filter(v => v !== null).length;
+  const quality: RecordedRequestQuality = known === 4 ? "reported" : known > 0 ? "partial" : normalized.quality === "zero-or-unreported" ? "zero-or-unreported" : "missing";
+  const input = uncached !== null && cacheRead !== null && cacheWrite !== null ? uncached + cacheRead + cacheWrite : null;
+  const provider = typeof message.provider === "string" ? message.provider : null;
+  const model = typeof message.model === "string" ? message.model : null;
+  const current = modelKey(ctx);
+  return {
+    status: "recorded", quality, reason: null,
+    entryId: typeof entry.id === "string" ? entry.id : null,
+    at: epochMs(message.timestamp) ?? epochMs(entry.timestamp),
+    provider, model,
+    matchesCurrentModel: current !== null && provider !== null && model !== null ? current === `${provider}/${model}` : null,
+    stopReason: typeof message.stopReason === "string" ? message.stopReason : null,
+    usage: {uncached, cacheRead, cacheWrite, input, output},
+    coverage: {uncached: uncached !== null, cacheRead: cacheRead !== null, cacheWrite: cacheWrite !== null, input: input !== null, output: output !== null},
+    scope: REQUEST_SCOPE,
+  };
+}
+// Newest assistant response on the active branch. An unknown newest response stays unknown:
+// an older response is never substituted. model_usage rows are auxiliary calls, not requests.
+function latestRecordedRequest(ctx: unknown): RecordedRequest {
+  const branch = activeBranch(ctx);
+  if (!branch) return noRequest("unavailable", "Active branch unavailable");
+  try {
+    for (let i = branch.length - 1; i >= 0; i--) {
+      const entry = branch[i];
+      const message = isObj(entry) ? entry.message : undefined;
+      if (isObj(entry) && entry.type === "message" && isObj(message) && message.role === "assistant") return projectRequest(ctx, entry, message);
+    }
+    return noRequest("none", "No assistant response on the active branch");
+  } catch {
+    return noRequest("unavailable", "Active branch read failed");
+  }
+}
+
+function branchUsage(ctx: unknown) {
+  const scope = "Own assistant responses on the active branch only.";
+  const branch = activeBranch(ctx);
+  if (!branch) return {status: "unavailable", reason: "Active branch unavailable", coverage: "unknown", scope};
+  try {
+    return usageFrom(branch);
+  } catch {
+    return {status: "unavailable", reason: "Branch usage read failed", coverage: "unknown", scope};
+  }
+}
+// Read-only view of the treeResources fields this report uses.
+type ChildView = {calls?: unknown; fieldCoverage?: Obj; recordedTokens?: Obj; reportedCostUSD?: unknown};
+type TreeView = {status?: unknown; reason?: unknown; diagnostics?: Obj; linkedTaskChildren?: ChildView};
+type ChildCoverage = {input: number; output: number; cacheRead: number; cacheWrite: number; reportedCostUSD: number};
+function childUsageReport(tree: TreeView) {
+  if (tree.status === "unavailable") return {status: "unavailable", reason: typeof tree.reason === "string" ? tree.reason : null, note: CHILD_NOTES.unavailable, scope: CHILD_SCOPE, linkedSessions: null, calls: null, unknownTaskCalls: null, unlinkedJournals: null, skippedFiles: null, invalidRecords: null, limitsReached: null, fieldCoverage: null, tokens: {input: null, output: null, cacheRead: null, cacheWrite: null}, reportedCostUSD: null, knownSubtotal: null};
+  const d: Obj = tree.diagnostics ?? {};
+  const children: ChildView = tree.linkedTaskChildren ?? {};
+  const cover: Obj = children.fieldCoverage ?? {};
+  const recorded: Obj = children.recordedTokens ?? {};
+  const count = (v: unknown): number => finite(v) ?? 0;
+  const taskCalls = count(d.taskCallIds), linked = count(d.linkedSessions), unmatched = count(d.unmatchedTaskCallIds);
+  const unlinked = count(d.unlinkedJournals), skipped = count(d.skippedFiles), invalid = count(d.invalidRecords);
+  const limits = d.limitsReached === true;
+  // Anything that may hold child usage but was not linked, read or counted makes totals unknown.
+  const incomplete = unmatched + unlinked + skipped + invalid + (limits ? 1 : 0);
+  const calls = count(children.calls);
+  const coverage: ChildCoverage = {input: count(cover.input), output: count(cover.output), cacheRead: count(cover.cacheRead), cacheWrite: count(cover.cacheWrite), reportedCostUSD: count(cover.reportedCostUSD)};
+  const subtotal = {input: finite(recorded.input), output: finite(recorded.output), cacheRead: finite(recorded.cacheRead), cacheWrite: finite(recorded.cacheWrite), reportedCostUSD: finite(children.reportedCostUSD)};
+  const exact = (k: keyof ChildCoverage) => calls > 0 && incomplete === 0 && coverage[k] === calls;
+  const status = taskCalls === 0 && incomplete === 0 ? "none-recorded" : linked === 0 ? "unknown" : incomplete > 0 ? "partial" : "linked-incomplete";
+  return {
+    status, note: CHILD_NOTES[status], scope: CHILD_SCOPE,
+    linkedSessions: linked, calls, unknownTaskCalls: unmatched, unlinkedJournals: unlinked, skippedFiles: skipped, invalidRecords: invalid, limitsReached: limits,
+    fieldCoverage: coverage,
+    tokens: {input: exact("input") ? subtotal.input : null, output: exact("output") ? subtotal.output : null, cacheRead: exact("cacheRead") ? subtotal.cacheRead : null, cacheWrite: exact("cacheWrite") ? subtotal.cacheWrite : null},
+    reportedCostUSD: exact("reportedCostUSD") ? subtotal.reportedCostUSD : null,
+    knownSubtotal: subtotal,
+  };
+}
+type AfterState = "not-applicable" | "pending" | "received" | "unverified" | "unavailable";
+function afterRequestState(before: RecordedRequest | null, after: RecordedRequest | null): AfterState {
+  if (!after || after.status === "none") return "pending";
+  if (after.status === "unavailable") return "unavailable";
+  if (before?.status === "none") return "received";
+  if (!before || before.entryId === null || after.entryId === null) return "unverified";
+  return before.entryId === after.entryId ? "pending" : "received";
+}
+function requestDelta(before: RecordedRequest | null, after: RecordedRequest) {
+  const change = (k: keyof RecordedRequest["usage"]): number | null => {
+    const a = before?.usage[k] ?? null, b = after.usage[k];
+    return a !== null && b !== null ? b - a : null;
+  };
+  return {uncached: change("uncached"), cacheRead: change("cacheRead"), cacheWrite: change("cacheWrite"), input: change("input"), output: change("output")};
+}
+function overlayReport(measurement?: ContextEditMeasurement) {
+  if (!measurement) return {status: "none", scope: OVERLAY_SCOPE, projection: null, beforeRequest: null, afterRequest: null, afterRequestStatus: "not-applicable", requestDelta: null};
+  const beforeRequest = measurement.beforeRequest ?? null, afterRequest = measurement.afterRequest ?? null;
+  if (!measurement.projection) return {status: "no-visible-text-change", scope: OVERLAY_SCOPE, projection: null, beforeRequest, afterRequest, afterRequestStatus: "not-applicable", requestDelta: null};
+  const afterRequestStatus = afterRequestState(beforeRequest, afterRequest);
+  return {status: "measured", scope: OVERLAY_SCOPE, projection: measurement.projection, beforeRequest, afterRequest, afterRequestStatus, requestDelta: afterRequestStatus === "received" && afterRequest ? requestDelta(beforeRequest, afterRequest) : null};
+}
+
+// The measured post-edit request stays apart from the host estimate. Pass beforeRequest
+// captured before the edit; afterRequest only once a later response has been recorded.
+type ContextEditMeasurement = {
+  projection: ContextEditProjection | undefined;
+  beforeRequest: RecordedRequest;
+  afterRequest?: RecordedRequest;
+};
+type MeterDetailsOptions = {signal?: AbortSignal; childOffset?: number};
+// Explicit details command only: treeResources walks linked journals, so never call this per request.
+async function meterDetails(ctx: unknown, measurement?: ContextEditMeasurement, options: MeterDetailsOptions = {}) {
+  let context: unknown = undefined;
+  try {
+    const getUsage = field(ctx, "getContextUsage");
+    if (typeof getUsage === "function") context = await getUsage.call(ctx);
+  } catch { /* unavailable */ }
+  const offset = typeof options.childOffset === "number" && Number.isFinite(options.childOffset) ? Math.max(0, Math.floor(options.childOffset)) : 0;
+  const tree = treeResources(ctx, options.signal, offset);
+  return {
+    scope: DETAILS_SCOPE,
+    estimate: {source: "Host context estimate from getContextUsage(); not provider-measured.", tokens: finite(field(context, "tokens")), contextWindow: finite(field(context, "contextWindow")), percent: finite(field(context, "percent"))},
+    latestRequest: latestRecordedRequest(ctx),
+    branch: branchUsage(ctx),
+    nativeLedger: resourceLedger(ctx),
+    tree,
+    childUsage: childUsageReport(tree),
+    overlay: overlayReport(measurement),
+  };
+}
 
 // ---- capabilities.ts ----
-
-
 // V31: one compact entry point; exact action names and authorization unchanged.
 const HELP_TOPICS:Record<string,Record<string,string>> = {
   context:{inspect:"List active result IDs (offset pages 25).",groups:"Group active editable results by user turn or tool-call batch; query=turn|batch, optional id selects exact group; offset pages.",history:"Search recorded user/assistant/tool text on current branch (literal query, offset). For other sessions use native history:// where permitted.",archive:"Find inactive recorded text results (optional literal query, offset).",cache:"Inspect cache position of id or ids; historical cache share, not a prediction.",output:"Find native spill references for exact result id; use native read for raw data.",recall:"Read recorded original for exact id; query searches literal matching lines, offset pages.",shorten:"Replace exact active text result with shorter summary; id and summary required.",drop:"Hide old exact active text result by single id or batch ids (1–25 exact eligible tool-result IDs); original retained.",restore:"Clear saved overlay for id or 1–25 exact ids.",reset:"Clear all saved overlays on current branch."},
@@ -3148,8 +7338,6 @@ function modelDiscovery(ctx:any, queryRaw:unknown, offsetRaw:unknown) {
 
 
 // ---- prompt.ts ----
-
-
 // Transform only registry-verified skill description rows. Preserve all other
 // lines, including native skill-use instructions and project/always-apply rules.
 // Accept the dedicated XML listing seen at runtime and the native Markdown template.
@@ -3780,6 +7968,32 @@ function descriptiveResidualBlocks(blocks:string[],opts:DescriptiveOptions,kept:
   return out;
 }
 
+// Project context switch for every prompt style except Descriptive (which builds its own
+// prompt): removes AGENTS.md/project context, rules, workstation and user-instruction blocks
+// that OMP appends, and keeps OMP's harness text, skills and runtime reminders.
+const PROJECT_CONTEXT_STRIP_TAGS=DESCRIPTIVE_EXTRACT_TAGS.filter(tag=>tag!=="system-reminder"&&tag!=="attention");
+function stripProjectContext(base:string[]):{blocks:string[];removed:string[]} {
+  const removed:string[]=[];
+  const note=(tags:string[])=>{for(const tag of tags)if(!removed.includes(tag))removed.push(tag);};
+  const blocks:string[]=[];
+  for(const original of base){
+    let block=original;
+    for(const tag of PROJECT_CONTEXT_STRIP_TAGS){
+      const taken=descriptiveTagBlock(block,tag);
+      if(!taken.block)continue;
+      block=taken.rest;
+      note(descriptiveTags(taken.block).filter(found=>found!=="system-reminder"&&found!=="attention"));
+      if(!descriptiveTags(taken.block).length)note([tag]);
+    }
+    const user=descriptiveUserSection(block);
+    if(user.block){block=user.rest;note(["user-instructions"]);}
+    if(block!==original&&!block.trim())continue;
+    if(block===original&&descriptiveContextBlock(block)&&!/<(?:system-reminder|attention)[\s>]/.test(block)){note(descriptiveTags(block));continue;}
+    blocks.push(block);
+  }
+  return {blocks,removed};
+}
+
 function buildDescriptivePrompt(base:string[],opts:DescriptiveOptions):{blocks:string[];report:DescriptiveReport} {
   const originalChars=Array.isArray(base)&&base.every(block=>typeof block==="string")?base.join("\n").length:0;
   const fallback=(status:string):{blocks:string[];report:DescriptiveReport}=>({
@@ -3890,8 +8104,6 @@ function buildDescriptivePrompt(base:string[],opts:DescriptiveOptions):{blocks:s
 // return credentials, arbitrary objects, rule content, or user prompt text.
 
 // ---- interventions.ts ----
-
-
 const INTERVENTION_SETTINGS = [
   "advisor.enabled", "advisor.reviewMode", "advisor.reviewInterval", "advisor.syncBacklog", "advisor.continueSeverity",
   "todo.reminders", "todo.midRunNudges", "todo.remindersMax",
@@ -3918,7 +8130,6 @@ function readInterventionSettings(scope:unknown,lookup:(id:string)=>any) {
 }
 
 // ---- native.ts ----
-
 // Session-only native setting overrides via OMP's runtime settings registry.
 // The plugin entry (index.ts) passes the host's setting handles in, imported
 // statically so OMP maps them to its live modules; core and the Node tests stay
@@ -3980,6 +8191,8 @@ type NativeAdapter = {
   clear(ctx: NativeContext): Promise<string[]>;
   isolate(ctx: NativeContext): Promise<{restored: string[]; promptAffected: boolean}>;
   resolveTranscript(ctx: NativeContext, sessionId: string): Promise<TranscriptLocation>;
+  /** Read-only view of an OMP feature flag Freehand must respect; null when unknown. */
+  ompFlag?(ctx: NativeContext, key: "compactionExperimentalContextManagement"): Promise<boolean | null>;
 };
 
 // Subagents can share their parent's local:// root, so each in-scope subagent
@@ -4036,6 +8249,7 @@ type HostHandles = {
   skillful?: AnyHandle;
   todoReminders?: AnyHandle;
   systemPromptTemplates?: AnyHandle;
+  compactionExperimentalContextManagement?: AnyHandle;
   resolveLocalRoot?: (options: { getArtifactsDir?: () => string | null; getSessionId?: () => string | null }, platform?: string) => string;
 };
 
@@ -4510,20 +8724,501 @@ function createNativeAdapter(options: { loadHost?: HostLoader } = {}): NativeAda
     };
   };
 
-  return { sync, clear, isolate, resolveTranscript };
+  // Freehand never overrides these flags; it only adapts its own tool selection to them.
+  const ompFlag = async (ctx: NativeContext, key: "compactionExperimentalContextManagement"): Promise<boolean | null> => {
+    const h = await ensure();
+    if (!h) return null;
+    const settings = settingsFor(h, ctx);
+    const handle = h[key];
+    if (!settings || !handle || typeof handle.get !== "function") return null;
+    try {
+      const value = handle.get(settings);
+      return typeof value === "boolean" ? value : null;
+    } catch {
+      return null;
+    }
+  };
+
+  return { sync, clear, isolate, resolveTranscript, ompFlag };
+}
+
+// ---- completion-check.ts ----
+// Completion check for one OMP session. The user enables a validator for the current
+// session only. When the main agent stops, the validator runs once as argv with no shell,
+// under a fixed bound. A failed check gets one native continuation per user request, with
+// generic text. Only this gate's own in-flight allowance makes the following stop re-run the
+// validator exactly once to report pass or failure; it never starts a second continuation.
+// A stop_hook_active flag from another hook is ignored. The validator's output stays with the
+// local user, sanitized. No model call, no retry loop, no decision:"block".
+// scripts/check-omp-result.mjs uses the same runner and classification.
+
+// OMP runs session_stop handlers under a 30 s budget, so the check must finish inside it.
+const COMPLETION_CHECK_TIMEOUT_MS = 20_000;
+
+const COMPLETION_CONTINUATION_TEXT =
+  "A completion check configured by the user did not pass for the request you just finished. Its output is withheld from you. Re-verify the result yourself, fix any real problem, then finish again. Do not claim it passed unless you verified it.";
+
+const ARGV_HINT = 'Use a JSON array of strings, for example ["npm","test"]. The command runs directly, with no shell.';
+const MAX_TEXT_CHARS = 8192;
+const MAX_ARGV = 64;
+const MAX_ARG_CHARS = 4096;
+const NO_OUTPUT = "(no output)";
+const DIAGNOSTIC_LINES = 12;
+const DIAGNOSTIC_CHARS = 1200;
+const DIAGNOSTIC_SCAN_CHARS = 16384;
+const ANSI_SEQUENCE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
+const CONTROL_CHARACTER = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+interface CompletionCommand {
+  command: string;
+  args: string[];
+}
+
+// OMP's pi.exec(command, args, options). timeout is in milliseconds, and a value <= 0 disables it.
+// signal aborts the child. The promise resolves for exits, timeouts and aborts (killed: true for
+// the last two) and rejects only when the process cannot start.
+interface CompletionExecOptions {
+  cwd?: string;
+  signal?: AbortSignal;
+  timeout?: number;
+}
+
+interface CompletionExecResult {
+  stdout?: string;
+  stderr?: string;
+  code: number;
+  killed?: boolean;
+  signal?: string | null;
+  pid?: number | null;
+}
+
+type CompletionExec = (command: string, args: string[], options: CompletionExecOptions) => Promise<CompletionExecResult>;
+
+type CompletionNoticeLevel = "info" | "warning" | "error";
+
+interface CompletionContext {
+  readonly cwd?: string;
+  readonly agent?: { readonly kind?: string };
+  readonly sessionManager?: { getSessionId(): unknown };
+  readonly ui?: { notify(message: string, level: CompletionNoticeLevel): void };
+}
+
+interface SessionStopEvent {
+  readonly messages?: readonly unknown[];
+  readonly last_assistant_message?: { readonly stopReason?: unknown } | null;
+  readonly stop_hook_active?: boolean;
+  readonly signal?: AbortSignal;
+}
+
+interface StopContinuation {
+  continue: true;
+  additionalContext: string;
+}
+
+type CheckStatus = "passed" | "failed" | "timeout" | "aborted" | "error" | "unsupported";
+
+interface CheckOutcome {
+  status: CheckStatus;
+  exitCode: number | null;
+  signal: string | null;
+  pid: number | null;
+  errorCode: string | null;
+  durationMs: number;
+  diagnostic: string;
+}
+
+interface CompletionCheck {
+  get(ctx: CompletionContext): CompletionCommand | null;
+  set(ctx: CompletionContext, command: CompletionCommand | null): void;
+  clear(ctx: CompletionContext): void;
+  // Shutdown/reset. With a ctx, forget only that session; without one, forget every session.
+  reset(ctx?: CompletionContext): void;
+  onStop(event: SessionStopEvent, ctx: CompletionContext, exec: CompletionExec): Promise<StopContinuation | undefined>;
+}
+
+type Notice = (level: CompletionNoticeLevel, message: string) => void;
+
+// User input: an explicit JSON array of strings, command first. Nothing is split on spaces,
+// nothing is quoted or expanded, and no shell ever sees it.
+function parseCompletionCommand(text: string): CompletionCommand {
+  if (typeof text !== "string" || text.length > MAX_TEXT_CHARS) throw new Error(ARGV_HINT);
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("[")) throw new Error(ARGV_HINT);
+  let argv: unknown;
+  try {
+    argv = JSON.parse(trimmed);
+  } catch {
+    throw new Error(ARGV_HINT);
+  }
+  if (!Array.isArray(argv)) throw new Error(ARGV_HINT);
+  try {
+    return commandFromArgv(argv);
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)} ${ARGV_HINT}`);
+  }
+}
+
+// argv[0] is the command and the rest are its arguments. Shared by user input, set() and the CLI.
+function commandFromArgv(argv: readonly unknown[]): CompletionCommand {
+  if (argv.length === 0 || argv.length > MAX_ARGV) throw new Error(`Give the command and at most ${MAX_ARGV - 1} arguments.`);
+  for (const entry of argv) {
+    if (typeof entry !== "string" || entry.length > MAX_ARG_CHARS || entry.includes("\u0000")) {
+      throw new Error(`Each entry must be a string of at most ${MAX_ARG_CHARS} characters with no NUL.`);
+    }
+  }
+  const [command, ...args] = argv as string[];
+  if (command.length === 0 || command.trim() !== command) {
+    throw new Error("The command must be non-empty, with no leading or trailing spaces.");
+  }
+  return { command, args };
+}
+
+interface ContinuationState {
+  request: string;
+  awaitingRecheck: boolean;
+}
+
+interface SessionGate {
+  command: CompletionCommand;
+  // The request whose one continuation was returned. awaitingRecheck is true until the stop
+  // that follows that continuation has been checked exactly once.
+  continuation?: ContinuationState;
+  // A stop event had stop_hook_active set by a hook this gate does not own. Remember its
+  // request so a later independent request is still checked normally.
+  unrelatedActive?: string;
+  // Requests whose one continuation was already returned and whose allowance was later
+  // superseded by a newer request. A late stop for one of them must not earn a second
+  // continuation, and must not disturb the newer request's recheck state.
+  spent?: Set<string>;
+}
+
+// One instance per host. All state is keyed by the native session id. With no id nothing is
+// stored, and nothing runs.
+function createCompletionCheck(): CompletionCheck {
+  const gates = new Map<string, SessionGate>();
+  const running = new Map<string, object>(); // session -> the in-flight run's identity
+
+  return {
+    get(ctx) {
+      const id = sessionIdOf(ctx);
+      const found = id === undefined ? undefined : gates.get(id);
+      return found === undefined ? null : { command: found.command.command, args: [...found.command.args] };
+    },
+    set(ctx, command) {
+      const id = sessionIdOf(ctx);
+      if (command === null) {
+        if (id !== undefined) {
+          gates.delete(id);
+          running.delete(id);
+        }
+        return;
+      }
+      if (id === undefined) throw new Error("Completion check needs this session's native OMP id, and this host does not provide one.");
+      const next = commandFromRecord(command);
+      gates.set(id, { command: next });
+    },
+    clear(ctx) {
+      const id = sessionIdOf(ctx);
+      if (id === undefined) return;
+      gates.delete(id);
+      running.delete(id);
+    },
+    reset(ctx) {
+      if (ctx === undefined) {
+        gates.clear();
+        running.clear();
+        return;
+      }
+      const id = sessionIdOf(ctx);
+      if (id === undefined) return;
+      gates.delete(id);
+      running.delete(id);
+    },
+    async onStop(event, ctx, exec) {
+      const id = sessionIdOf(ctx);
+      if (id === undefined) return undefined;
+      const gate = gates.get(id);
+      if (gate === undefined) return undefined; // disabled is the default
+      const notice: Notice = (level, message) => ctx.ui?.notify?.(message, level);
+      const kind = ctx.agent?.kind;
+      if (typeof kind !== "string") return unsupported(notice, "the host does not report whether this session is a subagent");
+      if (kind !== "main") return undefined; // subagents never run the gate
+      const last = event?.last_assistant_message;
+      if (!last || last.stopReason === "error" || last.stopReason === "aborted") return undefined; // provider result failed or was aborted
+      const signal = event?.signal;
+      if (typeof signal?.aborted !== "boolean" || typeof signal.addEventListener !== "function") {
+        return unsupported(notice, "the stop event carries no abort signal");
+      }
+      if (signal.aborted) return undefined;
+      if (typeof exec !== "function") return unsupported(notice, "the host exposes no exec API");
+      if (running.has(id)) return undefined;
+
+      const request = requestKeyOf(event.messages);
+      // A late stop for a request that already used its one continuation must not run again
+      // or disturb the current request's recheck state.
+      if (request !== undefined && gate.spent?.has(request)) return undefined;
+      const own = gate.continuation;
+      let recheck = false;
+      if (own !== undefined) {
+        if (request !== undefined && request !== own.request) {
+          // A different user message makes this an independent request; the old allowance ends.
+          // OMP's own continuation is a custom message, so it never changes this key.
+          (gate.spent ??= new Set<string>()).add(own.request);
+          gate.continuation = undefined;
+          gate.unrelatedActive = undefined;
+        } else if (own.awaitingRecheck) {
+          recheck = true; // this stop follows our one continuation
+        } else {
+          return undefined; // our continuation was already rechecked; never loop
+        }
+      } else if (event?.stop_hook_active === true) {
+        // Another stop hook already continued this run. Ignore it unless the request is
+        // provably newer than the one that hook continued.
+        if (request === undefined) return undefined;
+        if (gate.unrelatedActive === undefined) {
+          gate.unrelatedActive = request;
+          return undefined;
+        }
+        if (gate.unrelatedActive === request) return undefined;
+      }
+      gate.unrelatedActive = undefined;
+
+      const token = {};
+      running.set(id, token);
+      let result: CheckOutcome;
+      try {
+        result = await runCompletionCommand(gate.command, exec, { cwd: ctx.cwd, signal });
+      } finally {
+        if (running.get(id) === token) running.delete(id);
+      }
+      // A clear/set/reset while the child was running owns the next state.
+      if (gates.get(id) !== gate) return undefined;
+
+      if (recheck) {
+        if (own === undefined) return undefined;
+        gate.continuation = { request: own.request, awaitingRecheck: false };
+        switch (result.status) {
+          case "passed":
+            notice("info", "Completion check passed.");
+            return undefined;
+          case "failed":
+            notice("error", `Completion check failed after re-verification${exitLabel(result)}. No further continuation will be requested.\n${result.diagnostic}`);
+            return undefined;
+          case "timeout":
+            notice("error", `Completion check did not finish after re-verification. ${result.diagnostic} It did not pass, and no further continuation will be requested.`);
+            return undefined;
+          case "error":
+            notice("error", `Completion check could not run after re-verification. ${result.diagnostic}`);
+            return undefined;
+          case "unsupported":
+            return unsupported(notice, result.diagnostic);
+          default:
+            return undefined; // aborted: the recheck was stopped, so there is nothing to report
+        }
+      }
+
+      switch (result.status) {
+        case "passed":
+          gate.continuation = undefined;
+          notice("info", "Completion check passed.");
+          return undefined;
+        case "failed":
+          if (request === undefined) {
+            gate.continuation = undefined;
+            notice("error", `Completion check failed${exitLabel(result)}. The request could not be identified, so the agent was not asked to fix it.\n${result.diagnostic}`);
+            return undefined;
+          }
+          gate.continuation = { request, awaitingRecheck: true };
+          notice("warning", `Completion check failed${exitLabel(result)}. The agent gets one re-verification pass for this request.\n${result.diagnostic}`);
+          return { continue: true, additionalContext: COMPLETION_CONTINUATION_TEXT };
+        case "timeout":
+          gate.continuation = undefined;
+          notice("error", `Completion check did not finish. ${result.diagnostic} It did not pass, and the agent was not asked to fix it.`);
+          return undefined;
+        case "error":
+          gate.continuation = undefined;
+          notice("error", `Completion check could not run. ${result.diagnostic}`);
+          return undefined;
+        case "unsupported":
+          gate.continuation = undefined;
+          return unsupported(notice, result.diagnostic);
+        default:
+          gate.continuation = undefined;
+          return undefined; // aborted: the run was stopped, so there is nothing to report
+      }
+    },
+  };
+}
+
+// Runs one command through exec and classifies the native result. A validator outcome never
+// throws; only a process that cannot start is reported as an error outcome.
+async function runCompletionCommand(
+  command: CompletionCommand,
+  exec: CompletionExec,
+  options: { cwd?: string; signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<CheckOutcome> {
+  const timeoutMs = boundedTimeout(options.timeoutMs);
+  const signal = options.signal;
+  const started = Date.now();
+  if (signal?.aborted) return outcome("aborted", 0);
+  let raw: unknown;
+  try {
+    raw = await exec(command.command, [...command.args], { cwd: options.cwd, signal, timeout: timeoutMs });
+  } catch (error) {
+    const durationMs = Date.now() - started;
+    return signal?.aborted ? outcome("aborted", durationMs) : startFailure(error, command.command, durationMs);
+  }
+  return classifyExecResult(raw, { aborted: signal?.aborted === true, timeoutMs, durationMs: Date.now() - started });
+}
+
+// Local diagnostics only. Terminal sequences and control or bidi characters are removed, and only
+// the last lines and characters are kept. The model never receives this text.
+function sanitizeDiagnostic(text: string, maxLines = DIAGNOSTIC_LINES, maxChars = DIAGNOSTIC_CHARS): string {
+  let scanned = text.length > DIAGNOSTIC_SCAN_CHARS ? text.slice(-DIAGNOSTIC_SCAN_CHARS) : text;
+  let truncated = scanned.length !== text.length;
+  if (truncated) {
+    const firstBreak = scanned.indexOf("\n");
+    if (firstBreak >= 0) scanned = scanned.slice(firstBreak + 1);
+  }
+  const lines = scanned
+    .replace(/\r\n?/g, "\n")
+    .replace(ANSI_SEQUENCE, "")
+    .replace(CONTROL_CHARACTER, "")
+    .split("\n")
+    .map((line) => line.replace(/\s+$/, ""));
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  if (lines.length > maxLines) {
+    lines.splice(0, lines.length - maxLines);
+    truncated = true;
+  }
+  let body = lines.join("\n");
+  if (body.length > maxChars) {
+    body = body.slice(-maxChars);
+    truncated = true;
+  }
+  if (body.trim() === "") return NO_OUTPUT;
+  return truncated ? `...\n${body}` : body;
+}
+
+// A caller may ask for a shorter bound. A larger one is clamped to the fixed bound. A missing or
+// non-positive value uses the fixed bound, because pi.exec treats a non-positive timeout as none.
+function boundedTimeout(requested: number | undefined): number {
+  return requested !== undefined && Number.isFinite(requested) && requested > 0
+    ? Math.min(requested, COMPLETION_CHECK_TIMEOUT_MS)
+    : COMPLETION_CHECK_TIMEOUT_MS;
+}
+
+function classifyExecResult(raw: unknown, run: { aborted: boolean; timeoutMs: number; durationMs: number }): CheckOutcome {
+  const result = raw as Partial<CompletionExecResult> | null | undefined;
+  if (typeof result?.code !== "number") {
+    return outcome("unsupported", run.durationMs, { diagnostic: "the host's exec returned no exit code, so it does not match the documented exec contract" });
+  }
+  if (run.aborted) return outcome("aborted", run.durationMs);
+  const pid = typeof result.pid === "number" ? result.pid : null;
+  const signal = typeof result.signal === "string" ? result.signal : null;
+  if (result.killed === true) {
+    return outcome("timeout", run.durationMs, { signal, pid, diagnostic: `Timed out after ${Math.round(run.timeoutMs / 100) / 10} s.` });
+  }
+  if (result.code === 0) return outcome("passed", run.durationMs, { exitCode: 0, pid });
+  return outcome("failed", run.durationMs, {
+    exitCode: result.code >= 0 ? result.code : null,
+    signal,
+    pid,
+    diagnostic: diagnosticOf(typeof result.stdout === "string" ? result.stdout : "", typeof result.stderr === "string" ? result.stderr : ""),
+  });
+}
+
+function startFailure(error: unknown, command: string, durationMs: number): CheckOutcome {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  const errorCode = typeof code === "string" ? code : null;
+  const message = error instanceof Error ? error.message : String(error);
+  if (errorCode === "ENOENT") {
+    return outcome("error", durationMs, {
+      errorCode,
+      diagnostic: `Command not found: ${sanitizeDiagnostic(command, 1, 200)}. No shell is used, so give an executable path. On Windows, npm and npx are .cmd shims that a bare name does not find.`,
+    });
+  }
+  if (errorCode === "EINVAL") {
+    return outcome("unsupported", durationMs, {
+      errorCode,
+      diagnostic: "the command cannot start without a shell. Windows .cmd and .bat files need one, and this check never uses a shell, so run the interpreter itself",
+    });
+  }
+  return outcome("error", durationMs, { errorCode, diagnostic: sanitizeDiagnostic(message, 3, 400) });
+}
+
+function diagnosticOf(stdout: string, stderr: string): string {
+  const parts = [sanitizeDiagnostic(stdout, 6, 600), sanitizeDiagnostic(stderr, 6, 600)].filter((part) => part !== NO_OUTPUT);
+  return parts.length > 0 ? parts.join("\n") : NO_OUTPUT;
+}
+
+function outcome(status: CheckStatus, durationMs: number, fields: Partial<Omit<CheckOutcome, "status" | "durationMs">> = {}): CheckOutcome {
+  return { status, exitCode: null, signal: null, pid: null, errorCode: null, diagnostic: "", ...fields, durationMs };
+}
+
+function exitLabel(result: CheckOutcome): string {
+  if (result.exitCode !== null) return ` (exit ${result.exitCode})`;
+  return result.signal === null ? "" : ` (${result.signal})`;
+}
+
+function commandFromRecord(value: unknown): CompletionCommand {
+  const record = value as { command?: unknown; args?: unknown } | null | undefined;
+  if (typeof record?.command !== "string" || !Array.isArray(record.args)) {
+    throw new TypeError("A completion command is { command: string, args: string[] }.");
+  }
+  return commandFromArgv([record.command, ...record.args]);
+}
+
+function sessionIdOf(ctx: CompletionContext | undefined): string | undefined {
+  const manager = ctx?.sessionManager;
+  if (typeof manager?.getSessionId !== "function") return undefined;
+  const id = manager.getSessionId();
+  return typeof id === "string" && id.trim() !== "" ? id : undefined;
+}
+
+// The user request is identified by the timestamp of the newest user message in the active context.
+// Without one, no continuation is allowed, since the one-per-request budget could not be enforced.
+function requestKeyOf(messages: unknown): string | undefined {
+  if (!Array.isArray(messages)) return undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i] as { role?: unknown; timestamp?: unknown } | null | undefined;
+    if (message?.role === "user") return typeof message.timestamp === "number" ? String(message.timestamp) : undefined;
+  }
+  return undefined;
+}
+
+function unsupported(notice: Notice, reason: string): undefined {
+  notice("error", `Completion check is not supported here: ${reason}.`);
+  return undefined;
 }
 
 // ---- core.ts ----
-
 // OMP's own APIs, passed in by the plugin entry (index.ts) through static
 // imports that OMP maps to its live modules. Absent in tests and old hosts.
 type FreehandHost = PluginSettingsApi & {
   getAgentDir?: () => unknown;
   lookup?: Parameters<typeof readInterventionSettings>[1];
   findScopedSettings?: (cwd?: string) => unknown;
+  presetRoles?: (ctx: any, rules:readonly ModelRule[]) => readonly string[];
+  matchedRoles?: (ctx: any, roles: readonly string[]) => readonly string[];
+  routingInventory?: (ctx: any, rules:readonly ModelRule[]) => Promise<RoutingInventory>;
 };
 let liveAgentScope:string|null=null;
 let liveModelRules:string|null=null;
+// Process-global raw override texts (null = following saved settings). The
+// workspace reads these to show and reset the live process overrides.
+const liveOverrideRaw = ():{agents:string|null;models:string|null}=>({agents:liveAgentScope,models:liveModelRules});
+// All sessions in this OMP process write the same user plugin settings file.
+// Serialize the read-review-write/commit critical section so two managers cannot
+// interleave a stale read with a write. This is optimistic serialization, not a
+// native compare-and-swap: the post-review conflict re-read is the real guard.
+let settingsWriteChain:Promise<unknown>=Promise.resolve();
+function withSettingsWriteLock<T>(fn:()=>Promise<T>):Promise<T>{
+  const run=settingsWriteChain.then(fn,fn);
+  // Keep the chain alive regardless of outcome; callers handle their own errors.
+  settingsWriteChain=run.then(()=>undefined,()=>undefined);
+  return run;
+}
 function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettings?:(name:string,cwd:string)=>Promise<unknown>;writeSetting?:NativeSettingWriter;resolvePath?:typeof resolveProfilePath;nativeAdapter?:()=>NativeAdapter;host?:FreehandHost} = {}) {
   if(typeof pi?.on!=="function"||typeof pi?.registerCommand!=="function"||typeof pi?.registerTool!=="function"||typeof pi?.getActiveTools!=="function"||typeof pi?.setActiveTools!=="function"||!pi.zod)return;
   let registeredLoadMode:"essential"|"discoverable"="essential";
@@ -4532,9 +9227,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   const states = new Map<string, State>();
   const sessionAgents = new Map<string,{kind?:string;name?:string}>();
   // Sessions Freehand stays out of (stock preset), with the settings read at start.
-  const isolatedSessions = new Map<string,SettingsSnapshot|undefined>();
-  const isolatedPrompts = new Set<string>();
+  const isolatedSessions = new Map<string,{snapshot:SettingsSnapshot|undefined;target:PresetTarget;rebuild:boolean}>();
   const native = options.nativeAdapter?.() ?? createNativeAdapter();
+  const completionCheck=createCompletionCheck();
   let registered = false;
   const isMainAgent = (ctx:AgentContext|undefined) => ctx?.agent?.kind === "main";
   const get = (ctx: AgentContext | undefined) => {
@@ -4547,32 +9242,62 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     return states.get(id);
   };
   // Session-only preset chosen with /freehand preset; beats agent and model rules.
-  const sessionPresets = new Map<string,RulePreset>();
+  const sessionPresets = new Map<string,string>();
+  function customPresets(prefs?:NativePreferences) {
+    const parsed=parseCustomPresets(prefs?.customPresets??"");
+    return "error" in parsed?new Map():parsed;
+  }
   function agentScopeText(prefs?:NativePreferences):string {
     if(liveAgentScope) return liveAgentScope;
     const configured = prefs?.agents;
     return typeof configured === "string" ? configured : "main";
   }
-  function effectiveAgentScope(prefs?:NativePreferences):AgentScope {
-    const parsed = parseAgentScope(agentScopeText(prefs));
-    return "error" in parsed ? {main:true,all:false,names:[],presets:{}} : parsed;
+  function effectiveAgentScope(prefs?:NativePreferences,custom=customPresets(prefs)):AgentScope {
+    const parsed=parseAgentScope(agentScopeText(prefs),custom);
+    if(!("error" in parsed))return parsed;
+    // A process override can refer to a preset defined only in another project.
+    const saved=parseAgentScope(prefs?.agents??"main",custom);
+    return "error" in saved?{main:true,all:false,names:[],presets:{}}:saved;
   }
-  function effectiveModelRules(prefs?:NativePreferences):ModelRule[] {
-    const parsed = parseModelRules(liveModelRules ?? (typeof prefs?.models === "string" ? prefs.models : ""));
-    return "error" in parsed ? [] : parsed;
+  function effectiveModelRules(prefs?:NativePreferences,custom=customPresets(prefs)):ModelRule[] {
+    const parsed=parseModelRules(liveModelRules??prefs?.models??"",custom);
+    if(!("error" in parsed))return parsed;
+    const saved=parseModelRules(prefs?.models??"",custom);
+    return "error" in saved?[]:saved;
   }
   const agentScopeLabel = formatAgentScope;
   const modelRulesLabel = (rules:ModelRule[]) => rules.map(rule=>`${rule.pattern}=${rule.preset}`).join(",") || "none";
   // The preset this session should run with its current agent and model.
   function targetPreset(ctx:any,prefs?:NativePreferences):PresetTarget {
     const forced=sessionPresets.get(ctx?.sessionManager?.getSessionId?.());
-    if(forced) return {preset:forced,source:"session"};
-    return sessionPreset(effectiveAgentScope(prefs),effectiveModelRules(prefs),ctx?.agent,modelKey(ctx),prefs?.preset);
+    const custom=customPresets(prefs);
+    if(forced&&((RULE_PRESETS as readonly string[]).includes(forced)||custom.has(forced)))return {preset:forced,source:"session"};
+    // Model config beats role config when both match; the host lists matched roles agent-first.
+    const matchedRoles=options.host?.matchedRoles?.(ctx,configuredTargetIds(prefs??{},"role"))??[];
+    const exact=exactConfigTarget(prefs??{},modelKey(ctx),matchedRoles);
+    if(exact)return exact;
+    const rules=effectiveModelRules(prefs,custom);
+    const roles=rules.some(rule=>rule.pattern.startsWith("@"))?options.host?.presetRoles?.(ctx,rules):undefined;
+    const resolved=sessionPreset(effectiveAgentScope(prefs,custom),rules,ctx?.agent,modelKey(ctx),prefs?.preset,roles);
+    // Option A: an unassigned session with no saved feature settings runs pure stock OMP.
+    if(options.nativeSettings===true&&resolved.source==="global"&&resolved.preset==="inherit"&&!hasExplicitGlobalSettings(prefs??{}))return {preset:"stock",source:"global"};
+    return resolved;
+  }
+  function setActivePreset(s:State,target:PresetTarget) {
+    s.preset=target.preset;s.presetSource=target.source;s.presetRule=target.rule;
+    s.presetLabel=undefined;
+    // Exact configs store a snapshot, not a preset name. Match the settings badge
+    // once per routing change rather than parsing the preset library every turn.
+    if(target.rule&&(target.source==="model-config"||target.source==="role-config")){
+      const prefs=s.nativeSettings?.preferences??{};
+      const config=configForTarget(prefs,target);
+      s.presetLabel=describeTargetPreset(prefs,config,true);
+    }
   }
   // Native preferences with the session's resolved preset in place of the global one.
   function presetPreferences(s:State):NativePreferences {
     const prefs=s.nativeSettings?.preferences??{};
-    return s.preset&&s.preset!=="inherit"?{...prefs,preset:s.preset as NativePreferences["preset"]}:prefs;
+    return resolvedPresetPreferences(prefs,{preset:s.preset??"inherit",source:s.presetSource??"global",rule:s.presetRule});
   }
   const refreshStatus = (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) updateStatus(ctx,s,modelKey(ctx)); };
   const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s)); };
@@ -4580,7 +9305,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
   // Per-session runtime for the Freehand transcript file and meter. Not persisted:
   // adopted edits live in the branch journal; this only tracks the last written file.
-  type FileRuntime = {path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingReverts?:TranscriptJournalEntry[][]; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number};
+  type FileRuntime = {appliedToolEdits?:Map<string,string>;path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingTransaction?:{owner:string;id:string}; lastMeasurement?:ContextEditMeasurement&{transactionId?:string;source?:string;at?:number}; recoveryChecked?:boolean; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number};
   const runtimes = new WeakMap<State, FileRuntime>();
   const rt = (s: State): FileRuntime => { let r=runtimes.get(s); if(!r){r={};runtimes.set(s,r);} return r; };
   // Same cadence for tool-result meters and the post-final-reply delivery.
@@ -4715,20 +9440,79 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     return null;
   }
 
+  // OMP runs notes-backed context windows only while all four tools are active
+  // (agent-session EXPERIMENTAL_CONTEXT_REQUIRED_TOOLS). Read-only: Freehand never sets the flag.
+  const OMP_NOTES_TOOLS=["context_notes","new_context","read","grep"];
+  async function readOmpNotes(ctx:any):Promise<boolean|null> {
+    try {return await native.ompFlag?.(ctx,"compactionExperimentalContextManagement")??null;} catch {return null;}
+  }
+  async function refreshOmpNotes(s:State,ctx:any) {
+    const on=await readOmpNotes(ctx);
+    if(on===null||on===s.ompNotes)return;
+    const before=s.ompNotes;
+    s.ompNotes=on;
+    // Other built-in profiles already retain these tools. Custom is an exact list.
+    if(s.profile==="bash"&&OMP_NOTES_TOOLS.every(t=>s.original.includes(t))){
+      try {await apply(s,s.profile);} catch(e) {
+        s.ompNotes=before;
+        notifyUI(ctx,`Freehand: tool selection unchanged after OMP notes setting changed: ${String(e)}`,"warning");
+      }
+    }
+  }
+  // Edit timing owns when every context edit reaches the model. With cache-aware timing a
+  // new or changed freehand_context edit is held, like a transcript-file edit, until the
+  // cache is cold or the edit pays back its cache rebuild; immediate applies it at once.
+  function timedToolEdits(s:State,ctx:any,messages:any[],branch:readonly any[],edits:Map<string,string>):Map<string,string> {
+    const r=rt(s);
+    const previous=r.appliedToolEdits;
+    const commit=(out:Map<string,string>)=>{r.appliedToolEdits=out;return out;};
+    if(s.editTiming!=="cache-aware")return commit(edits);
+    const pending=[...edits].filter(([id,text])=>s.layout?.positions.has(id)&&!s.ambiguousIds?.has(id)&&previous?.get(id)!==text);
+    if(!pending.length)return commit(edits);
+    const heldIds=new Set(pending.map(([id])=>id));
+    const visible=new Map(edits);
+    for(const id of heldIds){
+      const last=previous?.get(id);
+      if(last===undefined)visible.delete(id);else visible.set(id,last);
+    }
+    let decision;
+    try {
+      const doc=buildTranscript(messages,branch,new Map([...visible].filter(([id])=>!ASSISTANT_ID.test(id))),emptyStructural(),"safe",{incremental:false});
+      decision=cacheEditDecision({doc,changes:{status:"changed",toolEdits:pending.map(([id,replacement])=>({id,replacement})),omitGroups:[],restoreGroups:[],notes:[],textEdits:[],assistantEdits:[],noteDrops:[],notesChanged:false} as any,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead});
+    } catch { return commit(edits); }
+    if(decision.apply)return commit(edits);
+    const calls=Number.isFinite(decision.breakEvenCalls)?Math.ceil(decision.breakEvenCalls):"∞";
+    r.status=`freehand_context edit held (cache-aware edit timing, ~${calls} calls to break even)`;
+    return commit(visible);
+  }
   async function apply(s: State, profile: Profile, requestedCustom?:string[]) {
     // Keep the full pre-filter native selection across all restricted profiles.
     // Never discover/activate tools that were absent from this baseline.
     const original = isRestricted(s.profile) ? s.original.slice() : pi.getActiveTools().filter(t=>t!==TOOL);
+    // Native + Lean also filters tools. Keep the OMP baseline's memory tools so
+    // restoring Native memory (or turning off Freehand) can bring them back.
+    if(s.profile==="context")for(const t of s.original)if(MEMORY_TOOLS.has(t)&&!original.includes(t))original.push(t);
     const custom=requestedCustom===undefined?s.customTools:validateCustomTools(requestedCustom);
     let native=original;
-    if(profile==="hybrid") native=original.filter(t=>KEEP.has(t)||(s.memoryMode==="native"&&MEMORY_TOOLS.has(t)));
-    if(profile==="bash") native=original.filter(t=>t==="bash"||t==="wait"||t==="yield");
+    // Each setting owns one thing. Memory exposure decides OMP's memory tools in every
+    // profile; OMP's notes-backed context windows keep the tools they need in every
+    // profile, so a tool profile never switches off an OMP compaction feature.
+    const memory=(t:string)=>MEMORY_TOOLS.has(t);
+    const keepNotes=s.ompNotes===true&&OMP_NOTES_TOOLS.every(t=>original.includes(t));
+    if(profile==="context"&&s.memoryMode==="lean") native=original.filter(t=>!memory(t));
+    if(profile==="hybrid") native=original.filter(t=>memory(t)?s.memoryMode==="native":KEEP.has(t));
+    if(profile==="bash"){
+      const checkpointPair=OMP_CHECKPOINT_TOOLS.every(t=>original.includes(t));
+      native=original.filter(t=>t==="bash"||OMP_COORDINATION_TOOLS.has(t)||
+        (checkpointPair&&OMP_CHECKPOINT_TOOLS.some(name=>name===t))||
+        (keepNotes&&OMP_NOTES_TOOLS.includes(t))||(memory(t)&&s.memoryMode==="native"));
+    }
     if((profile==="hybrid"||profile==="bash")&&!native.includes("bash")) throw new Error("Bash is unavailable; refusing restricted Bash-based mode.");
     if(profile==="custom") {
       if(!custom?.length) throw new Error("No custom toolset. Use /freehand tools custom <comma-separated exact tool names>.");
       const missing=custom.filter(t=>!original.includes(t));
       if(missing.length) throw new Error(`Tools not in the native baseline: ${missing.join(", ")}. Selection unchanged.`);
-      native=original.filter(t=>custom.includes(t)||t==="wait"||t==="yield");
+      native=original.filter(t=>(custom.includes(t)&&(!memory(t)||s.memoryMode==="native"))||t==="wait"||t==="yield");
     }
     // contextAccess=file: the transcript file is the only context surface, as in FreeHand.
     const desired=profile === "off" || s.contextAccess === "file" ? native : [...native, TOOL];
@@ -4769,7 +9553,8 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   // Read-only discovery of the documented prerequisites for native notes-backed
   // rollover. The native host owns effective settings, safety and scheduling.
   function nativeContextStatus(s:State,ctx:any) {
-    const required=["context_notes","new_context","read","grep"];
+    const required=OMP_NOTES_TOOLS;
+    const configured=s.ompNotes??null;
     let active:string[];
     try {const tools=pi.getActiveTools();if(!Array.isArray(tools))throw new Error("selection unavailable");active=tools;} catch {
       return {status:"selection-unknown",required,selected:null,missing:null,authorizedInactive:null,note:"Native context settings and availability are unknown. No compaction or settings change performed."};
@@ -4777,8 +9562,8 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const selected=required.filter(t=>active.includes(t)), missing=required.filter(t=>!active.includes(t));
     let authorizedInactive:string[]|null=null;
     try {const d=dynamicStatus(s,ctx);if(d.registryAvailable)authorizedInactive=missing.filter(t=>d.available.includes(t));} catch { /* no authorization inferred */ }
-    return {status:missing.length?"prerequisites-not-selected":"prerequisites-selected",required,selected,missing,authorizedInactive,
-      effectivePolicy:"not-inspected",note:"OMP v19.4.9 requires all four effective tools and native Notes-backed context windows setting for rollover. Selection is not proof of effective exposure or settings. If available and appropriate, use native context_notes then new_context directly; native read/grep can recover history://current/full. No need to compact routinely. Ask the user to use native settings if capability is absent; only existing exact dynamic grants can enable hidden tools. No settings writes, compaction, veto, or retry performed by Freehand."};
+    return {status:missing.length?"prerequisites-not-selected":"prerequisites-selected",configured,required,selected,missing,authorizedInactive,
+      note:"OMP needs Notes-backed context windows enabled and all four tools. Freehand preserves the tools in built-in profiles if OMP enabled them. A custom tool list must include them explicitly. Existing OMP notes stay in model context, not in the editable transcript. OMP owns rollover and history recovery."};
   }
   async function revokeDynamic(s:State) {
     const g=s.dynamicGrant;
@@ -4826,16 +9611,23 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         ...dynamicStatus(s,ctx),next:"Use native tool inventory/commands if exposed by the host on subsequent requests. No direct execution by Freehand."};
     } finally {s.dynamicBusy=false;}
   }
+  function ompSessionTools(names:readonly string[]) {
+    const selected=new Set(names);
+    return {coordination:[...OMP_COORDINATION_TOOLS].filter(t=>selected.has(t)),
+      investigation:OMP_CHECKPOINT_TOOLS.filter(t=>selected.has(t)),
+      context:["context_notes","new_context"].filter(t=>selected.has(t))};
+  }
   function toolStatus(s:State) {
-    return {profile:s.profile,baseline:s.original,active:pi.getActiveTools(),customTools:s.customTools??null,
-      scope:"Direct tool exposure for the active agent only. Bash mode keeps Bash, wait, yield and freehand_context; custom mode keeps its exact native tools plus wait, yield and freehand_context. Native mounted commands, host-injected tools and permissions are unchanged. Memory mode adds tools only in hybrid; explicitly include memory tools in custom."};
+    const active=pi.getActiveTools();
+    return {profile:s.profile,baseline:s.original,active,customTools:s.customTools??null,ompSessionTools:ompSessionTools(active),
+      scope:"Bash replaces ordinary file tools, not live OMP session capabilities. Custom keeps an explicit native tool list. The host still controls permissions and direct versus discoverable exposure."};
   }
 
   function memoryStatus(s: State) {
     return {mode:s.memoryMode, profile:s.profile,
       baseline:s.original.filter(t=>MEMORY_TOOLS.has(t)),
       active:pi.getActiveTools().filter(t=>MEMORY_TOOLS.has(t)),
-      scope:"Active-agent top-level tool selection only; applies to hybrid. Native mounted commands are separate; direct memory tools must be included in custom mode. No backend, retention, scoping or permission settings are changed."};
+      scope:"Active-agent top-level tool selection only; applies to native, hybrid and bash tool access; custom lists only retain explicitly selected memory tools. Native mounted commands are separate. No backend, retention, scoping or permission settings are changed."};
   }
 
   function effortStatus(s:State,ctx:any) {
@@ -5011,7 +9803,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
             await pi.appendEntry(BATCH_ENTRY, { edits: ids.map(id => ({ id, replacement: markerFor(id) } satisfies Edit)) });
             const set = s.editedIds ??= new Set();
             for (const id of ids) set.add(id);
-            return reply(`Dropped ${ids.length} tool results in one reversible batch: ${ids.join(", ")}.`);
+            return reply(`Dropped ${ids.length} tool results in one reversible batch: ${ids.join(", ")}.${s.editTiming==="cache-aware"?" Edit timing is cache-aware, so the drop reaches the model once the cache is cold or it pays back its cache rebuild; the meter reports a held edit.":""}`);
           } finally { s.transcriptBusy = false; }
         }
         const id = params.id;
@@ -5067,7 +9859,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
           if(s.transcript)discardTranscript(s);
           await pi.appendEntry(ENTRY,{id,replacement} satisfies Edit);
           (s.editedIds ??= new Set()).add(id);
-          return reply("Saved for subsequent requests; raw history and tool pairing preserved.");
+          return reply(s.editTiming==="cache-aware"?"Saved; raw history and tool pairing preserved. Edit timing is cache-aware, so it reaches the model once the cache is cold or the edit pays back its cache rebuild; the meter reports a held edit.":"Saved for subsequent requests; raw history and tool pairing preserved.");
         } finally {s.transcriptBusy=false;}
       },
     });
@@ -5088,33 +9880,38 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const legacy=saved?.onlyModel?scopedRows(saved).find(row=>row.onlyModel===modelKey(ctx)):saved;
     // A model rule or session preset names this model explicitly, so a missing
     // legacy model binding does not turn it off.
-    const explicit=s.presetSource==="model"||s.presetSource==="session";
-    const selected=mergePreferences<SavedProfile>(legacy,!!saved?.onlyModel&&!legacy&&!explicit,presetPreferences(s));
+    const explicit=s.presetSource==="model"||s.presetSource==="session"||s.presetSource==="role-config"||s.presetSource==="model-config";
+    const pref=presetPreferences(s);
+    const selected=mergePreferences<SavedProfile>(legacy,!!saved?.onlyModel&&!legacy&&!explicit,pref);
     // Discard a transient export before changing its owning profile. Historical edits
     // remain in the branch journal; off mode does not apply those edits.
     discardTranscript(s);
     s.active=[];s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined;s.cleanupOpportunityOpen=false;s.catalog=[];s.promptReport=undefined;s.lastFooter=undefined;
     s.promptCache=undefined;
-    const pref=presetPreferences(s);
-    if(pref.contextEditing==="paused"||pref.contextEditing==="enabled")s.editsPaused=pref.contextEditing==="paused";
+    if(s.presetSource==="role-config"||s.presetSource==="model-config"||pref.contextEditing==="paused"||pref.contextEditing==="enabled")s.editsPaused=pref.contextEditing==="paused";
     s.uiPrefs=effectiveUi(pref);
-    s.memoryMode=selected?.memoryMode??"lean";s.promptMode=selected?.promptMode??"normal";
+    s.memoryMode=selected?.memoryMode??"native";s.promptMode=selected?.promptMode??"normal";
     s.skillMode=selected?.skillMode??"full";s.autoTelemetry=selected?.autoTelemetry??false;
     if(s.uiPrefs.uiTelemetry)s.autoTelemetry=false;
     applyMode(s,resolveModeSettings(pref,selected));
     // Apply session-only native overrides before the profile's setActiveTools
     // triggers a base-prompt rebuild, so skill/compaction policy is in force.
-    const targetProfile=selected?.profile??(saved?.onlyModel?"off":"context");
+    const requestedProfile=selected?.profile??(saved?.onlyModel?"off":"context");
+    const scoped=s.presetSource==="role-config"||s.presetSource==="model-config";
+    const noBash=scoped&&(requestedProfile==="hybrid"||requestedProfile==="bash")&&!(isRestricted(s.profile)?s.original:pi.getActiveTools()).includes("bash");
+    const targetProfile=noBash?"context":requestedProfile;
+    if(noBash)notifyUI(ctx,"Freehand: this agent has no Bash. Tool access uses its OMP selection; the rest of its configuration still applies.","info");
     await syncNative(s,ctx,targetProfile);
     // A meter defaults to every turn (FreeHand) unless an interval was set explicitly.
     if(s.meter&&typeof pref.telemetryInterval!=="number")s.uiPrefs={...s.uiPrefs,telemetryInterval:1};
     s.effortGrant=undefined;s.customTools=selected?.customTools;
     const g=selected?.effortGrant;
     if(selected?.profile!=="off" && g && g.modelKey===modelKey(ctx) && isEffort(pi.getThinkingLevel()) && effortChoices(ctx).some(e=>EFFORTS.indexOf(e)<=EFFORTS.indexOf(g.ceiling))) s.effortGrant=g;
+    s.ompNotes=(await readOmpNotes(ctx))??undefined;
     try {await apply(s,targetProfile);}
     catch(e) {
       const fallback=saved?.onlyModel?"off":"context";
-      s.memoryMode="lean";s.promptMode="normal";s.skillMode="full";s.autoTelemetry=false;s.effortGrant=undefined;s.customTools=undefined;
+      s.memoryMode="native";s.promptMode="normal";s.skillMode="full";s.autoTelemetry=false;s.effortGrant=undefined;s.customTools=undefined;
       notifyUI(ctx,`Saved profile could not be applied; falling back to ${saved?.onlyModel?"off":"context-only"}: ${String(e)}`,"warning");
       await syncNative(s,ctx,fallback);
       await apply(s,fallback);
@@ -5123,14 +9920,12 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   }
   // Freehand stays out of a stock session: no state or hooks, and leaked
   // ancestor overrides restored to their baselines for this session.
-  async function isolateSession(ctx:any,id:string,snapshot:SettingsSnapshot|undefined) {
-    const known=isolatedSessions.has(id);
-    isolatedSessions.set(id,snapshot);
-    isolatedKeys.set(id,isolationKey(ctx));
-    if(known)return;
-    let isolation:{restored:string[];promptAffected:boolean}={restored:[],promptAffected:false};
-    try { isolation=await native.isolate(ctx); } catch { /* fail closed: no state or hooks */ }
-    if(isolation.promptAffected) isolatedPrompts.add(id); else isolatedPrompts.delete(id);
+  async function isolateSession(ctx:any,id:string,snapshot:SettingsSnapshot|undefined,target:PresetTarget) {
+    const known=isolatedSessions.get(id);
+    if(known){known.snapshot=snapshot;known.target=target;return;}
+    const stock={snapshot,target,rebuild:false};
+    isolatedSessions.set(id,stock);
+    try { stock.rebuild=(await native.isolate(ctx)).promptAffected; } catch { /* fail closed: no state or hooks */ }
   }
   async function activateSession(ctx:any,id:string,s:State):Promise<boolean> {
     const agent=ctx.agent;
@@ -5143,11 +9938,12 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     try {saved=readProfile(profileLocation.path);} catch(e) {if(isMainAgent(ctx))notifyUI(ctx,`Freehand profile ignored: ${String(e)}`,"warning");}
     s.savedScope=saved?.onlyModel?saved:undefined;
     await restoreProfile(s,ctx,saved);
+    reviewRecoveredTransaction(s,ctx);
     return true;
   }
   function newState():State {
     const original = pi.getActiveTools().filter(t => t !== TOOL);
-    return {memoryMode:"lean",promptMode:"normal",skillMode:"full",catalog:[],profile:"off", original, active:[], started:Date.now(), samples:[], observedTurns:0, autoTelemetry:false, telemetryPrepared:0};
+    return {memoryMode:"native",promptMode:"normal",skillMode:"full",catalog:[],profile:"off", original, active:[], started:Date.now(), samples:[], observedTurns:0, autoTelemetry:false, telemetryPrepared:0};
   }
   pi.on("session_start", async (_event,ctx) => {
     const agent = ctx?.agent;
@@ -5158,14 +9954,18 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     s.nativeSettings=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
     s.uiPrefs=effectiveUi(s.nativeSettings.preferences);
     const target=targetPreset(ctx,s.nativeSettings.preferences);
-    if(target.preset==="stock")return isolateSession(ctx,id,s.nativeSettings);
-    s.preset=target.preset;s.presetSource=target.source;
+    if(target.preset==="stock")return isolateSession(ctx,id,s.nativeSettings,target);
+    setActivePreset(s,target);
     if(isMainAgent(ctx)&&s.nativeSettings.ignored.length)notifyUI(ctx,`Freehand: invalid native preferences ignored (${s.nativeSettings.ignored.join(", ")}); /freehand doctor`,"warning");
     if(isMainAgent(ctx)&&options.nativeSettings&&s.nativeSettings.status!=="native")notifyUI(ctx,"Freehand: native plugin settings unavailable; using scoped legacy preferences. /freehand doctor", "warning");
     if(!await activateSession(ctx,id,s))return;
     refreshStatus(ctx,s);
-    if(isMainAgent(ctx)&&!s.uiPrefs?.quietStartup)notifyUI(ctx,`Freehand v40: ${s.profile}; effort=${s.effortGrant?.ceiling??"off"}. /freehand`,"info");
+    if(isMainAgent(ctx)&&!s.uiPrefs?.quietStartup)notifyUI(ctx,`Freehand ${VERSION}: ${s.profile}; effort=${s.effortGrant?.ceiling??"off"}. /freehand`,"info");
   });
+  function removeTemporaryTranscript(s:State) {
+    const r=runtimes.get(s);
+    if(r?.path&&r.pathKind==="temp"){try{const dir=dirname(r.path);if(basename(dirname(dir))==="omp-freehand")rmSync(dir,{recursive:true,force:true});else unlinkSync(r.path);}catch{/* best effort: temp cleanup */}}
+  }
   // Re-resolve the session's preset when its model, the agent/model rules, or
   // a session preset changed. Returns true when the base prompt must be rebuilt.
   async function retarget(ctx:any,force=false,quiet=false):Promise<boolean> {
@@ -5173,35 +9973,36 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     if(!id)return false;
     const s=get(ctx);
     if(!s){
-      if(!isolatedSessions.has(id))return false;
-      const snapshot=isolatedSessions.get(id);
-      if(!force&&isolatedKeys.get(id)===isolationKey(ctx))return false;
-      isolatedKeys.set(id,isolationKey(ctx));
+      const stock=isolatedSessions.get(id);
+      if(!stock)return false;
+      const {snapshot}=stock;
       const target=targetPreset(ctx,snapshot?.preferences),preset=target.preset;
-      if(preset==="stock")return false;
+      if(preset==="stock"){stock.target=target;return false;}
       // Stock → Freehand: drop the isolation records, then start as a fresh session.
       try { await native.clear(ctx); } catch { /* overrides die with the session */ }
-      isolatedSessions.delete(id);isolatedPrompts.delete(id);
+      isolatedSessions.delete(id);
       const next=newState();
-      next.nativeSettings=snapshot;next.uiPrefs=effectiveUi(snapshot?.preferences??{});next.preset=preset;next.presetSource=target.source;
-      if(!await activateSession(ctx,id,next)){await isolateSession(ctx,id,snapshot);return false;}
+      next.nativeSettings=snapshot;next.uiPrefs=effectiveUi(snapshot?.preferences??{});setActivePreset(next,target);
+      if(!await activateSession(ctx,id,next)){await isolateSession(ctx,id,snapshot,target);return false;}
       if(!quiet)notifyUI(ctx,`Freehand: preset ${preset} (${target.source}) for ${modelKey(ctx)??"this model"}.`,"info");
       return true;
     }
     const target=targetPreset(ctx,s.nativeSettings?.preferences),preset=target.preset;
-    if(!force&&preset===s.preset&&target.source===s.presetSource)return false;
+    const exact=target.source==="role-config"||target.source==="model-config";
+    if(!force&&preset===s.preset&&target.source===s.presetSource&&(!exact||target.rule===s.presetRule)){s.presetRule=target.rule;return false;}
     if(preset==="stock"){
       // Freehand → stock: restore the native tool selection and every override.
       try{discardTranscript(s);}catch{/* temporary transcript cleanup is best effort */}
-      try{await apply(s,"off");}catch{/* keep going: overrides still clear */}
+      await apply(s,"off");
       await clearNative(s,ctx);
+      removeTemporaryTranscript(s);
       resetUI(ctx,s);
       states.delete(id);sessionAgents.delete(id);runtimes.delete(s);
-      await isolateSession(ctx,id,s.nativeSettings);
+      await isolateSession(ctx,id,s.nativeSettings,target);
       if(!quiet)notifyUI(ctx,`Freehand: stock OMP (${target.source}) for ${modelKey(ctx)??"this model"}.`,"info");
       return true;
     }
-    s.preset=preset;s.presetSource=target.source;
+    setActivePreset(s,target);
     let saved:SavedProfile|null=null;
     try {saved=readProfile(s.profileLocation?.path??null);} catch { /* keep the model scope only */ }
     s.savedScope=saved?.onlyModel?saved:undefined;
@@ -5209,10 +10010,6 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     if(!quiet)notifyUI(ctx,`Freehand: preset ${preset} (${target.source}) for ${modelKey(ctx)??"this model"}: ${s.profile}.`,"info");
     return true;
   }
-  // /freehand agents, models and preset bump the epoch so stock sessions re-resolve.
-  let rulesEpoch=0;
-  const isolatedKeys=new Map<string,string>();
-  const isolationKey=(ctx:any)=>`${modelKey(ctx)??""}|${rulesEpoch}`;
   // Sessions whose next prompt must be rebuilt after a command switched presets.
   const rebuildNext=new Set<string>();
   // Force one base-prompt rebuild so the prompt matches the current overrides.
@@ -5250,10 +10047,10 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   // compaction=last-resort is enforced by session-only native overrides
   // (compaction.thresholdPercent and compaction.idleEnabled) in syncNative().
   // There is no pre-compact veto and no auto-compaction reason correlation.
-  pi.on("session_clear", (_event,ctx) => clearTransient(ctx));
-  pi.on("session_switch", (_event,ctx) => clearTransient(ctx));
-  pi.on("session_branch", (_event,ctx) => clearTransient(ctx));
-  pi.on("session_tree", (_event,ctx) => clearTransient(ctx));
+  pi.on("session_clear", (_event,ctx) => {completionCheck.clear(ctx);clearTransient(ctx);});
+  pi.on("session_switch", (_event,ctx) => {completionCheck.clear(ctx);clearTransient(ctx);});
+  pi.on("session_branch", (_event,ctx) => {completionCheck.clear(ctx);clearTransient(ctx);});
+  pi.on("session_tree", (_event,ctx) => {completionCheck.clear(ctx);clearTransient(ctx);});
   // Observe successful compaction. The only pre-compact hook is the opt-in
   // compaction=last-resort deferral above; no nested compaction from a tool.
   pi.on("session_compact", (_event,ctx) => {
@@ -5270,9 +10067,10 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   pi.on("session_shutdown", async (_event,ctx) => {
     const id=ctx.sessionManager.getSessionId();
     const s=get(ctx);
+    completionCheck.clear(ctx);
     if(!s) {
       if(isolatedSessions.delete(id)) {
-        isolatedPrompts.delete(id);isolatedKeys.delete(id);sessionPresets.delete(id);
+        sessionPresets.delete(id);rebuildNext.delete(id);
         try { await native.clear(ctx); } catch { /* overrides die with the session */ }
       }
       return;
@@ -5280,18 +10078,357 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     // Restore every session-only native override this session applied.
     await clearNative(s,ctx);
     try {discardTranscript(s);} catch { /* unexpected filesystem failure may leave a temporary file */ }
-    const r=runtimes.get(s);
-    // Only the old %TEMP%/omp-freehand fallback is plugin-owned and removable.
-    // A native artifacts transcript persists across resume like other OMP artifacts.
-    if(r?.path&&r.pathKind==="temp"){try{const dir=dirname(r.path);if(basename(dirname(dir))==="omp-freehand")rmSync(dir,{recursive:true,force:true});else unlinkSync(r.path);}catch{/* best effort: temp cleanup */}}
+    // Native artifacts persist across resume.
+    removeTemporaryTranscript(s);
     resetUI(ctx,s);
     states.delete(id);
     sessionAgents.delete(id);
     isolatedSessions.delete(id);
-    isolatedPrompts.delete(id);isolatedKeys.delete(id);sessionPresets.delete(id);
+    sessionPresets.delete(id);rebuildNext.delete(id);
   });
+  // The user enables this per session; the check is the only model-facing
+  // effect, and only after an explicit confirmation of the exact argv.
+  pi.on("session_stop", async (event,ctx) => completionCheck.onStop(event as any,ctx as any,typeof (pi as any).exec==="function"?(pi as any).exec:undefined as any));
   function fileStat(path:string):{size:number;mtimeMs:number}|null {
     try {const stat=lstatSync(path);return stat.isFile()&&!stat.isSymbolicLink()?{size:stat.size,mtimeMs:stat.mtimeMs}:null;} catch {return null;}
+  }
+  // ---- Freehand transcript transactions, measurements, and recovery -------
+  // One native session owns every transaction. A transaction is one branch
+  // entry carrying both the forward overlay and its exact inverse.
+  function transactionOwner(ctx:any):string|undefined {
+    const id=ctx?.sessionManager?.getSessionId?.();
+    return typeof id==="string"&&id.length? id : undefined;
+  }
+  function branchMessages(branch:readonly any[]):any[] {
+    return branch.filter((entry:any)=>entry?.type==="message").map((entry:any)=>entry.message);
+  }
+  // The same raw messages feed every visible projection. Never project from an
+  // already-projected array: before and after must differ only by the overlay.
+  function rawMessagesFor(s:State,ctx:HookCtx):any[] {
+    const r=rt(s);
+    if(Array.isArray(r.raw))return r.raw.slice();
+    if(Array.isArray(r.written))return r.written.slice();
+    return branchMessages(ctx.sessionManager.getBranch());
+  }
+  // One tool-result overlay helper for the context hook and for measurements.
+  function applyToolOverlay(input:any[],edits:Map<string,string>,ambiguous?:ReadonlySet<string>):any[] {
+    if(!edits.size)return input;
+    return input.map(m=>{
+      if(!isResult(m)||ASSISTANT_ID.test(m.toolCallId)||!textOnly(m)||!edits.has(m.toolCallId)||ambiguous?.has(m.toolCallId))return m;
+      return {...m,content:[{type:"text" as const,text:edits.get(m.toolCallId)!}]};
+    });
+  }
+  function projectVisible(raw:readonly any[],branch:readonly any[],edits:Map<string,string>,ambiguous?:ReadonlySet<string>):any[] {
+    return applyToolOverlay(applyStructural(raw.slice(),branch,readStructural(branch)),edits,ambiguous);
+  }
+  function measureTransaction(s:State,ctx:any,raw:readonly any[],beforeBranch:readonly any[],afterBranch:readonly any[],editsBefore:Map<string,string>,editsAfter:Map<string,string>,source:string,id?:string):ContextEditMeasurement&{transactionId?:string;source?:string;at?:number} {
+    const before=projectVisible(raw,beforeBranch,editsBefore,s.ambiguousIds);
+    const after=projectVisible(raw,afterBranch,editsAfter,s.ambiguousIds);
+    return {projection:measureContextEdit(before,after),beforeRequest:latestRecordedRequest(ctx),...(id?{transactionId:id}:{}),source,at:Date.now()};
+  }
+  // Stage one transaction, measure it against the same raw messages under the
+  // pre/post overlays, then append exactly one durable entry. Nothing is written
+  // before the measurement succeeds.
+  async function stageAndAppendTransaction(s:State,ctx:any,res:Pick<AdoptResult,"journal"|"revert">,raw:readonly any[],source:string):Promise<{id:string;measurement:ContextEditMeasurement&{transactionId?:string;source?:string;at?:number}}> {
+    const owner=transactionOwner(ctx);
+    if(!owner)throw new Error("Native session identity is unavailable; no transaction was recorded.");
+    const beforeBranch=ctx.sessionManager.getBranch();
+    const editsBefore=readEdits(beforeBranch);
+    const tx=stageTranscriptTransaction(owner,res);
+    const afterBranch=[...beforeBranch,{type:"custom",customType:tx.entry.entryType,data:tx.entry.payload}];
+    const measurement=measureTransaction(s,ctx,raw,beforeBranch,afterBranch,editsBefore,readEdits(afterBranch),source,tx.id);
+    await pi.appendEntry(tx.entry.entryType,tx.entry.payload);
+    const r=rt(s);
+    r.pendingTransaction={owner,id:tx.id};
+    r.lastMeasurement=measurement;
+    return {id:tx.id,measurement};
+  }
+  // Positive native evidence only: a later tool result or a successful assistant
+  // response. Settling is a status marker and never changes the visible overlay.
+  async function settleTransaction(s:State,ctx:any):Promise<boolean> {
+    const r=rt(s);
+    const pending=r.pendingTransaction;
+    if(!pending)return false;
+    const owner=transactionOwner(ctx);
+    if(owner!==pending.owner){r.pendingTransaction=undefined;return false;}
+    let recovery;
+    try {recovery=transcriptRecovery(ctx.sessionManager.getBranch(),pending.owner);} catch {return false;}
+    if(!recovery||recovery.id!==pending.id||recovery.status!=="pending"){r.pendingTransaction=undefined;return false;}
+    try {
+      const entry=settleTranscriptTransaction(pending.owner,pending.id);
+      await pi.appendEntry(entry.entryType,entry.payload);
+      r.pendingTransaction=undefined;
+      return true;
+    } catch(e) {
+      r.status=`transcript transaction settle failed: ${String(e)}`;
+      r.pendingTransaction=undefined;
+      return false;
+    }
+  }
+  // Only the one latest exact same-session pending transaction may be undone
+  // automatically. No Freehand retry follows a provider rejection.
+  async function rollbackLatestTransaction(s:State,ctx:any,reason:string):Promise<boolean> {
+    const r=rt(s);
+    const pending=r.pendingTransaction;
+    if(!pending)return false;
+    const owner=transactionOwner(ctx);
+    if(owner!==pending.owner){r.pendingTransaction=undefined;return false;}
+    let recovery;
+    try {recovery=transcriptRecovery(ctx.sessionManager.getBranch(),pending.owner);} catch {return false;}
+    if(!recovery||recovery.id!==pending.id||recovery.status!=="pending"){r.pendingTransaction=undefined;return false;}
+    const entry=rollbackTranscriptTransaction(pending.owner,recovery);
+    if(!entry){r.pendingTransaction=undefined;r.status="transcript transaction rollback unavailable; review /freehand transcript rollback";return false;}
+    try {
+      await pi.appendEntry(entry.entryType,entry.payload);
+      r.pendingTransaction=undefined;r.deferred=false;
+      r.status=`transcript edit reverted: provider rejected the request (${reason})`;
+      return true;
+    } catch(e) {
+      r.status=`transcript edit revert failed: ${String(e)}`;
+      return false;
+    }
+  }
+  // afterRequest is set only once a later assistant response is actually
+  // recorded on the active branch. The before response is never substituted.
+  function refreshMeasurement(s:State,ctx:any) {
+    const measurement=rt(s).lastMeasurement;
+    if(!measurement||measurement.afterRequest)return;
+    const latest:RecordedRequest=latestRecordedRequest(ctx);
+    if(latest.status!=="recorded"||!latest.entryId)return;
+    const before=measurement.beforeRequest;
+    if(before?.status==="recorded"&&before.entryId!==null&&before.entryId===latest.entryId)return;
+    if(before?.status==="unavailable")return;
+    measurement.afterRequest=latest;
+  }
+  // Resume/start: read persisted transactions but never roll one back. Pending
+  // or review-only edits are reported for an explicit user decision.
+  function reviewRecoveredTransaction(s:State,ctx:any) {
+    const r=rt(s);
+    if(r.recoveryChecked)return;
+    r.recoveryChecked=true;
+    if(!isMainAgent(ctx))return;
+    const owner=transactionOwner(ctx);
+    if(!owner)return;
+    let recovery;
+    try {recovery=transcriptRecovery(ctx.sessionManager.getBranch(),owner);} catch {return;}
+    if(!recovery)return;
+    if(recovery.status==="pending")notifyUI(ctx,`Freehand: transcript transaction ${recovery.id} is persisted but unproven. No automatic rollback was performed. Review it with /freehand transcript rollback.`,"warning");
+    else if(recovery.status==="review-only")notifyUI(ctx,`Freehand: transcript transaction ${recovery.id} is review-only (${recovery.reason??"not reversible here"}). No automatic change was made; review the branch before using /freehand transcript rollback.`,"warning");
+  }
+  // ---- User-invoked commands ----------------------------------------------
+  function transcriptCommandGuard(s:State,ctx:any,needsEditor:boolean):string|undefined {
+    if(s.profile==="off")return "Freehand is off for this session; transcript editing is unavailable.";
+    if(s.transcriptBusy)return "A transcript operation is already in progress; nothing changed.";
+    if(s.editsPaused)return "Context edits are paused. Run /freehand edits resume before editing the transcript.";
+    if(needsEditor&&typeof ctx.ui?.editor!=="function")return "This host has no transcript editor (ctx.ui.editor). Use native OMP editing or freehand_context transcript_export/transcript_apply instead.";
+    return undefined;
+  }
+  // Prefill and validate against the current document. A file-based session is
+  // refreshed first; tool-only sessions still get an in-memory document.
+  async function editableTranscriptDoc(s:State,ctx:any):Promise<{doc:TranscriptDoc;raw:any[];file:boolean}> {
+    const r=rt(s);
+    const branch=ctx.sessionManager.getBranch();
+    const raw=rawMessagesFor(s,ctx);
+    if((s.contextAccess??"tool")!=="tool"){
+      if(r.deferred)throw new Error("a cache-aware transcript edit is deferred; apply it before editing the transcript");
+      await writeTranscript(s,ctx,raw);
+      if(!r.path||!r.lastDoc)throw new Error("the transcript file is unavailable in this session");
+      return {doc:r.lastDoc,raw,file:true};
+    }
+    return {doc:buildTranscript(raw,branch,readEdits(branch),readStructural(branch),s.transcriptScope??"safe",{cache:r.buildCache}),raw,file:false};
+  }
+  function transcriptFileStillCurrent(r:FileRuntime):boolean {
+    if(!r.path||!r.writtenStat)return true;
+    const stat=fileStat(r.path);
+    return !!stat&&stat.size===r.writtenStat.size&&Math.abs(stat.mtimeMs-r.writtenStat.mtimeMs)<1;
+  }
+  function transcriptChangeSummary(res:AdoptResult):string {
+    const changes=res.changes;
+    if(!changes)return `${res.journal.length} journal record(s)`;
+    const parts:string[]=[];
+    if(changes.toolEdits.length)parts.push(`${changes.toolEdits.length} tool result(s)`);
+    if(changes.omitGroups.length)parts.push(`omit ${changes.omitGroups.length} group(s)`);
+    if(changes.restoreGroups.length)parts.push(`restore ${changes.restoreGroups.length} group(s)`);
+    if(changes.notesChanged)parts.push(`${changes.notes?.length??0} note(s)`);
+    if(changes.textEdits?.length)parts.push(`${changes.textEdits.length} text edit(s)`);
+    return parts.join(", ")||"one overlay change";
+  }
+  async function applyTranscriptCommand(s:State,ctx:any,res:AdoptResult,raw:any[],file:boolean,label:string):Promise<void> {
+    const {id}=await stageAndAppendTransaction(s,ctx,res,raw,"user");
+    let warning="";
+    if(file){
+      try {await writeTranscript(s,ctx,raw);}
+      catch(e) {warning=` The transcript file could not be rewritten: ${String(e)}.`;}
+    }
+    notifyUI(ctx,`${label} applied as one reversible transaction (${id}).${warning}`,"info");
+  }
+  async function transcriptEditCommand(s:State,ctx:any):Promise<unknown> {
+    const guard=transcriptCommandGuard(s,ctx,true);
+    if(guard)return notifyUI(ctx,guard,"warning");
+    const r=rt(s);
+    let prepared;
+    try {prepared=await editableTranscriptDoc(s,ctx);}
+    catch(e) {return notifyUI(ctx,`Transcript edit unavailable: ${String(e)}`,"warning");}
+    const prefill=JSON.stringify(prepared.doc,null,2);
+    let text;
+    try {text=await ctx.ui.editor("Freehand transcript (JSON)",prefill);}
+    catch(e) {return notifyUI(ctx,`Transcript editor failed: ${String(e)}. Nothing changed.`,"warning");}
+    if(text===undefined||text===null)return notifyUI(ctx,"Transcript edit cancelled; no changes.","info");
+    if(text===prefill)return notifyUI(ctx,"Transcript unchanged; no transaction recorded.","info");
+    if(!transcriptFileStillCurrent(r))return notifyUI(ctx,"The transcript file changed while the editor was open; nothing was applied. Re-run /freehand transcript edit.","warning");
+    const branch=ctx.sessionManager.getBranch();
+    let res:AdoptResult;
+    try {res=prepareTranscriptEdit({text:String(text),lastDoc:prepared.doc,scope:s.transcriptScope??"safe",branch,edits:readEdits(branch)});}
+    catch(e) {return notifyUI(ctx,`Transcript edit rejected: ${String(e)}. Nothing changed.`,"warning");}
+    if(res.status!=="changed")return notifyUI(ctx,`Transcript edit ${res.status}${res.reason?`: ${res.reason}`:""}. Nothing recorded.`,res.status==="rejected"?"warning":"info");
+    if(!await confirmUI(ctx,"Apply transcript edit",`${transcriptChangeSummary(res)}.\n\nApply this as one reversible transaction for subsequent requests? Original history stays unchanged.`))return notifyUI(ctx,"Transcript edit cancelled; no changes.","info");
+    try {await applyTranscriptCommand(s,ctx,res,prepared.raw,prepared.file,"Transcript edit");}
+    catch(e) {return notifyUI(ctx,`Transcript edit rejected: ${String(e)}. Nothing changed.`,"warning");}
+  }
+  function transcriptGroupChoices(doc:TranscriptDoc):{id:string;label:string}[] {
+    const groups=new Map<string,{entries:number;chars:number}>();
+    for(const entry of doc.entries){
+      if(entry.role==="note")continue;
+      const group=groups.get(entry.group)??{entries:0,chars:0};
+      group.entries++;
+      group.chars+=(entry.text??"").length;
+      groups.set(entry.group,group);
+    }
+    return [...groups].map(([id,group])=>({id,label:`${id} — ${group.entries} entry(s), ${group.chars} chars`}));
+  }
+  async function pickTranscriptGroup(ctx:any,title:string,choices:{id:string;label:string}[]):Promise<string|undefined> {
+    if(uiAvailable(ctx)&&typeof ctx.ui.select==="function"){
+      const picked=await choose(ctx,title,choices.map(choice=>choice.label));
+      return choices.find(choice=>choice.label===picked)?.id;
+    }
+    if(typeof ctx.ui?.input!=="function")return undefined;
+    const typed=await ctx.ui.input(title,"Exact group ID");
+    const id=typeof typed==="string"?typed.trim():"";
+    if(!id)return undefined;
+    if(choices.length&&!choices.some(choice=>choice.id===id)){
+      notifyUI(ctx,`${id} is not one of the listed group IDs. Nothing changed.`,"warning");
+      return undefined;
+    }
+    return id;
+  }
+  async function transcriptRangeSummary(ctx:any,first:string,last:string):Promise<string|undefined> {
+    const title=`Summary replacing ${first} … ${last}`;
+    if(typeof ctx.ui?.editor==="function"){
+      const text=await ctx.ui.editor(title,"");
+      return typeof text==="string"&&text.trim()?text.trim():undefined;
+    }
+    if(typeof ctx.ui?.input==="function"){
+      const text=await ctx.ui.input(title,"A shorter faithful summary");
+      return typeof text==="string"&&text.trim()?text.trim():undefined;
+    }
+    return undefined;
+  }
+  async function transcriptRangeCommand(s:State,ctx:any,argsText:string):Promise<unknown> {
+    const guard=transcriptCommandGuard(s,ctx,false);
+    if(guard)return notifyUI(ctx,guard,"warning");
+    if(typeof ctx.ui?.editor!=="function"&&typeof ctx.ui?.input!=="function")return notifyUI(ctx,"A transcript range needs an editor or text input for its summary; none is available in this host.","warning");
+    const args=argsText.trim();
+    let prepared;
+    try {prepared=await editableTranscriptDoc(s,ctx);}
+    catch(e) {return notifyUI(ctx,`Transcript range unavailable: ${String(e)}`,"warning");}
+    const branch=ctx.sessionManager.getBranch();
+    const choices=transcriptGroupChoices(prepared.doc);
+    let first:string|undefined,last:string|undefined;
+    if(args){
+      const parts=args.split(/\s+/);
+      if(parts.length!==2)return notifyUI(ctx,"Usage: /freehand transcript range <firstGroup> <lastGroup>. Exact group IDs only.","warning");
+      [first,last]=parts;
+      const known=new Set(choices.map(choice=>choice.id));
+      for(const id of [first,last]){
+        if(!known.has(id))return notifyUI(ctx,`Group ${id} is not an exact group ID in the current transcript. Nothing changed.`,"warning");
+      }
+    }else{
+      if(!choices.length)return notifyUI(ctx,"No active transcript groups are available. Run a normal request first, or supply two exact group IDs.","warning");
+      first=await pickTranscriptGroup(ctx,"First group to summarize",choices);
+      if(!first)return notifyUI(ctx,"Transcript range cancelled; no changes.","info");
+      last=await pickTranscriptGroup(ctx,"Last group to summarize",choices);
+      if(!last)return notifyUI(ctx,"Transcript range cancelled; no changes.","info");
+    }
+    const summary=await transcriptRangeSummary(ctx,first,last);
+    if(!summary)return notifyUI(ctx,"Transcript range cancelled; no summary was recorded.","info");
+    let res:AdoptResult;
+    try {res=prepareTranscriptRange({lastDoc:prepared.doc,scope:s.transcriptScope??"safe",branch,edits:readEdits(branch),firstGroup:first,lastGroup:last,summary});}
+    catch(e) {return notifyUI(ctx,`Transcript range rejected: ${String(e)}. Nothing changed.`,"warning");}
+    if(res.status!=="changed")return notifyUI(ctx,`Transcript range ${res.status}${res.reason?`: ${res.reason}`:""}. Nothing recorded.`,res.status==="rejected"?"warning":"info");
+    if(!await confirmUI(ctx,"Summarize transcript range",`Replace ${first} … ${last} with one reversible note?\n\n${summary}\n\n${transcriptChangeSummary(res)}. Original history stays unchanged.`))return notifyUI(ctx,"Transcript range cancelled; no changes.","info");
+    try {await applyTranscriptCommand(s,ctx,res,prepared.raw,prepared.file,`Transcript range ${first} … ${last}`);}
+    catch(e) {return notifyUI(ctx,`Transcript range rejected: ${String(e)}. Nothing changed.`,"warning");}
+  }
+  async function transcriptRollbackCommand(s:State,ctx:any):Promise<unknown> {
+    if(s.profile==="off")return notifyUI(ctx,"Freehand is off for this session; there is no transcript transaction to roll back.","warning");
+    if(s.transcriptBusy)return notifyUI(ctx,"A transcript operation is already in progress; nothing changed.","warning");
+    const owner=transactionOwner(ctx);
+    if(!owner)return notifyUI(ctx,"Native session identity is unavailable; no transaction can be rolled back.","warning");
+    let recovery;
+    try {recovery=transcriptRecovery(ctx.sessionManager.getBranch(),owner);}
+    catch(e) {return notifyUI(ctx,`Transcript recovery failed: ${String(e)}. Nothing changed.`,"warning");}
+    if(!recovery)return notifyUI(ctx,"No Freehand transcript transaction is on the active branch. Nothing changed.","info");
+    if(recovery.status==="review-only")return notifyUI(ctx,`Transaction ${recovery.id} is review-only (${recovery.reason??"not reversible here"}). No automatic rollback is offered; review the branch manually.`,"warning");
+    const preview=`Status: ${recovery.status}\nTransaction: ${recovery.id}\n\nRecorded inverse:\n${JSON.stringify(recovery.inverse,null,2)}`;
+    if(!await confirmUI(ctx,"Roll back transcript transaction",`${preview}\n\nAppend this exact inverse? Original history stays unchanged.`))return notifyUI(ctx,"Transcript rollback cancelled; no changes.","info");
+    const entry=rollbackTranscriptTransaction(owner,recovery);
+    if(!entry)return notifyUI(ctx,"That transaction is stale or was already rolled back in this process; nothing changed.","warning");
+    try {await pi.appendEntry(entry.entryType,entry.payload);}
+    catch(e) {return notifyUI(ctx,`Transcript rollback failed: ${String(e)}. Nothing changed.`,"warning");}
+    const r=rt(s);
+    if(r.pendingTransaction?.id===recovery.id)r.pendingTransaction=undefined;
+    r.deferred=false;
+    if((s.contextAccess??"tool")!=="tool"&&r.path){
+      try {await writeTranscript(s,ctx,rawMessagesFor(s,ctx));}
+      catch(e) {return notifyUI(ctx,`Transaction ${recovery.id} was rolled back, but the transcript file could not be rewritten: ${String(e)}.`,"warning");}
+    }
+    return notifyUI(ctx,`Transcript transaction ${recovery.id} rolled back exactly; the recorded inverse is now active.`,"info");
+  }
+  async function meterDetailsCommand(s:State|undefined,ctx:any):Promise<unknown> {
+    if(s)refreshMeasurement(s,ctx);
+    return notifyUI(ctx,JSON.stringify(await meterDetails(ctx,s?rt(s).lastMeasurement:undefined),null,2),"info");
+  }
+  async function completionCommand(ctx:any,rawArgs:string):Promise<unknown> {
+    if(!isMainAgent(ctx))return notifyUI(ctx,"The completion check is main-session only; nothing changed.","warning");
+    const rest=rawArgs.replace(/^completion\b/i,"").trim();
+    const lower=rest.toLowerCase();
+    if(!rest){
+      const command=completionCheck.get(ctx);
+      return notifyUI(ctx,JSON.stringify({enabled:!!command,command,sessionOnly:true,scope:"Main session only. Default off. Set with an explicit confirmation of the exact argv. Never saved to Freehand settings, profiles, prompts or model configuration."},null,2),"info");
+    }
+    if(lower==="off"){
+      completionCheck.clear(ctx);
+      return notifyUI(ctx,"Completion check off for this session; no validator will run on stop.","info");
+    }
+    if(lower==="set"||lower.startsWith("set ")){
+      if(lower==="set")return notifyUI(ctx,'Usage: /freehand completion set ["command","arg",…]. The value is a JSON array of strings.','warning');
+      let command;
+      try {command=parseCompletionCommand(rest.slice(4).trim());}
+      catch(e) {return notifyUI(ctx,`Completion check unchanged: ${String(e)}`,"warning");}
+      const argv=[command.command,...command.args];
+      if(!await confirmUI(ctx,"Enable completion check",`Enable this exact argv for this session only?\n\n${JSON.stringify(argv)}\n\nIt runs directly with no shell when the main agent stops. It is never saved and never enters Freehand's prompt or model configuration.`))return notifyUI(ctx,"Completion check unchanged; nothing was enabled.","info");
+      try {completionCheck.set(ctx,command);}
+      catch(e) {return notifyUI(ctx,`Completion check unchanged: ${String(e)}`,"warning");}
+      return notifyUI(ctx,`Completion check enabled for this session only: ${JSON.stringify(argv)}`,"info");
+    }
+    return notifyUI(ctx,"Usage: /freehand completion | completion set <JSON argv> | completion off","warning");
+  }
+  async function imageAttachCommand(ctx:any,rawArgs:string):Promise<unknown> {
+    let pathText=rawArgs.replace(/^image attach\b/i,"").trim();
+    if(!pathText){
+      if(typeof ctx.ui?.input!=="function")return notifyUI(ctx,"Image attach needs a path, and interactive input is unavailable. Use the native composer's image paste instead.","warning");
+      const typed=await ctx.ui.input("Image path","Path to the image file");
+      pathText=typeof typed==="string"?typed.trim():"";
+      if(!pathText)return notifyUI(ctx,"No image path was given; nothing attached.","info");
+    }
+    if(!await confirmUI(ctx,"Attach image through the native composer",`Paste this exact path into the OMP composer as an image attachment?\n\n${pathText}\n\nFreehand will not read the file, attach it as a model message, or change provider budgets.`))return notifyUI(ctx,"Image attach cancelled; nothing changed.","info");
+    if(ctx.ui?.supportsEditor!==true||typeof ctx.ui.pasteToEditor!=="function")return notifyUI(ctx,"This host does not expose the native composer paste API (ctx.ui.supportsEditor === true and ctx.ui.pasteToEditor). Use the native image paste/composer attachment instead; Freehand did not read or attach the file.","warning");
+    try {
+      await ctx.ui.pasteToEditor(pathText);
+      return notifyUI(ctx,`Image path pasted into the native OMP composer: ${pathText}. OMP owns loading, attachment and provider budgets.`,"info");
+    } catch(e) {
+      return notifyUI(ctx,`The native composer did not accept the image path: ${String(e)}. Freehand did not read the file.`,"warning");
+    }
   }
   // Resolve the transcript location once per session: the native local:// root
   // when the session has an artifacts dir, else the old temp fallback.
@@ -5332,8 +10469,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
             }
           }
           r.deferred=false;
-          for(const j of res.journal)await pi.appendEntry(j.entryType,j.payload);
-          if(res.revert?.length)(r.pendingReverts??=[]).push(res.revert);
+          await stageAndAppendTransaction(s,ctx,res,rawMessagesFor(s,ctx),"file");
           r.status=`transcript edit applied${note?`; ${note}`:""}`;
         }
         else {r.deferred=false;if(note)r.status=`transcript edit: ${note}`;}
@@ -5390,18 +10526,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const turnResults:unknown[]=Array.isArray(event.toolResults)?event.toolResults:[];
     const rejection=failed?.role==="assistant"&&failed.stopReason==="error"&&typeof failed.errorMessage==="string"?rejectionReason(failed.errorMessage):null;
     let reverted=false;
-    if(rejection&&fr.pendingReverts?.length){
-      const batches=fr.pendingReverts;
-      fr.pendingReverts=undefined;
-      try {
-        // Reverse order: the last adoption is undone first, so each inverse
-        // sees the state its own adoption produced.
-        for(const batch of [...batches].reverse())for(const entry of batch)await pi.appendEntry(entry.entryType,entry.payload);
-        fr.deferred=false;
-        reverted=true;
-      } catch(e) {fr.status=`transcript edit revert failed: ${String(e)}`;}
-    }
-    if(!reverted)fr.pendingReverts=undefined;
+    if(rejection)reverted=await rollbackLatestTransaction(s,ctx,rejection);
+    else if(failed?.role==="assistant"&&failed.stopReason!=="error"&&failed.stopReason!=="aborted")await settleTransaction(s,ctx);
+    refreshMeasurement(s,ctx);
     if(reverted){
       const seen=fr.raw??fr.written??ctx.sessionManager.getBranch().filter((e:{type?:string;message?:unknown})=>e?.type==="message").map(e=>e.message);
       try {
@@ -5436,10 +10563,11 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   // Equal text within a batch is deduplicated by the host. No raw output is injected.
   pi.on("tool_result", async (event,ctx) => {
     const s=get(ctx);
-    if (!s || s.profile === "off" || event.toolName === TOOL || event.parentToolCallId) return;
-    // A tool result proves the request that followed the adoption was
-    // accepted, so a later failure must not revert that adoption.
-    rt(s).pendingReverts=undefined;
+    if(!s)return;
+    // A later tool result proves the request that carried the transaction was
+    // accepted. Settle before this event's own adoption can stage a new one.
+    if(s.profile!=="off")await settleTransaction(s,ctx);
+    if(s.profile==="off"||event.toolName===TOOL||event.parentToolCallId)return;
     // telemetry=meter: one neutral line per interval, delivered as passive
     // context and memoized so every tool_result of a turn returns the same
     // string; the host deduplicates identical values to one developer message.
@@ -5477,8 +10605,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         }
         return {additionalContext:s.lastFooter.text};
       }
-      if (!s.uiPrefs?.adaptiveTelemetry || s.cues==="off") return;
-      if (s.editsPaused){s.lastAlertKey=undefined;s.cleanupOpportunityOpen=false;return;}
+      if (!s.uiPrefs?.adaptiveTelemetry) return;
       if (s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey) return {additionalContext:s.lastFooter.text};
       const rec=reclaimableSummary(s);
       const pressure=await contextPressure(ctx);
@@ -5534,17 +10661,14 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       if(stale) {try {discardTranscript(s);} catch { /* apply still validates every row */ }}
     }
     if(s.editsPaused)return finish(input);
-    const edits=scanned.edits;
+    const edits=timedToolEdits(s,ctx,input,branch,scanned.edits);
     if (!edits.size){
       if(ctx.model?.api==="antigravity-acp"&&assistantAllowed(s,ctx))s.assistantReplay={status:"no-assistant-overlays",fullVisibleTextBytes:replayBytes(input),nativeLimitBytes:150000,note:"Approximate visible UTF-8 content, not native replay size."};
       return finish(input);
     }
     // First preserve the existing tool overlay. Apply assistant blocks as a
     // second reversible layer, without mutating the input or native history.
-    const base=input.map(m=>{
-      if (!isResult(m) || ASSISTANT_ID.test(m.toolCallId) || !textOnly(m) || !edits.has(m.toolCallId) || s.ambiguousIds?.has(m.toolCallId)) return m;
-      return {...m,content:[{type:"text" as const,text:edits.get(m.toolCallId)!}]};
-    });
+    const base=applyToolOverlay(input,edits,s.ambiguousIds);
     let earliest=base.length, applied=0;
     const transformed=assistantPositions.size===0?base:base.map((m,i)=>{
       const rows=assistantPositions.get(i);
@@ -5595,17 +10719,21 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const sessionId=ctx?.sessionManager?.getSessionId?.();
     const previousModel=get(ctx)?.lastModel;
     // The model, agent/model rules or session preset may select another preset now.
-    const switched=await retarget(ctx)||(!!sessionId&&rebuildNext.delete(sessionId));
-    if(sessionId&&isolatedSessions.has(sessionId)){
+    const rebuild=!!sessionId&&rebuildNext.delete(sessionId);
+    const switched=await retarget(ctx)||rebuild;
+    const stock=sessionId?isolatedSessions.get(sessionId):undefined;
+    if(stock){
       // Stock: rebuild once so leaked ancestor or earlier Freehand overrides
       // cannot shape this request.
-      if(!isolatedPrompts.delete(sessionId)&&!switched)return;
+      if(!stock.rebuild&&!switched)return;
+      stock.rebuild=false;
       const next=await rebuiltPrompt(ctx,event.systemPrompt);
       return next?{systemPrompt:next}:undefined;
     }
     const s=get(ctx);
     if (!s) return;
-    if(switched){const next=await rebuiltPrompt(ctx,event.systemPrompt);if(next)event={...event,systemPrompt:next};}
+    refreshMeasurement(s,ctx);
+    await refreshOmpNotes(s,ctx);
     const currentModel = modelKey(ctx);
     if (previousModel && currentModel && previousModel !== currentModel) s.coldCachePending = true;
     // A native prompt preparation may retry after setActiveTools changes the base.
@@ -5652,18 +10780,33 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       }
     }
     if (!event.systemPrompt) return meterMessage?{message:meterMessage}:undefined;
-    const base=Array.isArray(event.systemPrompt)?event.systemPrompt:[event.systemPrompt];
+    let base=Array.isArray(event.systemPrompt)?event.systemPrompt:[event.systemPrompt];
     const toolVisible=s.contextAccess!=="file";
     const effortHint=toolVisible&&effort.enabled&&effort.allowed.length ? ` Optional: freehand_context action=effort level=<${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.` : "";
-    // cues=off and file-only access send no Freehand guidance beyond the prompt itself.
-    const guidance=s.cues!=="off"&&toolVisible?[policy+effortHint]:effortHint?[effortHint.trim()]:[];
+    // Cues own Freehand's guidance paragraph. With the transcript file as the only surface
+    // it describes the file instead of freehand_context; cues=off sends no guidance.
+    const transcriptAt=fr.localUrl??fr.path??"local://freehand-transcript.json";
+    const filePolicy=`Freehand is optional; no housekeeping is mandatory. The conversation is mirrored in ${transcriptAt}; you may shorten or drop stale tool results there, and edits apply before the next request. Keep what you still need.`;
+    const cue=s.editsPaused?"Freehand context editing is paused. The original messages are used.":toolVisible?policy:filePolicy;
+    const guidance=s.cues!=="off"?[cue+effortHint]:effortHint?[effortHint.trim()]:[];
     if(s.promptMode==="descriptive"){
+      // Short runtime inventory, not a workflow policy: don't name tools absent
+      // from this session or tell the model to emulate native operations in Bash.
+      const tools=ompSessionTools(pi.getActiveTools());
+      const groups=[
+        tools.coordination.length?`coordination (${tools.coordination.join(", ")})`:null,
+        tools.investigation.length?`investigation checkpoints (${tools.investigation.join(", ")})`:null,
+        tools.context.length?`notes-backed context (${tools.context.join(", ")})`:null,
+      ].filter(Boolean);
+      if(groups.length)guidance.push(`Native OMP session tools: ${groups.join("; ")}. Use these tools for live session operations rather than starting a separate shell process.`);
       const d=buildDescriptivePrompt(base,{transcriptPath:s.contextAccess==="tool"?null:(fr.localUrl??fr.path??null),contextAccess:s.contextAccess??"tool",meter:!!s.meter,projectContext:s.promptProjectContext!==false,skills:s.skillMode,skillBlocks:skillRegistryRows(ctx.skills),transcriptScope:s.transcriptScope});
       s.catalog=[];s.promptReport=undefined;fr.descriptive=d.report;
       refreshStatus(ctx,s);
       return {systemPrompt:[...d.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
     }
     fr.descriptive=undefined;
+    // Project context applies to every prompt style; Descriptive handles it in its own builder.
+    if(s.promptProjectContext===false)base=stripProjectContext(base).blocks;
     const {prepared,tactics,report}=prepareCached(s,base,ctx.skills,()=>{
       const prepared=s.skillMode==="catalog" ? prepareCatalog(base,ctx.skills) : {blocks:base,rows:[],status:"full-prompt",diagnostics:undefined};
       const originalChars=base.join("\n").length;
@@ -5675,30 +10818,326 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     refreshStatus(ctx,s);
     return {systemPrompt:[...tactics.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
   });
-  const commandDescription="Freehand v40: menu | agents [main|all|names][=preset],… | agents reset | models <pattern=preset>,… | models none | models reset | preset [auto|stock|native|balanced|autonomous|raw|off|freehand|hybrid] | configure | settings | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset";
-  async function reloadPluginSettings(ctx:{cwd:string},s:State,path:string|null,saved:readonly NativeSettingChange[]=[],failure?:string) {
+  const commandDescription=`Freehand ${VERSION}: open settings (no args) | menu | agents [main|all|names][=preset],… | agents reset | models <pattern=preset>,… | models none | models reset | preset [auto|${RULE_PRESETS.join("|")}|<custom>] | configure | guide | explain | settings | settings advanced | configs | presets | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback | meter details | completion | completion set <JSON argv> | completion off | image attach [path] | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset`;
+  async function reloadPluginSettings(ctx:any,s:State|undefined,changes:readonly NativeSettingChange[]=[],failure?:string,preserveUnchanged=false) {
+    const id=ctx.sessionManager.getSessionId();
     const next=await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host);
-    const outcome=(saved.length?`Saved ${saved.map(({key,value})=>`${key} = ${value}`).join(", ")}. `:"")+(failure?`${failure} `:"");
+    const outcome=(changes.length?`Saved ${changes.map(({key,value})=>(preserveUnchanged&&(key==="targetConfigs"||key==="customPresets"))?key:`${key} = ${value}`).join(", ")}. `:"")+(failure?`${failure} `:"");
     if(options.nativeSettings&&next.status!=="native")return notifyUI(ctx,`${outcome}Native plugin settings unavailable; live configuration unchanged.`,"warning");
     try {
-      const profile=readProfile(path);
-      s.nativeSettings=next;s.editsPaused=false;s.assistantGrant=undefined;
-      const id=ctx.sessionManager?.getSessionId?.();
-      if(id)sessionPresets.delete(id);
-      // Saved settings may select another preset, including stock for this session.
-      if(await retarget(ctx,true,true)&&id)rebuildNext.add(id);
-      if(!get(ctx))return notifyUI(ctx,`${outcome}Saved preferences applied: this session now runs stock OMP.`,failure?"warning":"info");
-      resetUI(ctx,s);
-      const overrides=saved.filter(({key,value})=>next.preferences[key]!==value);
+      const previous=s?.nativeSettings??isolatedSessions.get(id)?.snapshot;
+      if(preserveUnchanged){
+        const projection=(prefs:NativePreferences)=>{
+          const target=targetPreset(ctx,prefs);
+          const resolved=resolvedPresetPreferences(prefs,target);
+          return JSON.stringify([target,resolved.preset,resolved.discovery,...PRESET_OVERRIDE_KEYS.map(key=>resolved[key])]);
+        };
+        if(projection(previous?.preferences??{})===projection(next.preferences)){
+          if(s)s.nativeSettings=next;
+          else {const stock=isolatedSessions.get(id);if(stock)stock.snapshot=next;}
+          const masked=changes.filter(({key,value})=>next.preferences[key]!==value).map(({key})=>key);
+          return notifyUI(ctx,`${outcome}Current session unchanged.${masked.length?` Check project overrides for ${masked.join(", ")}.`:""}`,failure||masked.length?"warning":"info");
+        }
+      }
+      if(s){s.nativeSettings=next;s.editsPaused=false;s.assistantGrant=undefined;}
+      else {const stock=isolatedSessions.get(id);if(stock)stock.snapshot=next;}
+      if(!preserveUnchanged)sessionPresets.delete(id);
+      if(await retarget(ctx,true,true))rebuildNext.add(id);
+      const active=get(ctx);
+      if(s&&active)resetUI(ctx,active);
+      const overrides=changes.filter(({key,value})=>next.preferences[key]!==value);
       const overridden=overrides.length?` ${overrides.map(({key})=>`Effective ${key} is still ${next.preferences[key]??"unset"}`).join("; ")}; check project overrides.`:"";
-      return notifyUI(ctx,`${outcome}Saved/native preferences applied; requested discovery=${loadMode(next.preferences)} (registered=${registeredLoadMode}; restart if different). Session-only changes replaced.${overridden}`,failure||overrides.length?"warning":"info");
+      const applied=active?`Saved/native preferences applied; requested discovery=${loadMode(next.preferences)} (registered=${registeredLoadMode}; restart if different). Session-only changes replaced.`:"Saved preferences applied: this session now runs stock OMP.";
+      return notifyUI(ctx,`${outcome}${applied}${overridden}`,failure||overrides.length?"warning":"info");
     } catch(e) {return notifyUI(ctx,`${outcome}Reload failed; inspect /freehand status: ${String(e)}`,"warning");}
+  }
+  async function diagnoseRules(ctx:any,prefs:NativePreferences):Promise<string[]> {
+    if(!prefs.agents&&!prefs.models)return [];
+    try {
+      const rules=parseModelRules(prefs.models??"",customPresets(prefs));
+      let inventory=null;
+      try {inventory=await options.host?.routingInventory?.(ctx,"error" in rules?[]:rules)??null;} catch { inventory=null; }
+      return routingWarnings(prefs,inventory);
+    } catch { return []; } // Incomplete inventory must not reject valid rules.
+  }
+  // ---- Settings workspace integration -------------------------------------
+  // Active session pins: session id -> preset name, from the process-wide
+  // /freehand preset map. Used for commit-time pin rejection (not just UI).
+  function activePinMap():Map<string,string>{
+    const pins=new Map<string,string>();
+    for(const [id,name] of sessionPresets)if(name&&name!=="auto")pins.set(id,name);
+    return pins;
+  }
+  // Preset names a live process override (agents/models raw text) still references.
+  // Deleting or renaming a library entry must not leave a stale process rule that
+  // resolves to a missing preset. Returns blocking preset names still in live text.
+  function staleLiveRuleReferences(names:Iterable<string>,savedPrefs?:NativePreferences):string[]{
+    const wanted=new Set(names);
+    if(!wanted.size)return [];
+    const custom:CustomPresetMap=customPresets(savedPrefs);
+    const stale=new Set<string>();
+    const scan=(text:string|null,kind:"agents"|"models")=>{
+      if(!text)return;
+      if(kind==="agents"){
+        const parsed=parseAgentScope(text,custom);
+        if("error" in parsed)return;
+        for(const preset of Object.values(parsed.presets))if(wanted.has(preset))stale.add(preset);
+      }else{
+        const parsed=parseModelRules(text,custom);
+        if("error" in parsed)return;
+        for(const rule of parsed)if(wanted.has(rule.preset))stale.add(rule.preset);
+      }
+    };
+    scan(liveAgentScope,"agents");
+    scan(liveModelRules,"models");
+    return [...stale];
+  }
+  const MANAGER_DOC_KEYS=["customPresets","targetConfigs"] as const;
+  function ignoredManagerDocs(snapshot:SettingsSnapshot):string[]{
+    return MANAGER_DOC_KEYS.filter(key=>snapshot.ignored.includes(key));
+  }
+  // Detect a library removal between the review base and the committed candidate
+  // by parsed diff: names present before but absent after. Returns removed names.
+  function detectRemovedPresets(beforeText:string|undefined,afterText:string|undefined):string[]{
+    const before=parseCustomPresets(beforeText??"");
+    const after=parseCustomPresets(afterText??"");
+    if("error" in before||"error" in after)return [];
+    const removed:string[]=[];
+    for(const name of before.keys())if(!after.has(name))removed.push(name);
+    return removed;
+  }
+  type CommitOutcome={committed:number;failure?:string;conflict?:string;removedPreset?:string;partialRename?:boolean};
+  // Shared optimistic commit for every manager/workspace write. Serialized across
+  // the process; fresh preflight + conflict re-read; ordered candidate-validated
+  // writes; active-pin and stale-live-reference rejection at commit time. This is
+  // NOT a native compare-and-swap: the conflict re-read narrows the race window but
+  // a concurrent external write after the last writeNativeSetting can still win.
+  async function commitManagerResult(ctx:any,s:State|undefined,base:SettingsSnapshot,result:PresetManagerResult,opts:{removedPreset?:string;initialTab?:string}={}):Promise<CommitOutcome|undefined>{
+    if(result.kind==="session"){await handlePresetCommand(`preset ${result.name}`,ctx,s);return undefined;}
+    if(result.kind!=="save"||!result.steps.length)return undefined;
+    const touched=result.steps.map(step=>step.key);
+    return withSettingsWriteLock(async()=>{
+      // 1. Fresh preflight: native availability and ignored manager documents.
+      const latest=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
+      if(latest.status!=="native"){
+        notifyUI(ctx,"Cannot save: native plugin settings are unavailable. Re-open settings; your change was not written.","warning");
+        return {committed:0,failure:"native-unavailable"};
+      }
+      const ignored=ignoredManagerDocs(latest);
+      if(ignored.length){
+        notifyUI(ctx,`Cannot save while these saved documents are invalid/ignored: ${ignored.join(", ")}. Fix them explicitly in Advanced settings or the native plugin CLI before editing; Freehand will not replace invalid text silently.`,"warning");
+        return {committed:0,failure:"ignored-documents"};
+      }
+      // 2. Conflict guard against the review base for every touched dependency.
+      const guard=settingsConflictKeys(base,latest,touched);
+      if(!guard.ok){
+        notifyUI(ctx,`${guard.reason} Re-open the editor to avoid overwriting external changes.`,"warning");
+        return {committed:0,conflict:guard.reason};
+      }
+      // 3. Commit-time active pin + stale live-reference rejection. Derive the set
+      //    of preset names that disappear from the library across the whole ordered
+      //    write (delete removes one; rename adds the new name, rewrites references,
+      //    then removes the old). The UI also blocks these, but pins and live overrides
+      //    can change between review and commit, so re-check authoritatively here
+      //    before any byte is written.
+      const pinMap=activePinMap();
+      const affectedNames=new Set<string>();
+      if(opts.removedPreset)affectedNames.add(opts.removedPreset);
+      if(result.removedPreset)affectedNames.add(result.removedPreset);
+      if(touched.includes("customPresets")){
+        const beforeText=latest.preferences.customPresets;
+        const finalCustom=result.steps.filter(step=>step.key==="customPresets").map(step=>String(step.value)).at(-1);
+        for(const name of detectRemovedPresets(beforeText,finalCustom))affectedNames.add(name);
+      }
+      for(const name of affectedNames){
+        const pins=[...pinMap.values()].filter(p=>p===name).length;
+        if(pins>0){
+          notifyUI(ctx,`Preset ${name} is pinned by ${pins} active session${pins===1?"":"s"} (/freehand preset). Run /freehand preset auto in those sessions or re-select, then remove or rename again. No settings were written.`,"warning");
+          return {committed:0,failure:"active-pin"};
+        }
+        // A live process override (agents/models) naming the removed/renamed-away
+        // preset would dangle after the library change. Block and direct to reset.
+        const stale=staleLiveRuleReferences([name],latest.preferences);
+        if(stale.length){
+          notifyUI(ctx,`Preset ${name} is still referenced by a live process override (${stale.join(", ")}). Run /freehand agents reset and /freehand models reset to return to saved settings, then apply this change again. No settings were written.`,"warning");
+          return {committed:0,failure:"stale-live-reference"};
+        }
+      }
+      // 4. Ordered writes with an accumulating candidate so every intermediate
+      //    value is validated against the full post-step preferences. Rename is a
+      //    non-atomic add-new/rewrite-refs/drop-old sequence; a mid-sequence failure
+      //    is not rolled back (the add may already be durable) — report completed
+      //    steps and tell the user to reopen and reconcile.
+      let candidate:NativePreferences={...latest.preferences};
+      let saved=0;
+      let failure:string|undefined;
+      let partialRename=false;
+      const isRenameSequence=touched.filter(k=>k==="customPresets").length>=2;
+      for(const {key,value} of result.steps){
+        candidate={...candidate,[key]:value};
+        try{
+          await writeNativeSetting(ctx.cwd,key,value,options.writeSetting,options.host,candidate);
+          saved++;
+        }catch(e){
+          failure=`Freehand could not save ${key}: ${String(e)}`;
+          if(isRenameSequence&&saved>0)partialRename=true;
+          break;
+        }
+      }
+      if(!saved){
+        notifyUI(ctx,failure??"No settings saved.","warning");
+        return {committed:0,failure};
+      }
+      // 5. Detect an actual library removal from the parsed before/after diff so
+      //    post-write pin/reference recheck uses ground truth, not just metadata.
+      let committedRemoved:string|undefined;
+      if(touched.includes("customPresets")){
+        const beforeText=base.preferences.customPresets;
+        const afterText=result.steps.filter(step=>step.key==="customPresets").map(step=>String(step.value)).at(-1);
+        const removed=detectRemovedPresets(beforeText,afterText);
+        if(removed.length)committedRemoved=removed[0];
+      }
+      const finalValues=new Map<NativeSettingChange["key"],NativeSettingChange["value"]>();
+      for(const {key,value} of result.steps.slice(0,saved))finalValues.set(key,value);
+      const changes=[...finalValues].map(([key,value])=>({key,value}));
+      const note=partialRename
+        ? `${failure}. ${saved} of ${result.steps.length} ordered steps completed; the rename may be partially applied (new preset added, references rewritten, or old name not yet removed). Reopen Settings › Presets to reconcile; do not rename again from the stale list.`
+        : failure?`${failure}. No remaining settings were attempted.`:undefined;
+      // 6. Reload with project-masking readback and unchanged-session semantics.
+      await reloadPluginSettings(ctx,s,changes,note,true);
+      return {committed:saved,failure,removedPreset:committedRemoved,partialRename};
+    });
+  }
+  // Roles bound to one model: a session applies one role config, so name the overlap.
+  function sharedRoleWarnings(prefs:NativePreferences,inventory:RoutingInventory):string[]{
+    const byModel=new Map<string,string[]>();
+    for(const role of configuredTargetIds(prefs,"role")){
+      const model=inventory.roleModels?.[role];
+      if(model)byModel.set(model,[...(byModel.get(model)??[]),role]);
+    }
+    return [...byModel].filter(([,roles])=>roles.length>1).map(([model,roles])=>`Roles ${roles.join(", ")} all use ${model}. A session applies one role config: the role matching its agent first (main: default; sub-agent: its name), then the rest in configured order. A model config still wins over every role.`);
+  }
+  // Build the authoritative workspace options for the current session/context.
+  async function buildWorkspaceOptions(ctx:any,s:State|undefined,active:PresetTarget,initialTab?:WorkspaceActionOptions["initialTab"]):Promise<{options:WorkspaceActionOptions;snapshot:SettingsSnapshot}|undefined>{
+    const snapshot=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
+    const prefs=snapshot.preferences;
+    const id=ctx?.sessionManager?.getSessionId?.();
+    const sessionPin=id?sessionPresets.get(id):undefined;
+    const activeSessionPins=activePinMap();
+    let inventory:RoutingInventory={};
+    try{inventory=await options.host?.routingInventory?.(ctx,[])??{};}catch{inventory={};}
+    const explainActive=s?{profile:s.profile,promptMode:s.promptMode,contextAccess:s.contextAccess??"tool",compactionMode:s.compactionMode??"native",telemetry:telemetryMode(s),editTiming:s.editTiming??"immediate",editsPaused:!!s.editsPaused,promptRouting:promptRouting(s)}:undefined;
+    const explain=explainConfiguration({target:active,preferences:prefs,active:explainActive});
+    const diagnostics=[...await diagnoseRules(ctx,{...prefs,...(liveAgentScope?{agents:liveAgentScope}:{}),...(liveModelRules?{models:liveModelRules}:{})}),...sharedRoleWarnings(prefs,inventory)];
+    const opts:WorkspaceActionOptions={
+      snapshot,
+      inventory,
+      active,
+      liveAgents:liveAgentScope,
+      liveModels:liveModelRules,
+      sessionPin,
+      activeSessionPins,
+      diagnostics,
+      explain,
+      initialTab,
+    };
+    return {options:opts,snapshot};
+  }
+  // Shared tail for workspace preset/draft results: a session pick routes to /freehand preset,
+  // an unconfirmed save asks exactly once, and every save goes through the guarded commit.
+  async function finishWorkspaceResult(ctx:any,s:State|undefined,snapshot:SettingsSnapshot,result:PresetManagerResult|undefined):Promise<boolean>{
+    if(!result)return true;
+    if(result.kind==="session"){await handlePresetCommand(`preset ${result.name}`,ctx,s);return true;}
+    if(result.kind==="save"&&!result.confirmed){
+      if(!await confirmUI(ctx,result.title,`${result.review}\n\nSave to your OMP user preferences for omp-freehand? If this changes the active configuration, it is reloaded.`))return true;
+    }
+    await commitManagerResult(ctx,s,snapshot,result,{removedPreset:result.removedPreset});
+    return true;
+  }
+  // Open the custom settings workspace. Returns true when the workspace handled
+  // the request; false when the custom overlay is a no-op/unsupported (including RPC/headless), then the caller runs the exact legacy native dialog.
+  async function openWorkspace(ctx:any,s:State|undefined,active:PresetTarget,initialTab?:WorkspaceTab):Promise<boolean> {
+    if(!uiAvailable(ctx)||typeof ctx.ui.custom!=="function")return false;
+    const built=await buildWorkspaceOptions(ctx,s,active,initialTab);
+    if(!built)return false;
+    const {options:opts,snapshot}=built;
+    let action:WorkspaceAction|undefined;
+    try{
+      action=await openSettingsWorkspace(ctx,opts);
+    }catch{
+      // Custom overlay unsupported (e.g. RPC/headless/no custom UI): fall back.
+      return false;
+    }
+    if(action===undefined)return false; // RPC / unsupported / no-op fallback
+    const selected=action as WorkspaceAction|{kind:"freehand-command";command:string};
+    switch(selected.kind){
+      case "cancel":return true;
+      case "freehand-command":await handleCommand(selected.command,ctx);return true;
+      case "advanced":await savePluginSettings(ctx,s);return true;
+      case "reload":await reloadPluginSettings(ctx,s);return true;
+      case "reset-rules":await handleRulesCommand(selected.rule==="agents"?"agents reset":"models reset",ctx,s);return true;
+      case "session-preset":await handlePresetCommand(`preset ${selected.name}`,ctx,s);return true;
+      case "preset-action":return finishWorkspaceResult(ctx,s,snapshot,await workspacePresetAction(ctx,snapshot.preferences,selected.name,selected.action,opts.activeSessionPins));
+      case "reset-all-targets":await commitManagerResult(ctx,s,snapshot,{kind:"save",title:"Reset all model & role configs",review:"Remove all saved model and role configs and return to OMP inherit.",steps:[{key:"targetConfigs",value:JSON.stringify({model:{},role:{}})}],confirmed:true});return true;
+      case "edit-target":return finishWorkspaceResult(ctx,s,snapshot,await finishWorkspaceDraft(ctx,snapshot.preferences,selected,opts.inventory.roleModels));
+    }
+    return true;
+  }
+  async function savePluginSettings(ctx:any,s?:State) {
+    const snapshot=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
+    if(snapshot.status!=="native")return notifyUI(ctx,"Cannot read installed Freehand settings in this OMP session. Run /freehand settings status for diagnostics or /freehand configure for session-only changes.","warning");
+    const changes=await editNativeSettings(ctx,snapshot.preferences);
+    if(!changes.length)return;
+    const candidate={...snapshot.preferences};
+    for(const {key,value} of changes)candidate[key]=value;
+    const warnings=changes.some(({key})=>key==="agents"||key==="models")?await diagnoseRules(ctx,candidate):[];
+    const review=formatNativeSettingsReview(snapshot.preferences,changes);
+    const inactive=inactiveSettingNotes(candidate,changes.map(({key})=>key));
+    const advisory=(warnings.length?`\n\nCheck these rules before saving:\n${warnings.join("\n")}`:"")+(inactive.length?`\n\n${inactive.join("\n")}`:"");
+    if(!await confirmUI(ctx,changes.length===1?"Save Freehand plugin setting":"Save Freehand plugin settings",`Save to your OMP user preferences for omp-freehand?\n\n${review}${advisory}\n\nReloading replaces session-only Freehand changes; discovery changes require restart.`))return;
+    // A routed preset has to exist before any selector referencing it is written.
+    // Custom presets precede selectors in SETTINGS_SCHEMA and form order.
+    const written=await withSettingsWriteLock(async()=>{
+      let saved=0,failure:string|undefined;
+      for(const {key,value} of changes){
+        try{await writeNativeSetting(ctx.cwd,key,value,options.writeSetting,options.host,candidate);saved++;}
+        catch(e){failure=`Freehand could not save ${key}: ${String(e)}`;break;}
+      }
+      return {saved,failure};
+    });
+    if(!written.saved)return notifyUI(ctx,written.failure??"No settings saved.","warning");
+    return reloadPluginSettings(ctx,s,changes.slice(0,written.saved),written.failure?`${written.failure}. No remaining settings were attempted.`:undefined);
+  }
+  // Settings › Manage presets and /freehand presets. Steps are written in order so every
+  // intermediate state stays valid (a rename adds the new name, retargets rules, then drops the old).
+  async function managePresetsPage(ctx:any,s:State|undefined,page:SettingsPage,active:PresetTarget) {
+    const snapshot=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
+    if(snapshot.status!=="native")return notifyUI(ctx,"Cannot read installed Freehand settings in this OMP session. Run /freehand settings status for diagnostics.","warning");
+    let result;
+    if(page==="configs"||page==="select-model"||page==="select-role"){
+      if(snapshot.ignored.includes("targetConfigs"))return notifyUI(ctx,"The saved model/role config document is invalid. No changes made.","warning");
+      let inventory:RoutingInventory={};
+      try{inventory=await options.host?.routingInventory?.(ctx,[])??{};}catch{/* the picker still lists saved targets when OMP listing fails */}
+      result=await manageTargetConfigs(ctx,snapshot.preferences,inventory,page==="select-model"?"model":page==="select-role"?"role":undefined,active);
+    }else result=await managePresets(ctx,snapshot.preferences,activePinMap());
+    if(!result)return;
+    if(result.kind==="session")return handlePresetCommand(`preset ${result.name}`,ctx,s);
+    if(!await confirmUI(ctx,result.title,`${result.review}\n\nSave to your OMP user preferences for omp-freehand? If this changes the active configuration, it is reloaded.`))return;
+    if(result.steps.some(step=>step.key==="targetConfigs")){
+      const latest=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
+      if(latest.status!=="native"||latest.ignored.includes("targetConfigs")||latest.preferences.targetConfigs!==snapshot.preferences.targetConfigs){
+        return notifyUI(ctx,"Model or role configurations changed while the editor was open. Re-open the editor to avoid overwriting them.","warning");
+      }
+    }
+    // Final write goes through the shared guarded commit (write lock, conflict guard,
+    // ignored-document, active-pin and stale-reference checks), same as the workspace.
+    await commitManagerResult(ctx,s,snapshot,result,{removedPreset:result.removedPreset});
   }
   // Settings this session resolves against: live state, else the stock snapshot, else a fresh read.
   async function sessionPreferences(ctx:any,s?:State):Promise<NativePreferences> {
     if(s)return s.nativeSettings?.preferences??{};
     const id=ctx?.sessionManager?.getSessionId?.();
-    const snapshot=id?isolatedSessions.get(id):undefined;
+    const snapshot=id?isolatedSessions.get(id)?.snapshot:undefined;
     if(snapshot)return snapshot.preferences;
     try {return (await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host)).preferences;} catch {return {};}
   }
@@ -5715,115 +11154,147 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     if(!value)return notifyUI(ctx,`Freehand ${kind}: ${label}${live!==null?" (session command override)":""}. Use ${usage}; reset returns to saved settings.`,"info");
     if(value.toLowerCase()==="reset"){
       if(kind==="agents")liveAgentScope=null; else liveModelRules=null;
-      rulesEpoch++;
       const saved=kind==="agents"?agentScopeLabel(effectiveAgentScope(prefs)):modelRulesLabel(effectiveModelRules(prefs));
       return notifyUI(ctx,`Freehand ${kind}: ${saved} (saved settings). Each session in this OMP process switches at its next prompt.`,"info");
     }
     if(kind==="agents"){
-      const parsed=parseAgentScope(value);
+      const parsed=parseAgentScope(value,customPresets(prefs));
       if("error" in parsed)return notifyUI(ctx,`Freehand agents unchanged: ${parsed.error}`,"warning");
       liveAgentScope=agentScopeLabel(parsed);
     } else {
       const text=value.toLowerCase()==="none"?"":value;
-      const parsed=parseModelRules(text);
+      const parsed=parseModelRules(text,customPresets(prefs));
       if("error" in parsed)return notifyUI(ctx,`Freehand models unchanged: ${parsed.error}`,"warning");
       liveModelRules=parsed.map(rule=>`${rule.pattern}=${rule.preset}`).join(",");
     }
-    rulesEpoch++;
-    const shown=kind==="agents"?liveAgentScope:modelRulesLabel(effectiveModelRules({}));
-    return notifyUI(ctx,`Freehand ${kind}: ${shown}. Each session in this OMP process switches at its next prompt. Save it in /freehand settings to keep it after restart.`,"info");
+    const shown=kind==="agents"?liveAgentScope:modelRulesLabel(effectiveModelRules(prefs));
+    const warnings=await diagnoseRules(ctx,{...prefs,[kind]:kind==="agents"?liveAgentScope:liveModelRules});
+    return notifyUI(ctx,`Freehand ${kind}: ${shown}. Each session in this OMP process switches at its next prompt. Save it in /freehand settings advanced to keep it after restart.${warnings.length?` ${warnings.join(" ")}`:""}`,warnings.length?"warning":"info");
   }
   // /freehand preset <name>: this session only; beats agent and model rules.
   // auto drops the session preset and returns to the rules.
   async function handlePresetCommand(cmd:string,ctx:any,s?:State):Promise<unknown> {
     const id=ctx?.sessionManager?.getSessionId?.();
     if(!id)return notifyUI(ctx,"Session identity unavailable; preset unchanged.","warning");
-    const options_=["auto",...RULE_PRESETS];
+    const custom=customPresets(await sessionPreferences(ctx,s));
+    const options_=["auto",...RULE_PRESETS,...custom.keys()];
     let name:string|undefined;
     if(cmd==="preset"){
-      const rows=options_.map(value=>({value,label:`${value} — ${value==="auto"?"Follow the Agents and Models rules":SETTING_DOCS.preset.choices[value as RulePreset].description}`}));
+    const rows=options_.map(value=>({value,label:`${value} — ${value==="auto"?"Follow the Agents and Models rules":custom.get(value)?`Custom preset based on ${custom.get(value)!.base}`:SETTING_DOCS.preset.choices[value as RulePreset].description}`}));
       const picked=await choose(ctx,`Session preset (now ${s?.preset??"stock"}${sessionPresets.has(id)?", set for this session":""})`,rows.map(row=>row.label));
       name=rows.find(row=>row.label===picked)?.value;
     } else name=cmd.slice(7).trim();
     if(!name)return;
     if(!options_.includes(name))return notifyUI(ctx,`Presets: ${options_.join(" | ")}. auto follows the agents/models rules. Session only; no new grants.`,"info");
-    const detail=name==="auto"?"Return to the preset chosen by the Agents and Models rules.":SETTING_DOCS.preset.choices[name as RulePreset].detail;
-    if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",`Apply ${name} to this session only?\n\n${detail}\n\nNo new permissions. Save it in /freehand settings to keep it.`))return;
-    if(name==="auto")sessionPresets.delete(id); else sessionPresets.set(id,name as RulePreset);
-    rulesEpoch++;
+    const definition=custom.get(name);
+    const detail=name==="auto"?"Return to the preset chosen by the Agents and Models rules.":definition?`Base preset: ${definition.base}.\n${formatNativeSettingsReview({preset:definition.base},Object.entries(definition.overrides).map(([key,value])=>({key:key as NativeSettingChange["key"],value})))}`:SETTING_DOCS.preset.choices[name as RulePreset].detail;
+    if(cmd==="preset"&&!await confirmUI(ctx,"Apply preset",`Apply ${name} to this session only?\n\n${detail}\n\nNo new permissions. Save it in /freehand settings advanced to keep it.`))return;
+    if(name==="auto")sessionPresets.delete(id); else sessionPresets.set(id,name);
     try {
       if(await retarget(ctx,true,true))rebuildNext.add(id);
     } catch(e) {return notifyUI(ctx,`Preset failed: ${String(e)}`,"warning");}
     const now=get(ctx);
     return notifyUI(ctx,now?`Preset ${now.preset} applied for this session (${now.profile}). No effort grant created.`:"This session now runs stock OMP. /freehand preset auto returns to the rules.","info");
   }
-  // A stock session has no Freehand state; only rule, preset and settings commands work.
+  const canChoose = (ctx:any) => uiAvailable(ctx)&&typeof ctx.ui.select==="function";
+  const canEditSettings = (ctx:any) => options.nativeSettings&&uiAvailable(ctx)&&(typeof ctx.ui.formDialog==="function"||canChoose(ctx));
+  const isConfigurationCommand = (cmd:string,ctx:any) => cmd==="guide"||cmd==="explain"||cmd==="settings advanced"||cmd==="presets"||cmd==="configs"||(cmd==="settings"&&uiAvailable(ctx)&&(typeof ctx.ui.custom==="function"||canChoose(ctx)||canEditSettings(ctx)));
+  // Map a settings page to the workspace's initial tab. The workspace is a single overlay;
+  // when its custom UI is a no-op (RPC/headless/unsupported) the caller falls back to the
+  // native dialog path.
+  function workspaceTabForPage(page:SettingsPage):WorkspaceTab|undefined{
+    if(page==="configs"||page==="select-model"||page==="select-role")return "targets";
+    if(page==="presets")return "presets";
+    if(page==="advanced"||page==="explain")return "advanced";
+    return undefined;
+  }
+  // Native dialog dispatch for one settings page. Runs only after the workspace has
+  // declined (RPC/headless/no custom UI), so it never opens the workspace a second time.
+  async function configurationPage(page:string,ctx:any,target:PresetTarget,prefs:NativePreferences,s?:State) {
+    if(["presets","configs","select-model","select-role"].includes(page)){
+      if(canEditSettings(ctx)&&canChoose(ctx))return managePresetsPage(ctx,s,page as SettingsPage,target);
+      return notifyUI(ctx,"The preset manager requires a native, interactive OMP session. Saved custom presets live in the customPresets setting.","info");
+    }
+    if(page==="advanced"){
+      if(canEditSettings(ctx))return savePluginSettings(ctx,s);
+      return notifyUI(ctx,"The saved settings editor requires a native, interactive OMP session. Use /freehand explain to see what's applied.","info");
+    }
+    if(page==="explain"){
+      const active=s?{profile:s.profile,promptMode:s.promptMode,contextAccess:s.contextAccess??"tool",compactionMode:s.compactionMode??"native",telemetry:telemetryMode(s),editTiming:s.editTiming??"immediate",editsPaused:!!s.editsPaused,promptRouting:promptRouting(s)}:undefined;
+      return notifyUI(ctx,explainConfiguration({target,preferences:prefs,active}),"info");
+    }
+    if(!canChoose(ctx))return notifyUI(ctx,"The preset guide requires an interactive OMP session. Use /freehand explain to see current settings or /freehand preset <name> to try a preset.","info");
+    const current=`${target.preset} (${target.source}${target.rule?`: ${target.rule}`:""})${s?` · tools: ${s.profile}, prompt: ${s.promptMode}`:""}`;
+    const choice=await choosePresetByGoal(ctx,current);
+    if(choice)return handlePresetCommand(`preset ${choice}`,ctx,s);
+  }
+  async function handleConfiguration(cmd:string,ctx:any,target:PresetTarget,prefs:NativePreferences,s?:State) {
+    if(cmd==="settings"){
+      // Interactive TUI opens the unified workspace directly (targets tab). Only when it
+      // declines (RPC / no custom UI) do we show the settings page chooser and its dialogs.
+      if(await openWorkspace(ctx,s,target,"targets"))return;
+      const page=canChoose(ctx)?await chooseSettingsPage(ctx):"advanced";
+      if(!page)return;
+      return configurationPage(page,ctx,target,prefs,s);
+    }
+    if(cmd==="configs"||cmd==="presets"||cmd==="settings advanced"){
+      const page=cmd==="settings advanced"?"advanced":cmd;
+      const initialTab=workspaceTabForPage(page as SettingsPage);
+      if(canEditSettings(ctx)&&(page==="advanced"||canChoose(ctx))&&await openWorkspace(ctx,s,target,initialTab))return;
+      return configurationPage(page,ctx,target,prefs,s);
+    }
+    return configurationPage(cmd,ctx,target,prefs,s);
+  }
+  // A stock session has no Freehand state; configuration still works.
   async function handleStockCommand(rawArgs:string,cmd:string,ctx:any):Promise<unknown> {
     const id=ctx?.sessionManager?.getSessionId?.();
     if(cmd==="agents"||cmd.startsWith("agents ")||cmd==="models"||cmd.startsWith("models "))return handleRulesCommand(rawArgs,ctx);
-    if(!id||!isolatedSessions.has(id))return notifyUI(ctx,"Freehand is not active for this agent or has not initialized.","warning");
+    if(cmd==="meter details")return meterDetailsCommand(undefined,ctx);
+    if(cmd==="completion"||cmd.startsWith("completion "))return completionCommand(ctx,rawArgs);
+    if(cmd==="image attach"||cmd.startsWith("image attach "))return imageAttachCommand(ctx,rawArgs);
+    const stock=id?isolatedSessions.get(id):undefined;
+    if(!stock)return notifyUI(ctx,"Freehand is not active for this agent or has not initialized.","warning");
+    if(cmd!=="status"&&typeof ctx.waitForIdle==="function")await ctx.waitForIdle();
+    if(!cmd&&await openWorkspace(ctx,undefined,stock.target,"targets"))return;
     if(cmd==="preset"||cmd.startsWith("preset "))return handlePresetCommand(cmd,ctx);
-    if(cmd==="settings"&&options.nativeSettings&&uiAvailable(ctx)&&(typeof ctx.ui.formDialog==="function"||typeof ctx.ui.select==="function")){
-      const snapshot=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
-      if(snapshot.status!=="native")return notifyUI(ctx,"Cannot read installed Freehand settings in this OMP session.","warning");
-      const changes=await editNativeSettings(ctx,snapshot.preferences);
-      if(!changes.length)return;
-      const review=formatNativeSettingsReview(snapshot.preferences,changes);
-      if(!await confirmUI(ctx,changes.length===1?"Save Freehand plugin setting":"Save Freehand plugin settings",`Save to your OMP user preferences for omp-freehand?\n\n${review}`))return;
-      for(const {key,value} of changes){
-        try{await writeNativeSetting(ctx.cwd,key,value,options.writeSetting,options.host);}
-        catch(e){return notifyUI(ctx,`Freehand could not save ${key}: ${String(e)}`,"warning");}
-      }
-      isolatedSessions.set(id,await readNativeSettings(ctx.cwd,true,options.readSettings,options.host));
-      rulesEpoch++;
-      return notifyUI(ctx,`Saved ${changes.map(({key,value})=>`${key} = ${value}`).join(", ")}. This session re-resolves its preset at the next prompt.`,"info");
-    }
+    if(isConfigurationCommand(cmd,ctx))return handleConfiguration(cmd,ctx,stock.target,stock.snapshot?.preferences??{});
+    if(cmd==="settings reload")return reloadPluginSettings(ctx,undefined);
     const prefs=await sessionPreferences(ctx);
-    return notifyUI(ctx,`Freehand: stock OMP for this ${ctx?.agent?.kind==="sub"?`${ctx.agent.name??"sub"} agent`:"session"} (model ${modelKey(ctx)??"unknown"}; agents=${agentScopeLabel(effectiveAgentScope(prefs))}; models=${modelRulesLabel(effectiveModelRules(prefs))}). Use /freehand preset <name>, agents, models or settings.`,"info");
+    const target=stock.target;
+    if(cmd==="doctor"||cmd==="settings status")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:"stock",presetSource:target.source,presetRule:target.rule??null,agents:agentScopeLabel(effectiveAgentScope(prefs)),models:modelRulesLabel(effectiveModelRules(prefs)),routingWarnings:await diagnoseRules(ctx,prefs),nativeSettings:stock.snapshot??null},null,2),"info");
+    return notifyUI(ctx,`Freehand: stock OMP for this ${ctx?.agent?.kind==="sub"?`${ctx.agent.name??"sub"} agent`:"session"} (model ${modelKey(ctx)??"unknown"}; agents=${agentScopeLabel(effectiveAgentScope(prefs))}; models=${modelRulesLabel(effectiveModelRules(prefs))}). Preset source: ${target.source}${target.rule?` (${target.rule})`:""}. Use /freehand guide to try a preset or /freehand explain to see why.`,"info");
   }
   async function handleCommand(args:string,ctx:any):Promise<unknown> {
       const rawArgs=args.trim();
-      const cmd=rawArgs.toLowerCase() || "menu";
+      const cmd=rawArgs.toLowerCase();
       const s=get(ctx);
       if (!s) return handleStockCommand(rawArgs,cmd,ctx);
       if(cmd==="agents"||cmd.startsWith("agents ")||cmd==="models"||cmd.startsWith("models "))return handleRulesCommand(rawArgs,ctx,s);
+      if(cmd==="meter details")return meterDetailsCommand(s,ctx);
+      if(cmd==="completion"||cmd.startsWith("completion "))return completionCommand(ctx,rawArgs);
+      if(cmd==="image attach"||cmd.startsWith("image attach "))return imageAttachCommand(ctx,rawArgs);
       const profileLocation=s.profileLocation??{path:null,source:"not-initialized"};
+      const activeTarget:PresetTarget={preset:s.preset??"inherit",source:s.presetSource??"global",rule:s.presetRule};
       if(cmd==="menu")return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
-      if (cmd === "status") return notifyUI(ctx,`Freehand v40: ${s.profile}; preset=${s.preset??"inherit"}; agents=${agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences))}; models=${modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences))}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
+      if(!cmd){
+        if(uiAvailable(ctx)&&typeof ctx.ui.custom==="function"){
+          await ctx.waitForIdle?.();
+          if(await openWorkspace(ctx,s,activeTarget,"targets"))return;
+        }
+        return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
+      }
+      if (cmd === "status") return notifyUI(ctx,`Freehand ${VERSION}: ${s.profile}; preset=${s.preset??"inherit"}; agents=${agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences))}; models=${modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource??"global"}${s.presetRule?` (${s.presetRule})`:""}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
       if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
-      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:"40.0.0",preset:s.preset??"inherit",agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
+      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,routingWarnings:await diagnoseRules(ctx,{...s.nativeSettings?.preferences,agents:agentScopeText(s.nativeSettings?.preferences),models:liveModelRules??s.nativeSettings?.preferences.models??""}),agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
       if(cmd==="perf") {
         const totalCalls=Object.values(s.perf?.actions??{}).reduce((a,b)=>a+b,0);
         return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,cleanupOpportunityOpen:!!s.cleanupOpportunityOpen,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
       }
-      if(cmd==="settings"&&options.nativeSettings&&uiAvailable(ctx)&&(typeof ctx.ui.formDialog==="function"||typeof ctx.ui.select==="function")){
-        const snapshot=await readNativeSettings(ctx.cwd,true,options.readSettings,options.host);
-        if(snapshot.status!=="native")return notifyUI(ctx,"Cannot read installed Freehand settings in this OMP session. Run /freehand settings status for diagnostics or /freehand configure for session-only changes.","warning");
-        let bindingsChanged=false;
-        const changes=await editNativeSettings(ctx,snapshot.preferences,{model:modelKey(ctx),snapshot:s.profile!=="off"?sessionSnapshot(s,modelKey(ctx)):null,read:()=>readProfile(profileLocation.path),write:p=>{bindingsChanged=true;if(p)saveProfile(p,profileLocation.path);else if(profileLocation.path){try{unlinkSync(profileLocation.path);}catch(e:any){if(e?.code!=="ENOENT")throw e;}}}});
-        if(bindingsChanged){
-          const saved=readProfile(profileLocation.path);
-          s.savedScope=saved?.onlyModel?saved:undefined;
-          await restoreProfile(s,ctx,saved);
-          notifyUI(ctx,`Freehand model bindings saved. ${modelKey(ctx)??"Current model"}: ${s.profile==="off"?"stock OMP":"Freehand "+s.profile}.`,"info");
-        }
-        if(!changes.length)return;
-        const review=formatNativeSettingsReview(snapshot.preferences,changes);
-        if(!await confirmUI(ctx,changes.length===1?"Save Freehand plugin setting":"Save Freehand plugin settings",`Save to your OMP user preferences for omp-freehand?\n\n${review}\n\nReloading replaces session-only Freehand changes; discovery changes require restart.`))return;
-        for(const [index,{key,value}] of changes.entries()){
-          try{await writeNativeSetting(ctx.cwd,key,value,options.writeSetting,options.host);}
-          catch(e){
-            const failure=`Freehand could not save ${key}: ${String(e)}`;
-            if(index===0)return notifyUI(ctx,failure,"warning");
-            return reloadPluginSettings(ctx,s,profileLocation.path,changes.slice(0,index),`${failure}. No remaining settings were attempted.`);
-          }
-        }
-        return reloadPluginSettings(ctx,s,profileLocation.path,changes);
-      }
+      if(isConfigurationCommand(cmd,ctx))return handleConfiguration(cmd,ctx,activeTarget,s.nativeSettings?.preferences??{},s);
       if(cmd==="settings"||cmd==="settings status"){
-        return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{preset:s.preset??"inherit",agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),prompt:s.promptMode,tools:s.profile,telemetry:telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"/freehand settings opens the persistent Freehand editor in interactive OMP; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control."},null,2),"info");
+        return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),prompt:s.promptMode,tools:s.profile,telemetry:telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"In the terminal, /freehand opens the settings workspace; /freehand menu opens the quick actions; /freehand explain shows the active settings; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control."},null,2),"info");
       }
-      if(cmd==="settings reload")return reloadPluginSettings(ctx,s,profileLocation.path);
+      if(cmd==="settings reload")return reloadPluginSettings(ctx,s);
       if(cmd==="preset"||cmd.startsWith("preset "))return handlePresetCommand(cmd,ctx,s);
       if(cmd==="configure"){
         const category=await choose(ctx,"Freehand session configuration",["Prompt style","Project context in descriptive prompt","Tool profile","Context access","Transcript scope","Skill exposure","Memory exposure","Telemetry","Meter style","Edit timing","Cues","Reminders","TTSR","Intent tracing","Bash output","Auto-prune","Compaction","Effort grant","Context editing","Status indicator"]);
@@ -5917,7 +11388,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       if(cmd==="resources") return notifyUI(ctx,JSON.stringify(resourceLedger(ctx),null,2),"info");
       if(cmd==="resources tree") return notifyUI(ctx,JSON.stringify(treeResources(ctx),null,2),"info");
       if(cmd==="profile" || cmd==="profile status") {
-        try {return notifyUI(ctx,JSON.stringify({path:profileLocation.path,saved:readProfile(profileLocation.path),nativeSettings:s.nativeSettings,note:"Exact model profiles apply at startup and at the next normal user prompt after a model change; unmatched models are off. Up to 16 exact bindings. Global save replaces all bindings. Live changes are not saved automatically. Mid-loop retries are not profile boundaries."},null,2),"info");}
+        try {return notifyUI(ctx,JSON.stringify({path:profileLocation.path,saved:readProfile(profileLocation.path),nativeSettings:s.nativeSettings,note:"Legacy exact-model profiles apply at startup and at the next normal user prompt after a model change; unmatched models are off unless an explicit model rule or session preset selects Freehand. Up to 16 exact bindings. Global save replaces all bindings. Live changes are not saved automatically. Mid-loop retries are not profile boundaries."},null,2),"info");}
         catch(e) {return notifyUI(ctx,`Profile unavailable: ${String(e)}`,"warning");}
       }
       if(cmd==="profile save" || cmd==="profile save model") {
@@ -5935,7 +11406,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
           saveProfile(snapshot,profileLocation.path);
           s.savedScope=onlyModel?snapshot:undefined;
           s.lastModel=modelKey(ctx);
-          return notifyUI(ctx,`Freehand preferences saved: ${profileLocation.path}. Native settings may override non-authorization fields on restart. UI-only mode/interval are native settings, not legacy profile fields. ${onlyModel?`Exact model binding: ${onlyModel}; unmatched models off.`:"Global profile; previous model bindings replaced."} Any effort permission is exact-model only.`,"info");
+          return notifyUI(ctx,`Freehand preferences saved: ${profileLocation.path}. Native settings may override non-authorization fields on restart. UI-only mode/interval are native settings, not legacy profile fields. ${onlyModel?`Exact model binding: ${onlyModel}; unmatched models off unless a model rule or session preset opts them in.`:"Global profile; previous model bindings replaced."} Any effort permission is exact-model only.`,"info");
         } catch(e) {return notifyUI(ctx,`Profile save failed: ${String(e)}`,"warning");}
       }
       if(cmd==="profile apply") {
@@ -5993,7 +11464,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       if (cmd === "memory native" || cmd === "memory lean") {
         const previous=s.memoryMode;
         s.memoryMode=cmd.endsWith("native")?"native":"lean";
-        try { if(s.profile==="hybrid") await apply(s,"hybrid"); }
+        try { if(s.profile!=="off") await apply(s,s.profile); }
         catch(e) { s.memoryMode=previous; return notifyUI(ctx,`Cannot change memory tool selection: ${String(e)}`,"warning"); }
         return notifyUI(ctx,JSON.stringify(memoryStatus(s),null,2),"info");
       }
@@ -6040,6 +11511,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         catch(e) {s.contextAccess=previous;await syncNative(s,ctx);return notifyUI(ctx,`Context access unchanged: ${String(e)}`,"warning");}
         return notifyUI(ctx,`Freehand context access: ${s.contextAccess}. ${s.contextAccess==="tool"?"freehand_context tool only.":`Transcript file ${rt(s).path??"is written after the next turn"}${s.contextAccess==="file"?"; freehand_context hidden":"; freehand_context also available"}.`} Prompt changes apply at the next user prompt.`,"info");
       }
+      if (cmd === "transcript edit") return transcriptEditCommand(s,ctx);
+      if (cmd === "transcript range" || cmd.startsWith("transcript range ")) return transcriptRangeCommand(s,ctx,rawArgs.slice("transcript range".length).trim());
+      if (cmd === "transcript rollback") return transcriptRollbackCommand(s,ctx);
 
       if (cmd === "transcript" || cmd === "transcript status") {
         const fr=rt(s);
@@ -6117,17 +11591,16 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         s.editedIds=undefined;
         return notifyUI(ctx,`Cleared ${edits.size} branch edits.`,"info");
       }
-      notifyUI(ctx,"Usage: /freehand agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset","warning");
+      notifyUI(ctx,"Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback | completion | completion set <JSON argv> | completion off | image attach [path] | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain","warning");
   }
   pi.registerCommand("freehand",{description:commandDescription,async handler(args,ctx){
-    const s=get(ctx);
     try{await handleCommand(args,ctx);}catch(e){notifyUI(ctx,`Freehand command failed: ${String(e)}`,"warning");}
-    finally{if(s){refreshStatus(ctx,s);await refreshPulse(ctx,s);}}
+    finally{const active=get(ctx);if(active){refreshStatus(ctx,active);await refreshPulse(ctx,active);}}
   }});
 }
 
 // ---- index.ts ----
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 // OMP maps static `@oh-my-pi/*` imports in a loaded extension to its own live
 // modules; a dynamic import() from plugin code is not mapped. Keep every host
 // import here so core and its tests stay free of the host package.
@@ -6178,10 +11651,131 @@ const handles = {
   skillful: cfgSkillful,
   todoReminders: cfgTodoReminders,
   systemPromptTemplates: cfgSystemPromptTemplates,
+  get compactionExperimentalContextManagement() { return typeof lookup==="function"?lookup("compaction.experimentalContextManagement"):undefined; },
   resolveLocalRoot,
 } as unknown as HostHandles;
-const host = { getAgentDir, lookup, findScopedSettings, getPluginSettings, PluginManager } as unknown as FreehandHost;
+type InventoryHost = {
+  discoverAgents?: (cwd:string) => Promise<{agents:readonly {name:string}[]}>;
+};
+function assignedRoles(ctx:ExtensionContext,rules:readonly ModelRule[]):string[]{
+  const current=ctx.model, models=ctx.models;
+  if(!current||typeof models?.resolve!=="function")return [];
+  const matches:string[]=[];
+  for(const {pattern} of rules){
+    if(!pattern.startsWith("@"))continue;
+    const role=pattern.slice(1);
+    if(matches.includes(role))continue;
+    const model=models.resolve(pattern);
+    if(model?.provider===current.provider&&model.id===current.id)matches.push(role);
+  }
+  return matches;
+}
+// Role names are trimmed, lowercase and carry no leading "@" (OMP's role-table keys).
+function liveRoleName(name:unknown):string{
+  return String(name??"").trim().toLowerCase().replace(/^@/,"").trim();
+}
+// Read OMP live modelRoles record via handle.get(findScopedSettings(cwd)).
+function liveRoleRecord(ctx:ExtensionContext):Record<string,string>{
+  const out:Record<string,string>={};
+  const ingest=(raw:unknown)=>{
+    if(typeof raw!=="object"||raw===null||Array.isArray(raw))return;
+    for(const [k,v] of Object.entries(raw as Record<string,unknown>)){
+      const role=liveRoleName(k);
+      if(!role)continue;
+      if(!(role in out))out[role]=typeof v==="string"?v.trim():"";
+    }
+  };
+  try{
+    const handle:unknown=lookup("modelRoles");
+    const scoped:unknown=findScopedSettings?.(ctx.cwd);
+    if(typeof handle==="object"&&handle!==null&&"get" in handle&&typeof handle.get==="function"){
+      if(scoped!==undefined&&scoped!==null)ingest(handle.get(scoped));
+      if(!Object.keys(out).length)ingest(handle.get());
+    }else if(typeof handle==="object"&&handle!==null&&"value" in handle){
+      ingest(handle.value);
+    }else{
+      ingest(handle);
+    }
+  }catch{/* registry unreadable */}
+  return out;
+}
+// OMP's live roles: normalized, unique, and "default" first.
+function liveRoles(ctx:ExtensionContext):string[]{
+  const names=Object.keys(liveRoleRecord(ctx));
+  return names.includes("default")?["default",...names.filter(name=>name!=="default")]:names;
+}
+// provider/id a role resolves to right now; undefined when it does not resolve.
+function stripModelEffort(spec:string):string|undefined{
+  const trimmed=spec.trim();
+  const slash=trimmed.indexOf("/");
+  if(slash<1)return undefined;
+  const provider=trimmed.slice(0,slash);
+  let id=trimmed.slice(slash+1);
+  // Strip optional trailing thinking-effort suffix (:off|:minimal|:low|:medium|:high|:xhigh|:max|:auto)
+  id=id.replace(/:(?:off|minimal|low|medium|high|xhigh|max|auto)$/i,"");
+  return provider&&id?`${provider}/${id}`:undefined;
+}
+function roleModelKey(ctx:ExtensionContext,role:string,record?:Record<string,string>):string|undefined{
+  try{
+    const model=ctx.models?.resolve?.(`@${role}`);
+    if(model?.provider&&model?.id)return `${model.provider}/${model.id}`;
+  }catch{/* fall back to configured string */}
+  const raw=record?.[role];
+  return raw?stripModelEffort(raw):undefined;
+}
+// True when a role resolves to the session's current model (same provider and id).
+function roleResolvesToCurrent(ctx:ExtensionContext,role:string,record?:Record<string,string>):boolean{
+  const current=ctx.model;
+  if(!current?.provider||!current?.id)return false;
+  const currentKey=`${current.provider}/${current.id}`;
+  return roleModelKey(ctx,role,record)===currentKey;
+}
+// The role an agent prefers when several configured roles match: "default" for the main agent,
+// the agent's own name for a sub-agent, and nothing otherwise.
+function agentPreferredRole(ctx:ExtensionContext):string{
+  const agent:unknown="agent" in ctx?ctx.agent:undefined;
+  if(typeof agent!=="object"||agent===null)return "";
+  const kind:unknown="kind" in agent?agent.kind:undefined;
+  if(kind==="main")return "default";
+  return kind==="sub"&&"name" in agent?liveRoleName(agent.name):"";
+}
 
 export default function plugin(pi: ExtensionAPI) {
+  // The injected host namespace exposes discovery; importing the bare SDK at
+  // runtime does not resolve in a loaded extension.
+  const sdk=(pi as unknown as {pi?:InventoryHost}).pi;
+  const host = {
+    getAgentDir, lookup, findScopedSettings, getPluginSettings, PluginManager,
+    presetRoles:assignedRoles,
+    // Configured roles that resolve to this session's model; the agent's own role leads.
+    matchedRoles(ctx:ExtensionContext,configuredRoles:readonly string[]):string[] {
+      if(!ctx)return [];
+      const names=[...new Set(configuredRoles.map(liveRoleName).filter(Boolean))];
+      const record=liveRoleRecord(ctx);
+      const matched=names.filter(role=>roleResolvesToCurrent(ctx,role,record));
+      if(!matched.length)return matched;
+      const preferred=agentPreferredRole(ctx);
+      return preferred&&matched.includes(preferred)?[preferred,...matched.filter(role=>role!==preferred)]:matched;
+    },
+    async routingInventory(ctx:ExtensionContext,rules:readonly ModelRule[]) {
+      const agents=await sdk?.discoverAgents?.(ctx.cwd).catch(()=>undefined);
+      const models=ctx.models?.list?.();
+      const canResolve=typeof ctx.models?.resolve==="function";
+      // Live OMP roles plus any @role rule that resolves; each role's bound model rides along.
+      const ruleRoles=rules.flatMap(({pattern})=>pattern.startsWith("@")?[liveRoleName(pattern)]:[]).filter(role=>roleModelKey(ctx,role)!==undefined);
+      const record=liveRoleRecord(ctx);
+      const live=Object.keys(record);
+      const orderedLive=live.includes("default")?["default",...live.filter(name=>name!=="default")]:live;
+      const roles=[...new Set([...orderedLive,...ruleRoles])];
+      const roleModels:Record<string,string>={};
+      for(const role of roles){const key=roleModelKey(ctx,role,record);if(key)roleModels[role]=key;}
+      return {
+        agents:agents?.agents.map(agent=>agent.name),
+        models:models?.map(({provider,id})=>`${provider}/${id}`),
+        roles:roles.length||canResolve?roles:undefined,
+        roleModels:Object.keys(roleModels).length||canResolve?roleModels:undefined,
+      };
+    },
+  } as unknown as FreehandHost;
   return freehand(pi, { nativeSettings: true, host, nativeAdapter: () => createNativeAdapter({ loadHost: async () => handles }) });
 }

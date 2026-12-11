@@ -13,11 +13,14 @@ import {
   buildTranscript,
   cacheEditDecision,
   emptyStructural,
+  prepareTranscriptEdit,
+  prepareTranscriptRange,
   readStructural,
   readTranscriptChanges,
   transcriptPathFor,
   writeTranscriptFile,
 } from "../src/transcript.ts";
+import { settleTranscriptTransaction, stageTranscriptTransaction } from "../src/transcript-journal.ts";
 
 const text = value => ({ type: "text", text: value });
 const call = (id, name) => ({ type: "toolCall", id, name, arguments: { path: "x" } });
@@ -523,4 +526,225 @@ test("cache-aware edit timing defers large warm-cache breaks and applies on cold
   const restored = cacheEditDecision({ doc: doc(longTail), changes: changes({ restoreGroups: ["g:t1"] }), ...warm });
   assert.equal(restored.apply, false);
   assert.equal(restored.breakEvenCalls, Infinity);
+});
+
+
+test("a positional omission cannot delete OMP's notebook after its context rebuild", t => {
+  const original = msg('u1', 'user', 'first');
+  const transient = {role:'user',content:'a host message with no branch identity'};
+  const branch = [original];
+  const doc=buildTranscript([original.message,transient],branch,new Map(),emptyStructural(),'full');
+  assert.ok(doc.entries.some(entry=>entry.group==='g:pos:1'));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fh-notebook-test-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file = path.join(dir,'edit.json');
+  writeTranscriptFile(file,doc);
+  const edited=JSON.parse(fs.readFileSync(file,'utf8'));
+  edited.entries=edited.entries.filter(entry=>entry.group!=='g:pos:1');
+  fs.writeFileSync(file,JSON.stringify(edited));
+  assert.match(readTranscriptChanges(file,doc,'full').reason,/no stable id/);
+  const rollover={role:'compactionSummary',summary:'Context rollover'};
+  const notes={role:'custom',customType:'experimental_context_notes',content:'Saved notebook'};
+  const messages=[rollover,notes,original.message];
+  const legacy={...emptyStructural(),omitGroups:['g:pos:1','g:u1']};
+  assert.deepEqual(applyStructural(messages,branch,legacy),[rollover,notes]);
+  assert.ok(!buildTranscript(messages,branch,new Map(),legacy,'full').entries.some(entry=>entry.text==='Saved notebook'));
+});
+
+// ---- In-memory drafts and whole-group range summaries ----------------------
+
+const branchMessages = branch => branch.filter(row => row.type === "message").map(row => row.message);
+const asOverlay = journal => journal.map(item => ({ type: "custom", customType: item.entryType, data: item.payload }));
+const noteRecord = notes => ({ type: "custom", customType: TRANSCRIPT_ENTRY, data: { notes } });
+
+// u1 opens the work, a1 and a2 are complete tool turns, u3 is the active user turn.
+function rangeFixture() {
+  const branch = [
+    msg("u1", "user", "Start the audit."),
+    assistant("a1", [text("Reading the notes."), call("t1", "read")]),
+    resultEntry("r1", "t1", "read", "notes " + "N".repeat(300)),
+    msg("u2", "user", "Check the logs too."),
+    assistant("a2", [text("Checking logs."), call("t2", "bash")]),
+    resultEntry("r2", "t2", "bash", "logs " + "L".repeat(300)),
+    msg("u3", "user", "Now finish and report."),
+    assistant("a3", [text("Done.")], { stopReason: "stop" }),
+  ];
+  return { branch, messages: branchMessages(branch) };
+}
+
+function rangeOver(branch, firstGroup, lastGroup, summary = "Short.") {
+  const lastDoc = buildTranscript(branchMessages(branch), branch, new Map(), readStructural(branch), "safe");
+  return prepareTranscriptRange({ lastDoc, scope: "safe", branch, edits: new Map(), firstGroup, lastGroup, summary });
+}
+
+test("prepareTranscriptEdit gives in-memory drafts the file verdict, including stale and invalid drafts", t => {
+  const dir = temporary(t);
+  const { branch, messages } = fixture();
+  const doc = buildTranscript(messages, branch, new Map(), emptyStructural(), "safe");
+  const draft = copy(doc);
+  entry(draft, "t1").text = "short read summary";
+  const valid = prepareTranscriptEdit({ text: JSON.stringify(draft), lastDoc: doc, scope: "safe", branch, edits: new Map() });
+  assert.equal(valid.status, "changed", valid.reason);
+  const fromFile = adoptTranscript({ path: writeEdited(dir, draft), lastDoc: doc, scope: "safe", branch, edits: new Map() });
+  assert.deepEqual(valid.journal, fromFile.journal);
+  assert.deepEqual(valid.revert, fromFile.revert);
+
+  // The same valid draft is stale once the branch's tool result has moved on.
+  const moved = new Map([["t1", `${markerFor("t1")}\nalready shortened`]]);
+  const stale = prepareTranscriptEdit({ text: JSON.stringify(draft), lastDoc: doc, scope: "safe", branch, edits: moved });
+  assert.equal(stale.status, "rejected");
+  assert.match(stale.reason, /changed since the transcript was built/);
+
+  // A draft that rewrites a read-only user message is invalid in safe scope.
+  const invalid = copy(doc);
+  entry(invalid, "u1").text = "Short.";
+  const bad = prepareTranscriptEdit({ text: JSON.stringify(invalid), lastDoc: doc, scope: "safe", branch, edits: new Map() });
+  assert.equal(bad.status, "rejected");
+  assert.match(bad.reason, /read-only/);
+  assert.equal(prepareTranscriptEdit({ text: "{not json", lastDoc: doc, scope: "safe", branch, edits: new Map() }).status, "rejected");
+});
+
+test("prepareTranscriptRange omits an inclusive run of whole groups behind one reversible summary", () => {
+  const { branch, messages } = rangeFixture();
+  const before = JSON.stringify(branch);
+  const range = rangeOver(branch, "g:a1", "g:a2", "Read the notes and checked the logs.");
+  assert.equal(range.status, "changed", range.reason);
+  assert.deepEqual(range.changes.omitGroups, ["g:a1", "g:u2", "g:a2"]);
+  assert.deepEqual(range.journal.map(item => item.entryType), [TRANSCRIPT_ENTRY]);
+  assert.deepEqual(range.revert.map(item => item.entryType), [TRANSCRIPT_ENTRY]);
+  assert.equal(JSON.stringify(branch), before, "the raw branch is never rewritten");
+  assert.ok(!JSON.stringify(range.journal).includes("N".repeat(50)), "the journal stores the summary, not raw tool output");
+
+  const summaryId = range.changes.notes.at(-1).id;
+  const forward = [...branch, ...asOverlay(range.journal)];
+  const applied = buildTranscript(messages, forward, new Map(), readStructural(forward), "safe");
+  assert.deepEqual(applied.entries.map(row => row.id), ["u1", summaryId, "u3", "a3"]);
+  assert.equal(applied.entries[1].role, "note");
+  assert.equal(applied.entries[1].text, "Read the notes and checked the logs.");
+  const provider = applyStructural(messages, forward, readStructural(forward));
+  assert.equal(provider.filter(message => typeof message.content === "string" && message.content.startsWith("[note] ")).length, 1);
+
+  const doc = buildTranscript(messages, branch, new Map(), emptyStructural(), "safe");
+  const undone = [...forward, ...asOverlay(range.revert)];
+  const restored = buildTranscript(messages, undone, new Map(), readStructural(undone), "safe");
+  assert.deepEqual(restored.entries, doc.entries);
+  assert.equal(restored.hash, doc.hash);
+  assert.deepEqual(readStructural(undone).notes, []);
+});
+
+test("range summaries keep their ordinal place at the start or after the group before, without moving existing notes", () => {
+  const { branch, messages } = rangeFixture();
+
+  // Group-before anchor: notes on both sides of the range keep their positions.
+  const middle = [...branch, noteRecord([{ id: "n-before", afterId: "u1", text: "keep before" }, { id: "n-after", afterId: "u3", text: "keep after" }])];
+  const middleDoc = buildTranscript(messages, middle, new Map(), readStructural(middle), "safe");
+  assert.deepEqual(middleDoc.entries.map(row => row.id), ["u1", "n-before", "a1", "t1", "u2", "a2", "t2", "u3", "n-after", "a3"]);
+  const cut = rangeOver(middle, "g:a1", "g:a2");
+  assert.equal(cut.status, "changed", cut.reason);
+  const cutBranch = [...middle, ...asOverlay(cut.journal)];
+  const cutDoc = buildTranscript(messages, cutBranch, new Map(), readStructural(cutBranch), "safe");
+  assert.deepEqual(cutDoc.entries.map(row => row.id), ["u1", "n-before", cut.changes.notes.at(-1).id, "u3", "n-after", "a3"]);
+  const back = [...cutBranch, ...asOverlay(cut.revert)];
+  assert.deepEqual(buildTranscript(messages, back, new Map(), readStructural(back), "safe").entries, middleDoc.entries);
+  assert.deepEqual(readStructural(back).notes, readStructural(middle).notes);
+
+  // Beginning anchor: a note that opens the transcript stays first.
+  const head = [...branch, noteRecord([{ id: "n-start", afterId: null, text: "keep first" }])];
+  const headDoc = buildTranscript(messages, head, new Map(), readStructural(head), "safe");
+  assert.deepEqual(headDoc.entries.map(row => row.id), ["n-start", "u1", "a1", "t1", "u2", "a2", "t2", "u3", "a3"]);
+  const opening = rangeOver(head, "g:u1", "g:a1");
+  assert.equal(opening.status, "changed", opening.reason);
+  assert.equal(opening.changes.notes.at(-1).afterId, null);
+  const openingBranch = [...head, ...asOverlay(opening.journal)];
+  const openingDoc = buildTranscript(messages, openingBranch, new Map(), readStructural(openingBranch), "safe");
+  assert.deepEqual(openingDoc.entries.map(row => row.id), ["n-start", opening.changes.notes.at(-1).id, "u2", "a2", "t2", "u3", "a3"]);
+});
+
+test("range summaries refuse existing notes inside the range or anchored to its last entry", () => {
+  const { branch } = rangeFixture();
+  const inside = rangeOver([...branch, noteRecord([{ id: "n-inside", afterId: "u2", text: "inside" }])], "g:a1", "g:a2");
+  assert.equal(inside.status, "rejected");
+  assert.match(inside.reason, /note/);
+  const tail = rangeOver([...branch, noteRecord([{ id: "n-tail", afterId: "t2", text: "tail" }])], "g:a1", "g:a2");
+  assert.equal(tail.status, "rejected");
+  assert.match(tail.reason, /note/);
+});
+
+test("range summaries fail closed on the active turn, images, signed reasoning, broken tool pairs and native rows", () => {
+  const { branch } = rangeFixture();
+  const swap = (id, make) => branch.map(row => (row.id === id ? make() : row));
+
+  // The latest user turn and everything after it are protected.
+  assert.match(rangeOver(branch, "g:a2", "g:u3").reason, /current user turn/);
+  assert.match(rangeOver(branch, "g:u3", "g:u3").reason, /current user turn/);
+
+  // Images are never reduced to summary text.
+  const imaged = swap("u2", () => msg("u2", "user", [text("Check the logs too."), { type: "image", data: "aGVsbG8=", mimeType: "image/png" }]));
+  assert.match(rangeOver(imaged, "g:u2", "g:u2").reason, /image/);
+
+  // Signed reasoning is protected.
+  const signed = swap("a2", () => assistant("a2", [{ type: "thinking", thinking: "private", thinkingSignature: "sig" }, text("Checking logs."), call("t2", "bash")]));
+  assert.match(rangeOver(signed, "g:a2", "g:a2").reason, /signed|thinking/);
+
+  // A call without its result, and a result without its call, cannot be cut out.
+  const partial = swap("a2", () => assistant("a2", [text("Checking logs."), call("t2", "bash"), call("t4", "grep")]));
+  assert.match(rangeOver(partial, "g:a2", "g:a2").reason, /partial/);
+  const orphan = [...branch.slice(0, 3), resultEntry("rx", "tx", "read", "orphan output"), ...branch.slice(3)];
+  assert.match(rangeOver(orphan, "g:tx", "g:tx").reason, /orphan/);
+
+  // Native compaction rows cannot be crossed; one outside the range does not block it.
+  const compacted = [...branch.slice(0, 4), { type: "compaction", summary: "older turns", firstKeptEntryId: "u2", tokensBefore: 12000 }, ...branch.slice(4)];
+  assert.match(rangeOver(compacted, "g:a1", "g:a2").reason, /native/);
+  const preceded = [{ type: "compaction", summary: "older turns", firstKeptEntryId: "u1", tokensBefore: 12000 }, ...branch];
+  assert.equal(rangeOver(preceded, "g:a1", "g:a2").status, "changed");
+});
+
+test("range summaries reject stale, omitted, unknown and positional group ids", () => {
+  const { branch, messages } = rangeFixture();
+  assert.match(rangeOver(branch, "g:ghost", "g:a2").reason, /Unknown group/);
+
+  const omittedDoc = buildTranscript(messages, branch, new Map(), { ...emptyStructural(), omitGroups: ["g:a1"] }, "safe");
+  const omitted = prepareTranscriptRange({ lastDoc: omittedDoc, scope: "safe", branch, edits: new Map(), firstGroup: "g:a1", lastGroup: "g:a2", summary: "Short." });
+  assert.equal(omitted.status, "rejected");
+  assert.match(omitted.reason, /omitted/);
+
+  const staleDoc = buildTranscript(messages, branch, new Map(), emptyStructural(), "safe");
+  const stale = prepareTranscriptRange({ lastDoc: staleDoc, scope: "safe", branch, edits: new Map([["t2", `${markerFor("t2")}\nlogs`]]), firstGroup: "g:a2", lastGroup: "g:a2", summary: "Short." });
+  assert.equal(stale.status, "rejected");
+  assert.match(stale.reason, /changed since the transcript was built/);
+
+  const hostMessages = [messages[0], { role: "user", content: "a host message with no branch identity" }, ...messages.slice(1)];
+  const hostDoc = buildTranscript(hostMessages, branch, new Map(), emptyStructural(), "safe");
+  assert.ok(hostDoc.entries.some(row => row.group === "g:pos:1"));
+  const positional = prepareTranscriptRange({ lastDoc: hostDoc, scope: "safe", branch, edits: new Map(), firstGroup: "g:pos:1", lastGroup: "g:a1", summary: "Short." });
+  assert.equal(positional.status, "rejected");
+  assert.match(positional.reason, /positional/);
+});
+
+test("range summaries must be non-empty, shorter than what they replace, and ordered", () => {
+  const { branch } = rangeFixture();
+  assert.match(rangeOver(branch, "g:a1", "g:a2", "   ").reason, /empty/);
+  assert.match(rangeOver(branch, "g:a1", "g:a2", "x".repeat(5000)).reason, /shorter/);
+  assert.match(rangeOver(branch, "g:a2", "g:a1").reason, /reversed/);
+});
+
+test("range summaries never split a group with a note between its entries", () => {
+  const { branch } = rangeFixture();
+  const split = rangeOver([...branch, noteRecord([{ id: "n-split", afterId: "a1", text: "split" }])], "g:a1", "g:a2");
+  assert.equal(split.status, "rejected");
+  assert.match(split.reason, /whole groups/);
+});
+
+test("committed overlay transactions replay through readStructural and their settle markers add nothing", () => {
+  const { branch, messages } = rangeFixture();
+  const range = rangeOver(branch, "g:a1", "g:a2", "Read the notes and checked the logs.");
+  assert.equal(range.status, "changed", range.reason);
+  const staged = stageTranscriptTransaction("range-test", { journal: range.journal, revert: range.revert });
+  const committed = [...branch, { type: "custom", customType: staged.entry.entryType, data: staged.entry.payload }];
+  const marker = settleTranscriptTransaction("range-test", staged.id);
+  const settled = [...committed, { type: "custom", customType: marker.entryType, data: marker.payload }];
+  assert.deepEqual(readStructural(committed).omitGroups, ["g:a1", "g:u2", "g:a2"]);
+  assert.deepEqual(readStructural(settled), readStructural(committed));
+  const applied = buildTranscript(messages, settled, new Map(), readStructural(settled), "safe");
+  assert.deepEqual(applied.entries.map(row => row.id), ["u1", range.changes.notes.at(-1).id, "u3", "a3"]);
 });

@@ -1,6 +1,6 @@
 {
   "name": "omp-freehand",
-  "version": "40.0.0",
+  "version": "0.40.1",
   "private": true,
   "type": "module",
   "description": "Native-first model autonomy and reversible context management for OMP",
@@ -14,17 +14,21 @@
         "type": "enum",
         "values": [
           "inherit",
-          "stock",
-          "native",
-          "balanced",
-          "autonomous",
-          "raw",
-          "off",
+          "unchained",
           "freehand",
-          "hybrid"
+          "freehand-core",
+          "hybrid",
+          "freehand-omp",
+          "raw",
+          "autonomous",
+          "balanced",
+          "guided",
+          "native",
+          "stock",
+          "off"
         ],
         "default": "inherit",
-        "description": "A bundle of the settings below, applied to every agent Freehand runs in. Settings you set explicitly still override the preset. Agents and Models can give one agent or model its own preset; /freehand preset changes only the current session. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. inherit: No preset: use your saved Freehand profile (/freehand profile save) and the individual settings below; with no saved profile, Freehand adds its freehand_context tool and leaves the stock prompt alone. stock: Freehand does nothing in the session: no freehand_context tool, no prompt changes, no meter or pulses, and no OMP setting overrides. The same as running without the plugin. native: Stock OMP prompt and full skill list, plus the freehand_context tool for inspecting and trimming context. Pulses only when you ask (/freehand pulse). balanced: Minimal prompt style (one stock tactics paragraph replaced), compact skill catalog, all native tools plus freehand_context, and a short resource pulse in the model's context every 8 turns. autonomous: Freehand prompt style (recognized stock workflow rules replaced with short neutral ones; project rules kept), compact skill catalog, all native tools plus freehand_context, and a periodic pulse. raw: Like Autonomous, but the raw prompt style also shortens more stock policy lines. Experimental. off: Freehand stays loaded but inactive: native tools, stock prompt, no overrides. Unlike Stock OMP, /freehand commands in the session still work, so you can switch it back on. freehand: The FreeHand paper setup. Only bash, wait and yield. OMP's prompt is replaced by a ~200-word runtime description (project context and skill catalog kept). The conversation is an editable transcript file. A neutral meter line each turn, no Freehand advice. Compaction only near the window limit (window minus 16,384 tokens). Todo reminders, TTSR and intent tracing off; raw bash output. hybrid: Same as Freehand, but keeps the core tools (bash, read, grep, write, task, …) and the memory tools, and offers both the freehand_context tool and the transcript file."
+        "description": "The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. inherit: A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only a saved profile or the settings you save explicitly change it. unchained: Pure Freehand plus skillMode=off (OMP's skillful=false, so no skill list in the prompt), transcriptScope=full (the transcript file may also shorten and move your and the model's text) and autoPrune=off (no automatic removal of stale tool output). The rest is Pure Freehand: toolProfile=bash, promptMode=descriptive, memoryMode=lean, meter telemetry with meterStyle=freehand, cues off, contextAccess=file, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, editTiming=immediate. In practice: The most hands-off Freehand setting. The model works in a bare harness with Bash, a short runtime description and a meter line on each tool result, with no skill list and no workflow rules in the prompt. OMP no longer prunes old tool output on its own, so the model's transcript edits and compaction do all the tidying, and the model may also shorten your messages there. Watch the meter on long runs and review what it trims, because this setting trusts the model with more of the history. freehand: toolProfile=bash: Bash for file and shell work, with OMP-native task, wait, yield and checkpoint/rewind kept when OMP enabled them. promptMode=descriptive: a ~200-word runtime description with no workflow rules. skillMode=catalog. memoryMode=lean. contextAccess=file: the transcript file only, no freehand_context tool. transcriptScope=safe. telemetry=meter with meterStyle=freehand, a meter line on tool results every Pulse interval turns. cues off. compaction=freehand. reminders, ttsr and intentTracing off. bashOutput=raw. autoPrune native. editTiming=immediate. In practice: It feels like working in a terminal with a careful collaborator. The model reads, searches and edits through Bash, and the short prompt leaves more of the window for your work. Every tool result carries a quiet meter line with the turn number and the context size, so the window stays in view. When it nears the limit, OMP compacts just before it would overflow. Old tool results can be trimmed in the transcript file, while your messages and the model's own text stay exactly as written. freehand-core: toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=lean: OMP memory tools removed. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate. In practice: The model gets a small, familiar toolbox. Read, grep and write sit beside Bash, so simple file work rarely needs improvised shell commands. It can trim its own context with freehand_context and also edit the transcript file, so there are two ways to make changes. OMP memory tools stay off, which keeps the tool list lean, while the meter and near-limit compaction work as in Pure Freehand. hybrid: toolProfile=hybrid (the core tool list above, plus freehand_context), contextAccess=both and memoryMode=native, so OMP's memory tools stay. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate. The hybrid command name is retained for existing configurations. In practice: It is Basic Tools with a memory. The model keeps the same small core toolbox, the freehand_context tool and the transcript file, and it can also reach OMP's memory tools to recall, retain and reflect on earlier work. Those few extra tools make the tool list a little longer than in the core variant. The meter and near-limit compaction behave as in Pure Freehand. freehand-omp: toolProfile=native: every OMP tool plus freehand_context. contextAccess=both. memoryMode=native. compaction=native, reminders=native, ttsr=native, intentTracing=native and bashOutput=native, so OMP's own settings apply. Freehand's descriptive prompt, skillMode=catalog, transcriptScope=safe, meter telemetry with meterStyle=freehand, cues off, editTiming=immediate and autoPrune=native stay in place. In practice: This is OMP with Freehand's eyes. Every native tool stays, and so do OMP's own compaction, todo reminders, stream rules, intent labels and shell output handling. The prompt is Freehand's short descriptive runtime description, and a meter line rides on tool results so the window stays in view. The model can trim context both ways, with freehand_context and the transcript file, while OMP does the heavy lifting when the window fills. raw: toolProfile=native: every OMP tool plus freehand_context. promptMode=raw: the Freehand prompt with more stock policy lines shortened (experimental). skillMode=catalog. memoryMode=native. telemetry=auto: a pulse every Pulse interval (8) turns, as plain numbers because cues are off. cues=off. reminders=off: todo.reminders=false and todo.midRunNudges=off. compaction=last-resort: thresholdPercent set to the Last-resort reserve (95% by default), with idle compaction and per-model thresholds off and cache warming pinned to keepalive. In practice: Choose Raw when you want the model to receive the least instruction. Several stock policy lines are shortened, the guidance paragraph and todo reminders are off, and compaction waits until the window is nearly full. Pulses report plain numbers every few turns. Raw is experimental, so check that the model still follows your project rules on tasks that leaned on the stock wording. autonomous: toolProfile=native: every OMP tool plus freehand_context. promptMode=freehand: recognized stock workflow rules (exploration, delegation, verification, delivery) replaced with short neutral versions, project rules kept. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. Other settings stay at OMP defaults: cues on, compaction native, reminders native. In practice: The model is asked to decide and act on its own judgement rather than follow a checklist. The stock workflow rules become short neutral ones, and skills appear as a compact list. It keeps every OMP tool, so delegation, verification and delivery work the way the model normally does. A short pulse arrives every few turns, so you can follow the window's growth without reading each tool result. A good default when you want the model to drive. balanced: toolProfile=native: every OMP tool plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. editTiming=cache-aware: while the cache is warm, an edit is held unless it touches only the last ~8k tokens or pays back the cache rebuild within 10 requests. Other settings stay at OMP defaults. In practice: Balanced is the everyday choice. The prompt is almost stock, so the model still sounds like OMP, and the skill list is compact. Every few turns a small pulse shows the context size and cache share. Context edits are gentle: while the cache is warm, an edit that costs more than it saves waits until the cache cools or the edit pays for itself, so a small trim never forces a large cache rebuild. guided: toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full. memoryMode=native. contextAccess=tool: freehand_context only, no transcript file. cues=on: a guidance paragraph each request. telemetry=adaptive: a pulse only when context passes the Pressure threshold (60% by default), when large tool outputs accumulate, or when the cache goes cold after a model switch. In practice: It looks and feels like stock OMP: the prompt, the full skill list and every tool stay as they are. What changes is that freehand_context is available to trim old results, and a short guidance paragraph explains how to use it. Pulses stay quiet until something matters, such as a full window, a build-up of large tool outputs or a cold cache after a model switch. A good starting point when you want OMP's guidance with a safety net. native: toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full (OMP's skill section). memoryMode=native. telemetry=manual: pulses only on /freehand pulse or freehand_context action=pulse. Other settings stay at OMP defaults: cues on, contextAccess=tool, compaction native. In practice: It feels like stock OMP. The prompt, skills and tools are what you would normally see, and the context tool is there when you want to trim or inspect the window. Nothing is printed unless you ask: type /freehand pulse to see the numbers. It is the gentlest way to try Freehand without changing the prompt. stock: Freehand does nothing in the session: no freehand_context tool, no prompt changes, no meter or pulses, and no OMP setting overrides. The same as running without the plugin. In practice: Nothing Freehand adds runs in this session: no context tool, no meter, no prompt edits and no setting overrides. Pick it for an agent or model that must behave exactly like stock OMP, such as a reviewer that should see the untouched prompt and tools. off: Freehand stays loaded but inactive: native tools, stock prompt, no overrides. Unlike Full OMP, /freehand commands in the session still work, so you can switch it back on."
       },
       "promptMode": {
         "type": "enum",
@@ -42,7 +46,17 @@
       "promptProjectContext": {
         "type": "boolean",
         "default": true,
-        "description": "Descriptive prompt style only: whether your AGENTS.md, project context, user rules and workstation info stay in the prompt after the runtime description. true: The runtime description is followed by your project and user context, as in the stock prompt. false: Only the runtime description (and the skill list, if on); project rules and user instructions are left out."
+        "description": "Whether recognized project and user context stays in the system prompt, across prompt styles. This does not control the harness style or skill list. true: Your project and user context stay in the prompt, as in the stock prompt (after the runtime description in Descriptive style). false: Omits recognized AGENTS.md, project rules, workstation information, memory context and user instruction sections. Other parts of the prompt still follow their own settings."
+      },
+      "targetConfigs": {
+        "type": "string",
+        "default": "",
+        "description": "Exact OMP model and role configurations stored by Freehand. Model configs take precedence over role configs; unassigned targets inherit OMP rules."
+      },
+      "customPresets": {
+        "type": "string",
+        "default": "",
+        "description": "Define named variants with name=base+setting:value;other=base+setting:value, e.g. name=freehand+compaction:native;other=hybrid+meterStyle:percent. Bases are active built-ins, not Full OMP or Off; overrides are concrete setting values, not routing or discovery settings, and never grant permissions. Select names in Agents or Models, or with /freehand preset. Manage presets can delete saved entries individually. Type none here to clear the list when nothing refers to it."
       },
       "toolProfile": {
         "type": "enum",
@@ -54,17 +68,17 @@
           "off"
         ],
         "default": "inherit",
-        "description": "Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Explicit extra-tool grants (/freehand dynamic) are separate. inherit: Use the value from the active preset or your saved Freehand profile; with neither, Native. native: Every tool OMP enabled, plus freehand_context. hybrid: Only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind (plus memory tools if Memory tools is Native), plus freehand_context. bash: Only bash, wait and yield, plus freehand_context unless Context access is Transcript file. off: Native tools only, and Freehand's prompt changes and overrides are off for the session."
+        "description": "Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Memory visibility is separate. Built-in profiles keep context_notes, new_context, read and grep when OMP has enabled all four and notes-backed context windows are on. Custom tool lists remain explicit. Explicit extra-tool grants (/freehand dynamic) are separate. inherit: Use the value from the active preset or your saved Freehand profile; with neither, Native. native: Every tool OMP enabled, except memory tools if set to Lean. Includes freehand_context when Context access includes the tool. hybrid: Only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. Memory tools follow Memory tools. bash: Keeps bash and OMP-native task, wait, yield, and the checkpoint/rewind pair when OMP enabled them. Notes-backed context and memory tools follow their own settings. Includes freehand_context when Context access includes the tool. off: Kept so older saved settings still load: it turns Freehand off for the session like Preset → Off. The editor no longer offers it, because a tool setting should not switch off other settings."
       },
       "agents": {
         "type": "string",
         "default": "main",
-        "description": "Which agents Freehand runs in, comma-separated: main (your session), all (every subagent), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own preset, e.g. main=freehand,task=hybrid,scout=stock; a subagent without its own preset uses all=…, then the global Preset. /freehand agents overrides this until OMP restarts."
+        "description": "Which agents Freehand runs in, comma-separated: main (your session), all (every subagent except advisor unless explicitly named), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own built-in or customPresets name, e.g. main=freehand,task=hybrid,scout=stock; a subagent without its own preset uses all=…, then the global Preset. /freehand agents overrides this until OMP restarts."
       },
       "models": {
         "type": "string",
         "default": "",
-        "description": "Presets by model, comma-separated pattern=preset, e.g. *deepseek-v4.1-flash*=stock,*opus-5.5*=freehand. A pattern matches the whole provider/model or the model id alone, case-insensitive; * matches anything. The first matching rule wins and beats the agent's preset, but never brings in an agent that Agents leaves out. Switching models re-applies the rules at the next prompt. Empty means no model rules."
+        "description": "Presets by model, comma-separated pattern=preset, e.g. @default=balanced,@task=hybrid,*opus-5.5*=freehand. A pattern matches the whole provider/model or model id alone, case-insensitive; * matches anything. Or use native OMP role selectors, including @default, @task, @smol, @slow and @plan (and any other valid @role name), to match the model assigned to that role, not how the session was selected. The first matching rule wins over the agent preset and may use a customPresets name, but never brings in an agent that Agents leaves out. Switching models re-applies rules at the next prompt. Type none in the settings form to remove all model rules."
       },
       "skillMode": {
         "type": "enum",
@@ -85,7 +99,7 @@
           "lean"
         ],
         "default": "inherit",
-        "description": "Hybrid tool access only: whether the memory tools stay. Stored memories and OMP's memory settings are unchanged. inherit: Use the value from the active preset or your saved Freehand profile; with neither, Lean. native: Keeps recall, retain, reflect, memory_edit, learn and manage_skill in the hybrid tool set. lean: Removes those memory tools from the hybrid tool set."
+        "description": "Whether OMP's memory tools (recall, retain, reflect, memory_edit, learn, manage_skill) stay, in every Tool access setting. Stored memories and OMP's memory settings are unchanged. inherit: Use the value from the active preset or your saved Freehand profile; with neither, Native. native: Built-in tool profiles keep the memory tools OMP enabled. With a custom profile, only the memory tools selected in its tool list are kept. lean: Removes the memory tools from the model's tool list, whatever Tool access is."
       },
       "cues": {
         "type": "enum",
@@ -95,7 +109,7 @@
           "off"
         ],
         "default": "inherit",
-        "description": "Whether Freehand adds its own guidance. Tools and data stay available either way. inherit: Use the value from the active preset or your saved Freehand profile; with neither, On. on: Appends a short paragraph to the system prompt each request explaining the freehand_context actions, and pulses include suggestions (which results look reclaimable). off: No guidance paragraph; automatic pulses become plain meter lines with numbers only, and adaptive pulses stop."
+        "description": "Whether Freehand adds its own guidance. Tools and data stay available either way. inherit: Use the value from the active preset or your saved Freehand profile; with neither, On. on: Appends a short paragraph to the system prompt each request: the freehand_context actions, or with Context access Transcript file, how the transcript file can be edited. Pulses include suggestions (which results look reclaimable). off: No guidance paragraph; automatic pulses become plain meter lines with numbers only, and adaptive pulses still report numbers when triggered."
       },
       "reminders": {
         "type": "enum",
@@ -168,7 +182,7 @@
           "percent"
         ],
         "default": "inherit",
-        "description": "The meter line's format. Only used when Telemetry is Meter; both show the same numbers. inherit: Use the value from the active preset or your saved Freehand profile; with neither, Percent. freehand: [harness] turn 12 | context 84,000 / 1,000,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | $0.84 | 6.2 min elapsed. Turns count up from 1 across the session; context is the last request's input. percent: [meter] turn 12 | ctx 84k/1M (8.4%) | tok … cached …% | $0.84 | elapsed."
+        "description": "The format of Freehand's resource lines: the meter line and the first line of every pulse (automatic, adaptive or on request). Both show the same numbers. inherit: Use the value from the active preset or your saved Freehand profile; with neither, Percent. freehand: [harness] turn 12 | context 84,000 / 1,000,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | $0.84 | 6.2 min elapsed. Turns count up from 1 across the session; context is the last request's input. Pulses start with the same line. percent: [meter] turn 12 | ctx 84k/1M (8.4%) | tok … cached …% | $0.84 | elapsed. Pulses keep their compact [FH pulse] ctx~… line."
       },
       "editTiming": {
         "type": "enum",
@@ -178,7 +192,7 @@
           "cache-aware"
         ],
         "default": "inherit",
-        "description": "When the model's transcript-file edits reach the model. An edit changes history from that point on, so the provider's prompt cache is rebuilt from there. inherit: Use the value from the active preset or your saved Freehand profile; with neither, Immediate. immediate: Every edit applies at the next request, as in FreeHand. cache-aware: While the cache is warm (same model, last request under 5 minutes ago), an edit is held unless it touches only the last ~8k tokens or the tokens it removes pay back the cache rebuild within 10 requests. Held edits apply once the cache goes cold or they pay off."
+        "description": "When the model's context edits reach the model, whether made with freehand_context or in the transcript file. An edit changes history from that point on, so the provider's prompt cache is rebuilt from there. inherit: Use the value from the active preset or your saved Freehand profile; with neither, Immediate. immediate: Every edit applies at the next request, as in FreeHand. cache-aware: While the cache is warm (same model, last request under 5 minutes ago), an edit is held unless it touches only the last ~8k tokens or the tokens it removes pay back the cache rebuild within 10 requests. Held edits apply once the cache goes cold or they pay off."
       },
       "telemetryInterval": {
         "type": "number",
@@ -186,7 +200,7 @@
         "max": 128,
         "step": 1,
         "default": 8,
-        "description": "Completed turns between automatic pulses or meter lines, 1-128 (1 = every turn). If unset, a meter shows every turn and pulses every 8 turns."
+        "description": "Completed turns between Auto pulses, UI updates or Meter lines, 1–128. Manual and Adaptive are not interval-based. If unset, a meter shows every turn and pulses every 8 turns."
       },
       "contextAccess": {
         "type": "enum",
@@ -251,7 +265,7 @@
       "statusIndicator": {
         "type": "boolean",
         "default": true,
-        "description": "A compact FH entry in OMP's status bar (interactive sessions only). true: Shows FH: with the prompt style, any effort ceiling, and paused when context edits are paused. false: No status bar entry."
+        "description": "A compact FH entry in OMP's status bar (interactive sessions only). true: Shows FH: with the active session preset (prompt style when inherited), any effort ceiling, and paused when context edits are paused. false: No status bar entry."
       },
       "quietStartup": {
         "type": "boolean",
@@ -275,6 +289,8 @@
   },
   "scripts": {
     "test": "node --experimental-strip-types --import ./tests/host-hooks.mjs --test tests/*.test.mjs",
-    "bench:local": "node --experimental-strip-types scripts/perf.mjs"
+    "bench:local": "node --experimental-strip-types scripts/perf.mjs",
+    "bench:omp": "node scripts/benchmark-omp.mjs",
+    "check:result": "node --experimental-strip-types scripts/check-omp-result.mjs"
   }
 }

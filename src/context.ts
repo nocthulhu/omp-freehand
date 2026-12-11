@@ -6,6 +6,8 @@ import { join, isAbsolute, dirname } from "node:path";
 
 import { ENTRY, BATCH_ENTRY, MAX_TRANSCRIPT_BYTES, MAX_TRANSCRIPT_ROWS, modelKey, finite, normalizeUsage } from "./common.ts";
 import type { Edit, Result, TranscriptRow, AssistantRow, State } from "./common.ts";
+import { transcriptTransactionParts } from "./transcript-journal.ts";
+import type { TranscriptOverlayRecord } from "./transcript-journal.ts";
 
 export function isResult(m: unknown): m is Result {
   if (!m || typeof m !== "object") return false;
@@ -48,8 +50,18 @@ export function textOnly(m: Result): boolean {
 }
 export function applyRecordedEdit(edits:Map<string,string>,e:any){
   if(e.type!=="custom")return;
-  const records=e.customType===ENTRY?[e.data]:e.customType===BATCH_ENTRY&&Array.isArray(e.data?.edits)?e.data.edits:[];
-  for(const value of records){const d=value as Edit|undefined;if(!d||typeof d.id!=="string")continue;if(typeof d.replacement==="string")edits.set(d.id,d.replacement);else if(d.replacement===null)edits.delete(d.id);}
+  // A transaction envelope contributes its forward (commit) or inverse (rollback) records.
+  const parts=transcriptTransactionParts(e);
+  if(parts){for(const part of parts)applyOverlayRecord(edits,part);return;}
+  applyOverlayRecord(edits,e);
+}
+function applyOverlayRecord(edits:Map<string,string>,e:TranscriptOverlayRecord){
+  if(e.customType===ENTRY)applyEditValue(edits,e.data);
+  else if(e.customType===BATCH_ENTRY&&typeof e.data==="object"&&e.data!==null&&"edits" in e.data&&Array.isArray(e.data.edits))for(const value of e.data.edits)applyEditValue(edits,value);
+}
+function applyEditValue(edits:Map<string,string>,value:unknown){
+  const d=value as Edit|undefined;if(!d||typeof d.id!=="string")return;
+  if(typeof d.replacement==="string")edits.set(d.id,d.replacement);else if(d.replacement===null)edits.delete(d.id);
 }
 export function readEdits(branch:readonly any[]):Map<string,string>{const edits=new Map<string,string>();for(const e of branch)applyRecordedEdit(edits,e);return edits;}
 export function scanContextBranch(branch:readonly any[],activeIds:ReadonlyMap<string,number[]>,includeEdits:boolean){

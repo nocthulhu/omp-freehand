@@ -1,18 +1,25 @@
 import {execFile} from "node:child_process";
 import {basename} from "node:path";
-import {schemaDescription} from "./setting-docs.ts";
+import {SETTING_DOCS, schemaDescription} from "./setting-docs.ts";
 // V40: Native plugin configuration. OMP owns reading/merging/writing its settings.
 // This adapter only consumes allowlisted preference fields. Neither project settings
 // nor a preset can create an effort grant, an assistant grant, or a dynamic tool grant.
 export const PLUGIN_NAME = "omp-freehand";
+export const VERSION = "0.40.1";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
-export const RULE_PRESETS = ["stock","native","balanced","autonomous","raw","off","freehand","hybrid"] as const;
+// Stable command IDs, in order from fewer harness instructions to full OMP.
+export const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","hybrid","freehand-omp","raw","autonomous","balanced","guided","native"] as const;
+export type PresetBase = typeof ACTIVE_PRESET_BASES[number];
+export const PRESET_SPECTRUM = [...ACTIVE_PRESET_BASES,"stock"] as const;
+export const RULE_PRESETS = [...PRESET_SPECTRUM,"off"] as const;
 export type RulePreset = typeof RULE_PRESETS[number];
 export const SETTINGS_SCHEMA = {
   preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:schemaDescription("preset")},
   promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:schemaDescription("promptMode")},
   promptProjectContext:{type:"boolean",default:true,description:schemaDescription("promptProjectContext")},
+  targetConfigs:{type:"string",default:"",description:schemaDescription("targetConfigs")},
+  customPresets:{type:"string",default:"",description:schemaDescription("customPresets")},
   toolProfile:{type:"enum",values:["inherit","native","hybrid","bash","off"],default:"inherit",description:schemaDescription("toolProfile")},
   agents:{type:"string",default:"main",description:schemaDescription("agents")},
   models:{type:"string",default:"",description:schemaDescription("models")},
@@ -81,32 +88,221 @@ export function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|n
   return {cues,meter,meterStyle,editTiming,contextAccess,transcriptScope,compactionMode,compactionReserve,promptProjectContext,reminders,ttsr,intentTracing,bashOutput,autoPrune};
 }
 export const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,meterStyle:"percent" as MeterStyle,editTiming:"immediate" as EditTiming,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode,ttsr:"native" as TtsrMode,intentTracing:"native" as IntentTracingMode,bashOutput:"native" as BashOutputMode,autoPrune:"native" as AutoPruneMode} as const;
+// Common settings for the descriptive-prompt rungs. Changing a rung is not
+// permission escalation: each tool profile can only retain OMP's selection.
+const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"} as const;
 export const PRESETS = {
   native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
-  balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
+  balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware"},
   autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
-  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
+  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort"},
   off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
-  // True Freehand: bash-only native surface, descriptive prompt, transcript
-  // and FreeHand compaction (window - 16384), raw bash output. Presets never create grants.
-  freehand:{profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
-  hybrid:{profile:"hybrid",promptMode:"descriptive",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"both",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"},
+  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off"},
+  freehand:PURE_FREEHAND,
+  "freehand-core":{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both"},
+  hybrid:{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both",memoryMode:"native"},
+  "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native"},
+  guided:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",contextAccess:"tool",cues:"on"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];
-export type AgentScope = {main:boolean;all:boolean;names:string[];presets:Record<string,RulePreset>};
+export type CustomPresetDefinition = {base:RulePreset;overrides:NativePreferences};
+export type CustomPresetMap = ReadonlyMap<string,CustomPresetDefinition>;
+export type AgentScope = {main:boolean;all:boolean;names:string[];presets:Record<string,string>};
 const isRulePreset=(v:string):v is RulePreset=>(RULE_PRESETS as readonly string[]).includes(v);
-export function parseAgentScope(text:unknown):AgentScope|{error:string} {
+const CUSTOM_PRESET_NAME=/^(?=.*[a-z0-9])[a-z0-9_-]{1,64}$/;
+const RESERVED_CUSTOM_PRESET_NAMES=[...RULE_PRESETS,"inherit","auto"];
+const CUSTOM_PRESET_FORBIDDEN_KEYS=new Set(["preset","agents","models","custompresets","myconfig","targetconfigs","discovery"]);
+const hasOwn=(value:object,key:string)=>Object.prototype.hasOwnProperty.call(value,key);
+function knownPreset(value:string,custom?:CustomPresetMap):boolean {
+  return isRulePreset(value)||!!custom?.has(value);
+}
+function presetNames(custom?:CustomPresetMap):string[] {
+  return [...RULE_PRESETS,...[...(custom?.keys()??[])].filter(name=>!isRulePreset(name))];
+}
+export function parseCustomPresets(text:unknown):Map<string,CustomPresetDefinition>|{error:string} {
+  if(typeof text!=="string")return {error:"Use semicolon-separated name=base+setting:value custom presets."};
+  const presets=new Map<string,CustomPresetDefinition>();
+  for(const rawEntry of text.split(";")){
+    const entry=rawEntry.trim();
+    if(!entry)continue;
+    const equals=entry.indexOf("=");
+    if(equals<1||entry.indexOf("=",equals+1)!==-1)return {error:`Invalid custom preset "${entry}"; use name=base+setting:value.`};
+    const name=entry.slice(0,equals).trim().toLowerCase();
+    if(!CUSTOM_PRESET_NAME.test(name))return {error:`Invalid custom preset name "${name}"; use 1-64 lowercase letters, digits, _ or - with at least one letter or digit.`};
+    if(RESERVED_CUSTOM_PRESET_NAMES.includes(name))return {error:`Custom preset name "${name}" is reserved.`};
+    if(presets.has(name))return {error:`Custom preset "${name}" is defined more than once.`};
+    const pieces=entry.slice(equals+1).split("+").map(part=>part.trim());
+    if(!pieces.length||pieces.some(part=>!part))return {error:`Invalid custom preset "${name}"; use a built-in base followed by setting:value overrides.`};
+    const base=pieces.shift()!.toLowerCase();
+    if(!(ACTIVE_PRESET_BASES as readonly string[]).includes(base))return {error:`Invalid base preset "${base}" for ${name}; use an active built-in preset (${ACTIVE_PRESET_BASES.join(", ")}). Custom presets cannot be nested.`};
+    const overrides:NativePreferences={};
+    const seen=new Set<string>();
+    for(const piece of pieces){
+      const colon=piece.indexOf(":");
+      if(colon<1||colon===piece.length-1)return {error:`Invalid override "${piece}" for ${name}; use setting:value.`};
+      const rawKey=piece.slice(0,colon).trim();
+      if(CUSTOM_PRESET_FORBIDDEN_KEYS.has(rawKey.toLowerCase()))return {error:`Custom presets cannot override routing or tool-discovery setting "${rawKey}".`};
+      const key=(Object.keys(SETTINGS_SCHEMA) as NativeSettingKey[]).find(candidate=>candidate.toLowerCase()===rawKey.toLowerCase());
+      if(!key)return {error:`Unknown custom preset setting "${rawKey}".`};
+      if(seen.has(key))return {error:`Custom preset "${name}" sets ${key} more than once.`};
+      seen.add(key);
+      const rawValue=piece.slice(colon+1).trim();
+      const field=SETTINGS_SCHEMA[key];
+      let value:NativeSettingValue;
+      if(field.type==="enum")value=rawValue.toLowerCase();
+      else if(field.type==="boolean"){
+        const normalized=rawValue.toLowerCase();
+        if(normalized!=="true"&&normalized!=="false")return {error:`Invalid value "${rawValue}" for custom preset setting ${key}.`};
+        value=normalized==="true";
+      }else if(field.type==="number"){
+        if(!/^-?\d+(?:\.\d+)?$/.test(rawValue))return {error:`Invalid value "${rawValue}" for custom preset setting ${key}.`};
+        value=Number(rawValue);
+      }else value=rawValue;
+      if(!nativeSettingValueValid(key,field,value))return {error:`Invalid value "${rawValue}" for custom preset setting ${key}.`};
+      overrides[key]=value;
+    }
+    presets.set(name,{base:base as RulePreset,overrides});
+  }
+  return presets;
+}
+// ---- Preset manager helpers: everything the UI writes goes back through
+// parseCustomPresets, so the manager can never save a definition the parser rejects.
+export const PRESET_OVERRIDE_KEYS=(Object.keys(SETTINGS_SCHEMA) as NativeSettingKey[]).filter(key=>!CUSTOM_PRESET_FORBIDDEN_KEYS.has(key.toLowerCase()));
+export function customPresetNameError(name:string,existing:Iterable<string>=[]):string|null {
+  if(!CUSTOM_PRESET_NAME.test(name))return "Use 1-64 lowercase letters, digits, _ or -, with at least one letter or digit.";
+  if(RESERVED_CUSTOM_PRESET_NAMES.includes(name))return `"${name}" is a built-in name; choose another.`;
+  for(const taken of existing)if(taken===name)return `A preset named "${name}" already exists.`;
+  return null;
+}
+// A config document is one custom preset's body without its name: base+setting:value.
+export function parseConfigSpec(text:unknown):CustomPresetDefinition|undefined {
+  if(typeof text!=="string"||!text||text.includes(";"))return undefined;
+  const parsed=parseCustomPresets(`config=${text}`);
+  return "error" in parsed?undefined:parsed.get("config");
+}
+export function formatConfigSpec(definition:CustomPresetDefinition):string {
+  return formatCustomPresets(new Map([["config",definition]])).slice("config=".length);
+}
+// The starting draft for a new exact config: the global preset when it is an active built-in,
+// otherwise native. Global explicit fields are not copied in, because an exact config is a
+// complete definition.
+export function targetDefaultDraft(prefs:NativePreferences):CustomPresetDefinition {
+  const base=(ACTIVE_PRESET_BASES as readonly unknown[]).includes(prefs.preset)?prefs.preset as PresetBase:"native";
+  return {base,overrides:{}};
+}
+// True when a global feature field is saved explicitly; it applies unless an exact config replaces it.
+export function hasExplicitGlobalSettings(prefs:NativePreferences):boolean {
+  return PRESET_OVERRIDE_KEYS.some(key=>prefs[key]!==undefined&&prefs[key]!=="inherit");
+}
+/** Serialize presets back to the customPresets setting text, overrides in settings order. */
+export function formatCustomPresets(presets:CustomPresetMap):string {
+  return [...presets].map(([name,{base,overrides}])=>{
+    const parts=PRESET_OVERRIDE_KEYS.filter(key=>overrides[key]!==undefined).map(key=>`${key}:${String(overrides[key])}`);
+    return [`${name}=${base}`,...parts].join("+");
+  }).join(";");
+}
+/** Where saved settings select a preset by name: default preset, agent rules and model rules. */
+export function presetReferences(prefs:NativePreferences,name:string,activeSessionPins?:ReadonlyMap<string,string>|Iterable<string>):string[] {
+  const out:string[]=[];
+  const custom=customPresetsFromPreferences(prefs);
+  if(prefs.preset===name)out.push("Default preset");
+  const scope=parseAgentScope(typeof prefs.agents==="string"&&prefs.agents?prefs.agents:"main",custom);
+  if(!("error" in scope))for(const [agent,preset] of Object.entries(scope.presets))if(preset===name)out.push(`Agents rule ${agent}=${name}`);
+  const rules=parseModelRules(typeof prefs.models==="string"?prefs.models:"",custom);
+  if(!("error" in rules))for(const rule of rules)if(rule.preset===name)out.push(`Models rule ${rule.pattern}=${name}`);
+  if(activeSessionPins){
+    let count=0;
+    const pins=activeSessionPins instanceof Map?activeSessionPins.values():activeSessionPins;
+    for(const preset of pins)if(preset===name)count++;
+    if(count>0)out.push(`${count} active session${count===1?"":"s"} (/freehand preset)`);
+  }
+  return out;
+}
+/** Settings that must change so every reference to `from` names `to` instead. */
+export function renamedPresetReferences(prefs:NativePreferences,from:string,to:string):Partial<Record<"preset"|"agents"|"models",string>> {
+  const out:Partial<Record<"preset"|"agents"|"models",string>>={};
+  const custom=customPresetsFromPreferences(prefs);
+  if(prefs.preset===from)out.preset=to;
+  if(typeof prefs.agents==="string"&&prefs.agents){
+    const scope=parseAgentScope(prefs.agents,custom);
+    if(!("error" in scope)&&Object.values(scope.presets).includes(from)){
+      for(const [agent,preset] of Object.entries(scope.presets))if(preset===from)defineOwnPreset(scope.presets,agent,to);
+      out.agents=formatAgentScope(scope);
+    }
+  }
+  if(typeof prefs.models==="string"&&prefs.models){
+    const rules=parseModelRules(prefs.models,custom);
+    if(!("error" in rules)&&rules.some(rule=>rule.preset===from))out.models=rules.map(rule=>`${rule.pattern}=${rule.preset===from?to:rule.preset}`).join(",");
+  }
+  return out;
+}
+/** The Agents setting with the main session routed to `name`; other agent rules are kept. */
+export function agentsWithMainPreset(prefs:NativePreferences,name:string):string|{error:string} {
+  const scope=parseAgentScope(typeof prefs.agents==="string"&&prefs.agents?prefs.agents:"main",customPresetsFromPreferences(prefs));
+  if("error" in scope)return scope;
+  scope.main=true;
+  defineOwnPreset(scope.presets,"main",name);
+  return formatAgentScope(scope);
+}
+/** The value a set of saved preferences runs with for one setting, using the session's own resolvers. */
+export function effectiveSettingValue(prefs:NativePreferences,key:NativeSettingKey):NativeSettingValue {
+  const explicit=prefs[key];
+  if(explicit!==undefined&&explicit!=="inherit"&&!(key==="preset"))return explicit;
+  const merged=mergePreferences(null,false,prefs)??{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false};
+  const mode=resolveModeSettings(prefs);
+  const ui=effectiveUi(prefs);
+  switch(key){
+    case "toolProfile":return merged.profile==="context"?"native":merged.profile;
+    case "promptMode":return merged.promptMode;
+    case "skillMode":return merged.skillMode;
+    case "memoryMode":return merged.memoryMode;
+    case "telemetry":return mode.meter?"meter":ui.uiTelemetry?"ui":merged.autoTelemetry?"auto":ui.adaptiveTelemetry?"adaptive":"manual";
+    case "compaction":return mode.compactionMode;
+    case "cues":case "contextAccess":case "transcriptScope":case "compactionReserve":case "promptProjectContext":case "reminders":case "ttsr":case "intentTracing":case "bashOutput":case "autoPrune":case "meterStyle":case "editTiming":return mode[key];
+    case "telemetryInterval":return mode.meter?1:ui.telemetryInterval;
+    case "statusIndicator":case "quietStartup":case "promptCache":case "pressureThreshold":return ui[key];
+    case "contextEditing":return "enabled";
+    case "discovery":return loadMode(prefs,"");
+    default:return explicit??SETTINGS_SCHEMA[key].default;
+  }
+}
+/** The value a built-in base runs with for one setting. */
+export function presetBaseValue(base:RulePreset,key:NativeSettingKey):NativeSettingValue {
+  return effectiveSettingValue({preset:base},key);
+}
+// Settings that are a parameter of another choice: they do something only while that
+// choice is in effect. Every other setting acts on its own in every combination.
+export const SETTING_PARAMETERS:Partial<Record<NativeSettingKey,{owner:NativeSettingKey;when:(prefs:NativePreferences)=>boolean;needs:string}>>={
+  telemetryInterval:{owner:"telemetry",when:p=>["auto","ui","meter"].includes(String(effectiveSettingValue(p,"telemetry"))),needs:"Telemetry is Auto, UI only, or Meter"},
+  compactionReserve:{owner:"compaction",when:p=>effectiveSettingValue(p,"compaction")==="last-resort",needs:"Compaction is Last resort (FreeHand uses it only when the model's window is unknown)"},
+  transcriptScope:{owner:"contextAccess",when:p=>effectiveSettingValue(p,"contextAccess")!=="tool",needs:"Context access is Transcript file or Both"},
+  discovery:{owner:"contextAccess",when:p=>effectiveSettingValue(p,"contextAccess")!=="file",needs:"Context access is freehand_context or Both"},
+};
+/** Explicitly saved parameters that do nothing with these preferences, and what would make them apply. */
+export function inactiveSettings(prefs:NativePreferences,keys:Iterable<NativeSettingKey>=Object.keys(prefs) as NativeSettingKey[]):{key:NativeSettingKey;needs:string}[] {
+  const out:{key:NativeSettingKey;needs:string}[]=[];
+  for(const key of keys){
+    const parameter=SETTING_PARAMETERS[key];
+    if(!parameter||prefs[key]===undefined||prefs[key]==="inherit")continue;
+    if(!parameter.when(prefs))out.push({key,needs:parameter.needs});
+  }
+  return out;
+}
+function defineOwnPreset(presets:Record<string,string>,name:string,value:string):void {
+  Object.defineProperty(presets,name,{value,enumerable:true,writable:true,configurable:true});
+}
+export function parseAgentScope(text:unknown,custom?:CustomPresetMap):AgentScope|{error:string} {
   if(typeof text!=="string")return {error:"Use a comma-separated list of main, all, or subagent names."};
   const tokens=text.split(",").map(token=>token.trim().toLowerCase()).filter(Boolean);
   if(!tokens.length)return {error:"Use at least one of main, all, or a subagent name."};
-  const names:string[]=[],presets:Record<string,RulePreset>={};
+  const names:string[]=[],presets:Record<string,string>={};
   for(const token of tokens){
     const [rawName,rawPreset,...rest]=token.split("=").map(part=>part.trim());
     if(rest.length||!/^[a-z0-9_-]+$/.test(rawName))return {error:`Invalid agent token "${token}"; use lowercase letters, digits, _ or -, optionally followed by =preset.`};
     if(rawPreset!==undefined){
-      if(!isRulePreset(rawPreset))return {error:`Unknown preset "${rawPreset}" for ${rawName}; use one of ${RULE_PRESETS.join(", ")}.`};
-      if(presets[rawName]&&presets[rawName]!==rawPreset)return {error:`${rawName} has two presets.`};
-      presets[rawName]=rawPreset;
+      if(!knownPreset(rawPreset,custom))return {error:`Unknown preset "${rawPreset}" for ${rawName}; use one of ${presetNames(custom).join(", ")}.`};
+      if(hasOwn(presets,rawName)&&presets[rawName]!==rawPreset)return {error:`${rawName} has two presets.`};
+      defineOwnPreset(presets,rawName,rawPreset);
     }
     if(!names.includes(rawName))names.push(rawName);
   }
@@ -114,29 +310,53 @@ export function parseAgentScope(text:unknown):AgentScope|{error:string} {
 }
 export function formatAgentScope(scope:AgentScope):string {
   const names=[...(scope.main?["main"]:[]),...(scope.all?["all"]:[]),...scope.names];
-  return names.map(name=>scope.presets[name]?`${name}=${scope.presets[name]}`:name).join(",")||"main";
+  return names.map(name=>hasOwn(scope.presets,name)?`${name}=${scope.presets[name]}`:name).join(",")||"main";
 }
-export type ModelRule = {pattern:string;preset:RulePreset};
-export function parseModelRules(text:unknown):ModelRule[]|{error:string} {
+export type ModelRule = {pattern:string;preset:string};
+export function parseModelRules(text:unknown,custom?:CustomPresetMap):ModelRule[]|{error:string} {
   if(typeof text!=="string")return {error:"Use comma-separated pattern=preset rules."};
   const rules:ModelRule[]=[];
   for(const token of text.split(",").map(part=>part.trim().toLowerCase()).filter(Boolean)){
     const [pattern,preset,...rest]=token.split("=").map(part=>part.trim());
     if(rest.length||preset===undefined||!pattern)return {error:`Invalid model rule "${token}"; use pattern=preset.`};
-    if(!/^[a-z0-9._:@/*+-]+$/.test(pattern))return {error:`Invalid model pattern "${pattern}"; use letters, digits, . _ : @ / + - and *.`};
-    if(!isRulePreset(preset))return {error:`Unknown preset "${preset}" for ${pattern}; use one of ${RULE_PRESETS.join(", ")}.`};
+    if(pattern.startsWith("@")?!/^@[a-z0-9_-]+$/.test(pattern):!/^[a-z0-9._:@/*+-]+$/.test(pattern))return {error:`Invalid model pattern "${pattern}"; use a model glob or @role selector.`};
+    if(!knownPreset(preset,custom))return {error:`Unknown preset "${preset}" for ${pattern}; use one of ${presetNames(custom).join(", ")}.`};
     rules.push({pattern,preset});
   }
   return rules;
 }
+function safeGlobMatch(pattern:string,text:string):boolean {
+  if(pattern.length>512||text.length>8192)return false;
+  let p=0,t=0,lastStar=-1,retryAt=0;
+  while(t<text.length){
+    if(p<pattern.length&&pattern[p]===text[t]){p++;t++;continue;}
+    if(p<pattern.length&&pattern[p]==="*"){lastStar=p++;retryAt=t;continue;}
+    if(lastStar>=0){p=lastStar+1;t=++retryAt;continue;}
+    return false;
+  }
+  while(p<pattern.length&&pattern[p]==="*")p++;
+  return p===pattern.length;
+}
+function normalizeRole(value:string):string {
+  return value.trim().toLowerCase().replace(/^@/,"");
+}
+function modelPatternMatches(pattern:string,model:string):boolean {
+  const key=model.toLowerCase();
+  const slash=key.indexOf("/");
+  const id=key.slice(slash+1);
+  return safeGlobMatch(pattern,key)||safeGlobMatch(pattern,id);
+}
 // A pattern matches the whole provider/model key or the model id alone.
-export function matchModelRule(rules:readonly ModelRule[],model:string|null|undefined):ModelRule|undefined {
-  if(!model)return undefined;
-  const key=model.toLowerCase(),id=key.slice(key.indexOf("/")+1);
-  return rules.find(rule=>{
-    const re=new RegExp(`^${rule.pattern.split("*").map(part=>part.replace(/[.+?^${}()|[\]\\]/g,"\\$&")).join(".*")}$`);
-    return re.test(key)||re.test(id);
-  });
+export function matchModelRule(rules:readonly ModelRule[],model:string|null|undefined,roles?:readonly string[]):ModelRule|undefined {
+  const roleSet=roles?new Set(roles.filter((role):role is string=>typeof role==="string").map(normalizeRole)):undefined;
+  for(const rule of rules){
+    if(rule.pattern.startsWith("@")){
+      if(roleSet?.has(normalizeRole(rule.pattern)))return rule;
+      continue;
+    }
+    if(model&&modelPatternMatches(rule.pattern,model))return rule;
+  }
+  return undefined;
 }
 export function agentInScope(scope:AgentScope,agent:{kind?:string;name?:string}|null|undefined):boolean {
   if(!scope||typeof scope!=="object"||"error" in scope)return false;
@@ -144,41 +364,317 @@ export function agentInScope(scope:AgentScope,agent:{kind?:string;name?:string}|
   if(agent.kind==="main")return scope.main;
   if(agent.kind!=="sub")return false;
   const name=typeof agent.name==="string"?agent.name.trim().toLowerCase():"";
-  if(!name||name==="advisor")return false;
-  return scope.all||scope.names.includes(name);
+  if(!name)return false;
+  return scope.names.includes(name)||(scope.all&&name!=="advisor");
 }
 // The preset a session runs: stock outside the agent scope; otherwise the first
 // matching model rule, then the agent's own preset (a subagent falls back to
 // all=), then the global preset. "inherit" keeps the saved profile.
-export type PresetTarget = {preset:RulePreset|"inherit";source:"session"|"scope"|"model"|"agent"|"global"};
-export function sessionPreset(scope:AgentScope,rules:readonly ModelRule[],agent:{kind?:string;name?:string}|null|undefined,model:string|null|undefined,global:unknown):PresetTarget {
+export type ConfigTarget = {kind:"model"|"role";id:string};
+export type TargetConfig = CustomPresetDefinition|"stock";
+type TargetConfigs = {model:Map<string,TargetConfig>;role:Map<string,TargetConfig>};
+// Role ids are stored lowercase without a leading @, so @Task and task name one target.
+function normalizeConfigTarget(target:ConfigTarget):ConfigTarget {
+  return target.kind==="role"?{kind:"role",id:normalizeRole(target.id)}:target;
+}
+export function validConfigTarget(target:ConfigTarget):boolean {
+  const {kind,id}=normalizeConfigTarget(target);
+  if(kind==="role")return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id);
+  return kind==="model"&&id.length<=300&&/^[^/\s\x00-\x1f]+\/[^\s\x00-\x1f]+$/.test(id);
+}
+// Target configs are stored by value. No links to the preset library, and no glob matching
+// in this layer. Legacy "agent" entries on disk are ignored rather than rejected.
+let targetConfigCache:{text:string;configs:TargetConfigs|null}|undefined;
+function parseTargetConfigs(text:unknown):TargetConfigs|null {
+  if(typeof text!=="string"||text.length>64_000)return null;
+  if(targetConfigCache?.text===text)return targetConfigCache.configs;
+  const read=():TargetConfigs|null=>{
+    const configs:TargetConfigs={model:new Map(),role:new Map()};
+    if(!text)return configs;
+    try {
+      const raw=JSON.parse(text);
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))return null;
+      for(const [kind,entries] of Object.entries(raw)){
+        if(kind==="agent")continue;
+        if((kind!=="model"&&kind!=="role")||!entries||typeof entries!=="object"||Array.isArray(entries))return null;
+        for(const [id,value] of Object.entries(entries)){
+          const target=normalizeConfigTarget({kind,id});
+          // Two keys that normalize to one role (task and @Task) are a collision, not an overwrite.
+          if(!validConfigTarget(target)||configs[target.kind].has(target.id))return null;
+          const definition=value==="stock"?"stock":parseConfigSpec(value);
+          if(!definition)return null;
+          configs[target.kind].set(target.id,definition);
+        }
+      }
+      return configs;
+    } catch {return null;}
+  };
+  const configs=read();targetConfigCache={text,configs};return configs;
+}
+export function configuredTargetIds(prefs:NativePreferences,kind:ConfigTarget["kind"]):string[]{
+  return [...(parseTargetConfigs(prefs.targetConfigs??"")?.[kind].keys()??[])];
+}
+export function getTargetConfig(prefs:NativePreferences,target:ConfigTarget):TargetConfig|undefined {
+  const key=normalizeConfigTarget(target);
+  return parseTargetConfigs(prefs.targetConfigs??"")?.[key.kind].get(key.id);
+}
+// Notes for the editor: which exact configs this target shares a model or role with, and what
+// takes precedence. Model > Role; the two never merge.
+export function targetShadowingNotes(prefs:NativePreferences,target:ConfigTarget,roleModels?:Readonly<Record<string,string>>):string[] {
+  const notes:string[]=[];
+  const key=normalizeConfigTarget(target);
+  const models=configuredTargetIds(prefs,"model");
+  const roles=configuredTargetIds(prefs,"role");
+  const bindings=Object.entries(roleModels??{}).map(([role,model])=>({role:normalizeRole(role),model}));
+  const list=(names:readonly string[])=>names.map(name=>`@${name}`).join(", ");
+  if(key.kind==="model"){
+    const shadowed=bindings.filter(binding=>binding.model===key.id&&roles.includes(binding.role)).map(binding=>binding.role);
+    if(shadowed.length)notes.push(`Role config${shadowed.length===1?"":"s"} ${list(shadowed)} ${shadowed.length===1?"is":"are"} not used on this model: a model config outranks role configs (they do not merge).`);
+    else if(roles.length)notes.push("Model configs outrank role configs: a session on this model uses this config even when a configured role also runs it (they do not merge).");
+  }
+  if(key.kind==="role"){
+    const model=bindings.find(binding=>binding.role===key.id)?.model;
+    if(model!==undefined){
+      if(models.includes(model))notes.push(`The model config for ${model} outranks this role config on that model (they do not merge).`);
+      const sharing=bindings.filter(binding=>binding.model===model&&binding.role!==key.id).map(binding=>binding.role);
+      if(sharing.length&&sharing.some(role=>roles.includes(role)))notes.push(`Roles ${list(sharing)} also run ${model}. Where more than one of them has a config, the first configured role matched by a session wins (they do not merge).`);
+      else if(sharing.length)notes.push(`Roles ${list(sharing)} also run ${model}, so this config applies to them too whenever that model runs.`);
+    }
+  }
+  if(prefs.toolProfile==="off"){
+    notes.push("Global toolProfile=off is active as a safety floor: non-stock presets and target configs cannot widen tools until toolProfile is changed.");
+  }
+  return notes;
+}
+export function withTargetConfig(prefs:NativePreferences,target:ConfigTarget,definition:TargetConfig|undefined):string {
+  const configs=parseTargetConfigs(prefs.targetConfigs??"");
+  const key=normalizeConfigTarget(target);
+  if(!validConfigTarget(key)||!configs)throw new Error("Invalid saved model or role configs");
+  const updated=new Map(configs[key.kind]);
+  if(definition)updated.set(key.id,definition);else updated.delete(key.id);
+  const pack=(rows:ReadonlyMap<string,TargetConfig>)=>Object.fromEntries([...rows].map(([id,def])=>[id,def==="stock"?def:formatConfigSpec(def)]));
+  const text=JSON.stringify({model:pack(key.kind==="model"?updated:configs.model),role:pack(key.kind==="role"?updated:configs.role)});
+  if(!parseTargetConfigs(text))throw new Error("Invalid or oversized model and role configs");
+  return text;
+}
+export type PresetTarget = {preset:string;source:"session"|"scope"|"model"|"agent"|"global"|"model-config"|"role-config";rule?:string};
+// Exact configs outrank routing rules. A model config beats every role config; among
+// roles, the first configured one in matchedRoles wins. They never merge.
+export function exactConfigTarget(prefs:NativePreferences,model:string|null,matchedRoles?:readonly string[]):PresetTarget|undefined {
+  if(model){
+    const config=getTargetConfig(prefs,{kind:"model",id:model});
+    if(config)return {preset:config==="stock"?"stock":config.base,source:"model-config",rule:model};
+  }
+  for(const role of matchedRoles??[]){
+    if(typeof role!=="string")continue;
+    const id=normalizeRole(role);
+    const config=getTargetConfig(prefs,{kind:"role",id});
+    if(config)return {preset:config==="stock"?"stock":config.base,source:"role-config",rule:id};
+  }
+  return undefined;
+}
+export function configForTarget(prefs:NativePreferences,target:PresetTarget):TargetConfig|undefined {
+  if(!target.rule)return undefined;
+  if(target.source==="model-config")return getTargetConfig(prefs,{kind:"model",id:target.rule});
+  if(target.source==="role-config")return getTargetConfig(prefs,{kind:"role",id:target.rule});
+  return undefined;
+}
+// Two configs are the same when every override setting resolves to the same effective value.
+function effectiveFingerprint(definition:CustomPresetDefinition):string {
+  const settings:NativePreferences={...definition.overrides,preset:definition.base};
+  return JSON.stringify(PRESET_OVERRIDE_KEYS.map(key=>effectiveSettingValue(settings,key)));
+}
+// The name a target's config shows as: inherit, Full OMP, a saved custom preset's exact name,
+// or the built-in name with the number of overrides.
+export function describeTargetPreset(prefs:NativePreferences,config:TargetConfig|undefined,compact=false):string {
+  if(config===undefined)return "inherit";
+  if(config==="stock")return "Full OMP";
+  const fingerprint=effectiveFingerprint(config);
+  for(const [name,definition] of customPresetsFromPreferences(prefs))if(effectiveFingerprint(definition)===fingerprint)return name;
+  const base=compact?config.base:SETTING_DOCS.preset.choices[config.base]?.name??config.base;
+  const count=Object.keys(config.overrides).length;
+  return count===0?base:`${base} +${count}`;
+}
+export function sessionPreset(scope:AgentScope,rules:readonly ModelRule[],agent:{kind?:string;name?:string}|null|undefined,model:string|null|undefined,global:unknown,roles?:readonly string[]):PresetTarget {
   if(!agentInScope(scope,agent))return {preset:"stock",source:"scope"};
-  const rule=matchModelRule(rules,model);
-  if(rule)return {preset:rule.preset,source:"model"};
+  const rule=matchModelRule(rules,model,roles);
+  if(rule)return {preset:rule.preset,source:"model",rule:rule.pattern};
   const name=agent?.kind==="main"?"main":typeof agent?.name==="string"?agent.name.trim().toLowerCase():"";
-  const own=scope.presets[name]??(agent?.kind==="sub"?scope.presets.all:undefined);
-  if(own)return {preset:own,source:"agent"};
+  if(hasOwn(scope.presets,name))return {preset:scope.presets[name],source:"agent",rule:name};
+  if(agent?.kind==="sub"&&hasOwn(scope.presets,"all"))return {preset:scope.presets.all,source:"agent",rule:"all"};
   return {preset:typeof global==="string"&&isRulePreset(global)?global:"inherit",source:"global"};
 }
-// Text settings carry their own grammar; null means valid.
-export function nativeTextError(key:NativeSettingKey,text:string):string|null {
-  const parsed=key==="models"?parseModelRules(text):parseAgentScope(text);
-  return "error" in parsed?parsed.error:null;
+function presetDefinition(name:string,prefs:NativePreferences):CustomPresetDefinition|undefined {
+  if(isRulePreset(name))return {base:name,overrides:{}};
+  const parsed=parseCustomPresets(typeof prefs.customPresets==="string"?prefs.customPresets:"");
+  return "error" in parsed?undefined:parsed.get(name);
 }
-function nativeSettingValueValid(key:NativeSettingKey,field:NativeSettingField,v:unknown):boolean {
+function presetPreferenceKeys(base:RulePreset,overrides:NativePreferences):Set<NativeSettingKey> {
+  const specified=new Set<NativeSettingKey>();
+  const bundle=PRESETS[base as keyof typeof PRESETS] as Record<string,unknown>|undefined;
+  for(const key of Object.keys(bundle??{})){
+    const mapped=key==="profile"?"toolProfile":key==="compactionMode"?"compaction":key==="autoTelemetry"?"telemetry":key;
+    if(hasOwn(SETTINGS_SCHEMA,mapped))specified.add(mapped as NativeSettingKey);
+  }
+  for(const key of Object.keys(overrides))if(hasOwn(SETTINGS_SCHEMA,key))specified.add(key as NativeSettingKey);
+  return specified;
+}
+// Specific routing choices take precedence over global fields they define;
+// global target selection keeps the historic global-fields-over-preset order.
+// An exact model or role config is a complete definition: it replaces the global
+// feature fields rather than merging with them.
+export function resolvedPresetPreferences(prefs:NativePreferences,target:PresetTarget):NativePreferences {
+  const out:NativePreferences={...prefs};
+  if(target.source==="model-config"||target.source==="role-config"){
+    const scoped=configForTarget(prefs,target);
+    if(scoped==="stock"){out.preset="stock";return out;}
+    if(scoped){
+      for(const key of PRESET_OVERRIDE_KEYS)delete out[key];
+      out.preset=scoped.base;
+      Object.assign(out,scoped.overrides);
+      if(prefs.toolProfile==="off")out.toolProfile="off";
+      return out;
+    }
+  }
+  if(target.source==="global"){
+    if(target.preset!=="inherit"&&isRulePreset(target.preset))out.preset=target.preset;
+    return out;
+  }
+  const definition=presetDefinition(target.preset,prefs);
+  if(!definition){out.preset=target.preset;return out;}
+  const specified=presetPreferenceKeys(definition.base,definition.overrides);
+  for(const key of specified)if(!(key==="toolProfile"&&prefs.toolProfile==="off"))delete out[key];
+  out.preset=definition.base;
+  Object.assign(out,definition.overrides);
+  // An explicit global off remains an unconditional tool-profile kill switch.
+  if(prefs.toolProfile==="off")out.toolProfile="off";
+  return out;
+}
+function customPresetsFromPreferences(prefs?:NativePreferences):Map<string,CustomPresetDefinition> {
+  const parsed=parseCustomPresets(typeof prefs?.customPresets==="string"?prefs.customPresets:"");
+  return "error" in parsed?new Map():parsed;
+}
+export type RoutingInventory = {agents?:readonly string[];models?:readonly string[];roles?:readonly string[];roleModels?:Readonly<Record<string,string>>};
+export function routingWarnings(prefs:NativePreferences,inventory?:RoutingInventory|null):string[] {
+  const warnings:string[]=[];
+  const custom=customPresetsFromPreferences(prefs);
+  const agentInventory=inventory?.agents;
+  if(Array.isArray(agentInventory)&&typeof prefs.agents==="string"){
+    const parsed=parseAgentScope(prefs.agents,custom);
+    if(!("error" in parsed)){
+      const known=new Set(agentInventory.filter((name):name is string=>typeof name==="string").map(name=>name.trim().toLowerCase()));
+      known.add("main");known.add("advisor");
+      for(const name of parsed.names)if(!known.has(name))warnings.push(`Freehand agents: "${name}" is not present in the current agent inventory.`);
+    }
+  }
+  const modelInventory=inventory?.models;
+  const roleInventory=inventory?.roles??(inventory?.roleModels?Object.keys(inventory.roleModels):undefined);
+  if(typeof prefs.models==="string"){
+    const parsed=parseModelRules(prefs.models,custom);
+    if(!("error" in parsed)){
+      if(Array.isArray(modelInventory)){
+        const models=modelInventory.filter((model):model is string=>typeof model==="string");
+        for(const rule of parsed){
+          if(rule.pattern.startsWith("@"))continue;
+          if(!models.some(model=>modelPatternMatches(rule.pattern,model)))warnings.push(`Freehand models: "${rule.pattern}=${rule.preset}" matches no current model.`);
+        }
+      }
+      // How Agents and Models combine, so neither silently cancels the other.
+      if(parsed.length){
+        const scope=parseAgentScope(typeof prefs.agents==="string"&&prefs.agents?prefs.agents:"main",custom);
+        if(!("error" in scope)){
+          if(!scope.all)warnings.push(`Freehand routing: Models rules apply only to agents listed in Agents (${formatAgentScope(scope)}); other subagents stay stock OMP even on a matching model. Add their names or all to Agents to route them.`);
+          const named=Object.entries(scope.presets);
+          if(named.length)warnings.push(`Freehand routing: on a model that matches a Models rule, the rule's preset replaces the Agents preset (${named.map(([agent,preset])=>`${agent}=${preset}`).join(", ")}) for that session. Narrow the Models patterns if you want an Agents preset to remain in effect.`);
+        }
+      }
+      if(Array.isArray(roleInventory)){
+        const roles=new Set(roleInventory.filter((role):role is string=>typeof role==="string").map(normalizeRole));
+        for(const rule of parsed){
+          if(!rule.pattern.startsWith("@"))continue;
+          const role=normalizeRole(rule.pattern);
+          if(!roles.has(role))warnings.push(`Freehand models: "${rule.pattern}=${rule.preset}" matches no current model role.`);
+        }
+      }
+    }
+  }
+  // Model > Role > Routing: exact configs outrank Models and Agents rules, and never merge with them.
+  const exactModels=configuredTargetIds(prefs,"model");
+  const exactRoles=configuredTargetIds(prefs,"role");
+  let hasModelRules=false;
+  if(typeof prefs.models==="string"){
+    const parsedModels=parseModelRules(prefs.models,custom);
+    hasModelRules=!("error" in parsedModels)&&parsedModels.length>0;
+  }
+  if(exactModels.length>0&&exactRoles.length>0){
+    warnings.push(`Freehand routing: exact model configs (${exactModels.join(", ")}) outrank exact role configs (${exactRoles.join(", ")}) on sessions running those models (they do not merge).`);
+  }
+  if(exactModels.length>0&&hasModelRules){
+    warnings.push(`Freehand routing: exact model configs (${exactModels.join(", ")}) outrank Models rules on sessions running those models (they do not merge), so a rule for the same model has no effect there.`);
+  }
+  if(exactRoles.length>0&&hasModelRules){
+    warnings.push(`Freehand routing: exact role configs (${exactRoles.join(", ")}) outrank Models rules when those roles run (they do not merge).`);
+  }
+  return warnings;
+}
+export function settingsConflictKeys(before:SettingsSnapshot,latest:SettingsSnapshot,touched:readonly NativeSettingKey[]):{ok:true}|{ok:false;reason:string;keys:NativeSettingKey[]} {
+  if(latest.status!=="native")return {ok:false,reason:"Native plugin settings became unavailable while the editor was open.",keys:[]};
+  const guarded=new Set<NativeSettingKey>(touched);
+  // The routing keys are one document in practice, so touching any of them checks all of them.
+  const routing:NativeSettingKey[]=["customPresets","targetConfigs","preset","agents","models"];
+  if(routing.some(key=>guarded.has(key)))for(const key of routing)guarded.add(key);
+  const conflicts=[...guarded].filter(key=>latest.ignored.includes(key)||latest.preferences[key]!==before.preferences[key]);
+  if(conflicts.length>0){
+    return {ok:false,reason:`Saved settings changed externally (${conflicts.join(", ")}) while the editor was open. Re-open to avoid overwriting them.`,keys:conflicts};
+  }
+  return {ok:true};
+}
+export function classifyModelInventory(models?:readonly string[]):{valid:string[];bare:string[]} {
+  const seen=new Set<string>();
+  const valid:string[]=[],bare:string[]=[];
+  for(const raw of models??[]){
+    if(typeof raw!=="string")continue;
+    const id=raw.trim();
+    if(!id||seen.has(id))continue;
+    seen.add(id);
+    if(validConfigTarget({kind:"model",id}))valid.push(id);else bare.push(id);
+  }
+  return {valid,bare};
+}
+// Text settings carry their own grammar; null means valid.
+function nativeTextErrorForCustom(key:NativeSettingKey,text:string,custom?:CustomPresetMap):string|null {
+  if(key==="targetConfigs")return parseTargetConfigs(text)?null:"Invalid model or role configs; use the configuration editor.";
+  const parsed=key==="models"?parseModelRules(text,custom):key==="agents"?parseAgentScope(text,custom):key==="customPresets"?parseCustomPresets(text):null;
+  return parsed&&"error" in parsed?parsed.error:null;
+}
+export function nativeTextError(key:NativeSettingKey,text:string,combinedPrefs?:NativePreferences):string|null {
+  const custom=combinedPrefs?customPresetsFromPreferences(combinedPrefs):undefined;
+  return nativeTextErrorForCustom(key,text,custom);
+}
+function nativeSettingValueValid(key:NativeSettingKey,field:NativeSettingField,v:unknown,custom?:CustomPresetMap):boolean {
   if(field.type==="enum")return typeof v==="string"&&(field.values as readonly string[]).includes(v);
   if(field.type==="boolean")return typeof v==="boolean";
-  if(field.type==="string")return typeof v==="string"&&nativeTextError(key,v)===null;
+  if(field.type==="string")return typeof v==="string"&&nativeTextErrorForCustom(key,v,custom)===null;
   return typeof v==="number"&&Number.isInteger(v)&&v>=field.min&&v<=field.max;
 }
 export function validateNativePreferences(value:unknown):SettingsSnapshot {
   if(!value||typeof value!=="object"||Array.isArray(value))return {status:"invalid",preferences:{},ignored:[],reason:"Native reader did not return a settings object."};
+  const source=value as Record<string,unknown>;
   const preferences:NativePreferences={},ignored:string[]=[];
+  let custom:CustomPresetMap|undefined;
+  if(hasOwn(source,"customPresets")){
+    const raw=source.customPresets;
+    if(typeof raw==="string"){
+      const parsed=parseCustomPresets(raw);
+      if("error" in parsed)ignored.push("customPresets");
+      else {preferences.customPresets=raw;custom=parsed;}
+    }else ignored.push("customPresets");
+  }
   for(const key of Object.keys(SETTINGS_SCHEMA) as (keyof typeof SETTINGS_SCHEMA)[]) {
-    if(!Object.prototype.hasOwnProperty.call(value,key))continue;
-    const field=SETTINGS_SCHEMA[key],v=(value as Record<string,unknown>)[key];
-    const ok=nativeSettingValueValid(key,field,v);
-    if(ok)preferences[key]=v as any; else ignored.push(key);
+    if(key==="customPresets"||!hasOwn(source,key))continue;
+    const field=SETTINGS_SCHEMA[key],v=source[key];
+    const ok=nativeSettingValueValid(key,field,v,custom);
+    if(ok)Object.assign(preferences,{[key]:v as NativeSettingValue}); else ignored.push(key);
   }
   // Unknown keys, including grants, deliberately never enter the projection.
   return {status:"native",preferences,ignored};
@@ -226,10 +722,11 @@ export async function readNativeSettings(cwd:string,enabled:boolean,reader?: (na
 }
 // PluginManager.setPluginSetting writes the user plugin runtime config; reads
 // still merge project plugin overrides above it.
-export async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:NativeSettingValue,writer?:NativeSettingWriter,api?:PluginSettingsApi):Promise<void> {
+export async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:NativeSettingValue,writer?:NativeSettingWriter,api?:PluginSettingsApi,preferences?:NativePreferences):Promise<void> {
   if(typeof key!=="string"||!Object.prototype.hasOwnProperty.call(SETTINGS_SCHEMA,key))throw new Error(`Unknown native setting: ${String(key)}`);
   const field=SETTINGS_SCHEMA[key];
-  if(!nativeSettingValueValid(key,field,value))throw new Error(`Invalid value for native setting ${key}.`);
+  const custom=preferences?customPresetsFromPreferences(preferences):undefined;
+  if(!nativeSettingValueValid(key,field,value,custom))throw new Error(`Invalid value for native setting ${key}.`);
   if(typeof cwd!=="string"||!cwd)throw new Error("No native project scope.");
   if(writer!==undefined){
     if(typeof writer!=="function")throw new Error("Invalid native settings writer.");
@@ -253,7 +750,7 @@ export function mergePreferences<T extends {version:1;profile:string;promptMode:
   const overrideKeys=["preset","promptMode","toolProfile","skillMode","memoryMode","telemetry","cues","contextAccess","transcriptScope","compaction","compactionReserve","promptProjectContext","reminders","ttsr","intentTracing","bashOutput","autoPrune","meterStyle","editTiming"] as const;
   const hasOverride=overrideKeys.some(k=>{const v=p[k];return v!==undefined&&v!=="inherit";});
   if(!hasOverride)return base;
-  const original=base??({version:1,profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"lean",autoTelemetry:false,effortGrant:null} as T);
+  const original=base??({version:1,profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,effortGrant:null} as T);
   const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS]:null;
   const out:{profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;[key:string]:unknown}={...original,...preset};
   if(p.promptMode&&p.promptMode!=="inherit")out.promptMode=String(p.promptMode);

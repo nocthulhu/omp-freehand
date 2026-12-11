@@ -637,6 +637,32 @@ function descriptiveResidualBlocks(blocks:string[],opts:DescriptiveOptions,kept:
   return out;
 }
 
+// Project context switch for every prompt style except Descriptive (which builds its own
+// prompt): removes AGENTS.md/project context, rules, workstation and user-instruction blocks
+// that OMP appends, and keeps OMP's harness text, skills and runtime reminders.
+const PROJECT_CONTEXT_STRIP_TAGS=DESCRIPTIVE_EXTRACT_TAGS.filter(tag=>tag!=="system-reminder"&&tag!=="attention");
+export function stripProjectContext(base:string[]):{blocks:string[];removed:string[]} {
+  const removed:string[]=[];
+  const note=(tags:string[])=>{for(const tag of tags)if(!removed.includes(tag))removed.push(tag);};
+  const blocks:string[]=[];
+  for(const original of base){
+    let block=original;
+    for(const tag of PROJECT_CONTEXT_STRIP_TAGS){
+      const taken=descriptiveTagBlock(block,tag);
+      if(!taken.block)continue;
+      block=taken.rest;
+      note(descriptiveTags(taken.block).filter(found=>found!=="system-reminder"&&found!=="attention"));
+      if(!descriptiveTags(taken.block).length)note([tag]);
+    }
+    const user=descriptiveUserSection(block);
+    if(user.block){block=user.rest;note(["user-instructions"]);}
+    if(block!==original&&!block.trim())continue;
+    if(block===original&&descriptiveContextBlock(block)&&!/<(?:system-reminder|attention)[\s>]/.test(block)){note(descriptiveTags(block));continue;}
+    blocks.push(block);
+  }
+  return {blocks,removed};
+}
+
 export function buildDescriptivePrompt(base:string[],opts:DescriptiveOptions):{blocks:string[];report:DescriptiveReport} {
   const originalChars=Array.isArray(base)&&base.every(block=>typeof block==="string")?base.join("\n").length:0;
   const fallback=(status:string):{blocks:string[];report:DescriptiveReport}=>({

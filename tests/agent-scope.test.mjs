@@ -1,4 +1,4 @@
-import {parseModelRules,matchModelRule,sessionPreset,formatAgentScope} from '../src/settings.ts';
+import {parseModelRules,matchModelRule,sessionPreset,formatAgentScope,withTargetConfig} from '../src/settings.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -25,11 +25,11 @@ function fakeAdapter(isolation={restored:[],promptAffected:false}){
   };
 }
 
-function makeHarness(t,{agent,sessionId='session-1',config={},adapter=fakeAdapter()}={}){
+function makeHarness(t,{agent,sessionId='session-1',config={},adapter=fakeAdapter(),host,nativeTools}={}){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fh-scope-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const events={},tools={},commands={},notifications=[],status=[],widgets=[];
-  const native=['bash','read','grep','task','wait','yield'];
+  const native=nativeTools??['bash','read','grep','task','wait','yield'];
   let selection=native.slice(),setCalls=0;
   const ctx={
     agent,cwd:dir,model:{...model},skills:[],hasUI:false,
@@ -54,7 +54,10 @@ function makeHarness(t,{agent,sessionId='session-1',config={},adapter=fakeAdapte
     readSettings:async()=>({...config}),
     resolvePath:async()=>({path:path.join(dir,'freehand-profile.json'),source:'test'}),
     nativeAdapter:()=>adapter,
+    host,
+    writeSetting:async(_name,_cwd,key,value)=>{config[key]=value;},
   });
+  t.after(async()=>{for(const cmd of ['agents reset','models reset'])await commands.freehand?.handler(cmd,ctx).catch(()=>{});});
   return {
     ctx,pi,events,tools,commands,notifications,status,widgets,adapter,dir,native,
     get selection(){return selection;},
@@ -76,6 +79,7 @@ test('parseAgentScope normalizes, dedupes, validates, and handles all/main',()=>
   const all={main:false,all:true,names:[]};
   assert.equal(agentInScope(all,{kind:'sub',name:'task'}),true);
   assert.equal(agentInScope(all,{kind:'sub',name:'advisor'}),false);
+  assert.equal(agentInScope(parseAgentScope('main,all,advisor=hybrid'),{kind:'sub',name:'advisor'}),true);
   assert.equal(agentInScope({main:true,all:false,names:[]},{kind:'main'}),true);
   assert.equal(agentInScope({main:false,all:false,names:['scout']},{kind:'sub',name:'task'}),false);
 });
@@ -229,7 +233,7 @@ test('out-of-scope first prompt rebuilds and returns getSystemPrompt only when i
 });
 
 test('agents command overrides the process scope for later sessions',async t=>{
-  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'main-command',config:{agents:'task'}});
+  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'main-command',config:{agents:'task',preset:'native'}});
   await h.start();
   assert.equal(h.tools.freehand_context,undefined);
   assert.match(await h.run('agents'),/Freehand agents: task/);
@@ -238,7 +242,7 @@ test('agents command overrides the process scope for later sessions',async t=>{
   // The running main session leaves stock at its next prompt.
   await h.before({systemPrompt:['stock']});
   assert.ok(h.tools.freehand_context);
-  assert.match(await h.run('status'),/preset=inherit; agents=main,task/);
+  assert.match(await h.run('status'),/preset=native; agents=main,task/);
   assert.match(await h.run('agents reset'),/Freehand agents: task \(saved settings\)/);
 });
 
@@ -262,16 +266,16 @@ test('agent presets and model rules parse, validate and resolve in precedence or
   assert.equal(matchModelRule(rules,'openai-codex/gpt-6.2-sol')?.preset,'hybrid');
   assert.equal(matchModelRule(rules,null),undefined);
   const main={kind:'main'},task={kind:'sub',name:'task'},scout={kind:'sub',name:'scout'},reviewer={kind:'sub',name:'reviewer'};
-  assert.deepEqual(sessionPreset(scope,[],main,'x/y','raw'),{preset:'freehand',source:'agent'});
-  assert.deepEqual(sessionPreset(scope,[],task,'x/y','raw'),{preset:'hybrid',source:'agent'});
+  assert.deepEqual(sessionPreset(scope,[],main,'x/y','raw'),{preset:'freehand',source:'agent',rule:'main'});
+  assert.deepEqual(sessionPreset(scope,[],task,'x/y','raw'),{preset:'hybrid',source:'agent',rule:'task'});
   // A named subagent without its own preset falls back to all=.
-  assert.deepEqual(sessionPreset(scope,[],scout,'x/y','raw'),{preset:'stock',source:'agent'});
+  assert.deepEqual(sessionPreset(scope,[],scout,'x/y','raw'),{preset:'stock',source:'agent',rule:'all'});
   assert.deepEqual(sessionPreset(parseAgentScope('main,scout'),[],scout,'x/y','raw'),{preset:'raw',source:'global'});
   assert.deepEqual(sessionPreset(parseAgentScope('main'),[],reviewer,'x/y','raw'),{preset:'stock',source:'scope'});
   assert.deepEqual(sessionPreset(parseAgentScope('main'),[],main,'x/y',undefined),{preset:'inherit',source:'global'});
   // A model rule beats the agent preset, but never widens the agent scope.
-  assert.deepEqual(sessionPreset(scope,rules,main,'anthropic/claude-opus-5.5','raw'),{preset:'freehand',source:'model'});
-  assert.deepEqual(sessionPreset(scope,rules,task,'deepseek/deepseek-v4.1-flash','raw'),{preset:'stock',source:'model'});
+  assert.deepEqual(sessionPreset(scope,rules,main,'anthropic/claude-opus-5.5','raw'),{preset:'freehand',source:'model',rule:'anthropic/claude-opus-5.5'});
+  assert.deepEqual(sessionPreset(scope,rules,task,'deepseek/deepseek-v4.1-flash','raw'),{preset:'stock',source:'model',rule:'*deepseek-v4.1-flash*'});
   assert.deepEqual(sessionPreset(parseAgentScope('main'),rules,reviewer,'anthropic/claude-opus-5.5',undefined),{preset:'stock',source:'scope'});
 });
 
@@ -285,7 +289,7 @@ test('models setting validates and renders as text',()=>{
 });
 
 test('a model rule switches a running session between stock and Freehand at the next prompt',async t=>{
-  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'model-rules',config:{agents:'main',models:'*deepseek-v4.1-flash*=stock,*opus-5.5*=freehand'}});
+  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'model-rules',config:{preset:'native',agents:'main',models:'*deepseek-v4.1-flash*=stock,*opus-5.5*=freehand'}});
   h.ctx.model={...model,provider:'commandcode',id:'deepseek/deepseek-v4.1-flash'};
   await h.start();
   assert.equal(h.tools.freehand_context,undefined);
@@ -296,8 +300,8 @@ test('a model rule switches a running session between stock and Freehand at the 
   h.ctx.model={...model,provider:'anthropic',id:'claude-opus-5.5'};
   await h.before({systemPrompt:['stock']});
   assert.ok(h.tools.freehand_context);
-  assert.deepEqual(h.selection,['bash','wait','yield']);
-  assert.match(await h.run('status'),/^Freehand v40: bash; preset=freehand;/);
+  assert.deepEqual(h.selection,['bash','task','wait','yield']);
+  assert.match(await h.run('status'),/^Freehand 0\.40\.1: bash; preset=freehand;/);
   assert.match(h.notifications.map(n=>n.message).join('\n'),/preset freehand \(model\) for anthropic\/claude-opus-5.5/);
   const clears=h.adapter.calls.clear.length;
   h.ctx.model={...model,provider:'commandcode',id:'deepseek/deepseek-v4.1-flash'};
@@ -313,10 +317,10 @@ test('agent presets give main and a subagent different presets',async t=>{
   const config={agents:'main=freehand,task=hybrid,scout=stock'};
   const main=makeHarness(t,{agent:{kind:'main'},sessionId:'p-main',config});
   await main.start();
-  assert.match(await main.run('status'),/^Freehand v40: bash; preset=freehand;/);
+  assert.match(await main.run('status'),/^Freehand 0\.40\.1: bash; preset=freehand;/);
   const task=makeHarness(t,{agent:{kind:'sub',name:'task'},sessionId:'p-task',config});
   await task.start();
-  assert.match(await task.run('status'),/^Freehand v40: hybrid; preset=hybrid;/);
+  assert.match(await task.run('status'),/^Freehand 0\.40\.1: hybrid; preset=hybrid;/);
   const scout=makeHarness(t,{agent:{kind:'sub',name:'scout'},sessionId:'p-scout',config});
   await scout.start();
   assert.equal(scout.tools.freehand_context,undefined);
@@ -326,20 +330,27 @@ test('agent presets give main and a subagent different presets',async t=>{
 
 test('a global stock preset leaves main stock; the session preset command switches and auto returns',async t=>{
   const h=makeHarness(t,{agent:{kind:'main'},sessionId:'p-global',config:{agents:'main',preset:'stock'}});
+  h.ctx.hasUI=true;
   await h.start();
   assert.equal(h.tools.freehand_context,undefined);
   assert.match(await h.run('preset raw'),/Preset raw applied for this session/);
   assert.ok(h.tools.freehand_context);
+  assert.equal(h.status.at(-1)?.v,'FH: raw');
+  await h.run('preset balanced');
+  assert.equal(h.status.at(-1)?.v,'FH: balanced');
+  await h.run('preset raw');
   assert.match(await h.run('status'),/preset=raw;.*prompt=raw/);
   // The rebuilt prompt is requested once at the next prompt.
   assert.match(await h.run('preset stock'),/now runs stock OMP/);
   assert.deepEqual(h.selection,h.native);
+  assert.equal(h.status.at(-1)?.v,undefined);
+  assert.equal(h.widgets.at(-1)?.v,undefined);
   assert.match(await h.run('preset auto'),/now runs stock OMP/);
-  assert.match(await h.run('preset turbo'),/Presets: auto \| stock \| native/);
+  assert.match(await h.run('preset turbo'),/Presets: auto \| unchained \| freehand/);
 });
 
 test('models and agents commands override saved rules until reset',async t=>{
-  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'p-cmd',config:{agents:'main'}});
+  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'p-cmd',config:{agents:'main',preset:'native'}});
   await h.start();
   assert.ok(h.tools.freehand_context);
   assert.match(await h.run('models *model*=stock'),/Freehand models: \*model\*=stock\. Each session/);
@@ -348,6 +359,122 @@ test('models and agents commands override saved rules until reset',async t=>{
   assert.match(await h.run('models bad'),/models unchanged/);
   assert.match(await h.run('models reset'),/Freehand models: none \(saved settings\)/);
   await h.before({systemPrompt:['base']});
-  assert.match(await h.run('status'),/^Freehand v40: context; preset=inherit;/);
+  assert.match(await h.run('status'),/^Freehand 0\.40\.1: context; preset=native;/);
   assert.match(await h.run('agents reset'),/Freehand agents: main \(saved settings\)/);
+});
+
+
+test('custom preset and assigned model role route using their own fields, and report the winning rule',async t=>{
+  const config={preset:'raw',promptMode:'raw',compaction:'last-resort',agents:'main',customPresets:'quiet=freehand+compaction:native',models:'@smol=quiet'};
+  let roles=['smol'];
+  const h=makeHarness(t,{agent:{kind:'main'},config,host:{presetRoles:()=>roles}});
+  await h.start();
+  const doctor=JSON.parse(await h.run('doctor'));
+  assert.deepEqual([doctor.version,doctor.preset,doctor.presetSource,doctor.presetRule],['0.40.1','quiet','model','@smol']);
+  assert.equal(doctor.freehandMode.compaction.mode,'native');
+  assert.deepEqual(h.selection,['bash','task','wait','yield']);
+  assert.match(await h.run('status'),/presetSource=model \(@smol\); prompt=descriptive/);
+  roles=[]; // Changing an OMP role assignment can re-route even on the same model.
+  await h.before({systemPrompt:['native']});
+  assert.match(await h.run('status'),/preset=raw;.*presetSource=global; prompt=raw/);
+  assert.match(await h.run('preset quiet'),/Preset quiet applied/);
+  assert.match(await h.run('status'),/presetSource=session; prompt=descriptive/);
+});
+
+test('settings from stock save custom definitions and selectors together with advisory warnings',async t=>{
+  const config={preset:'stock'};
+  const h=makeHarness(t,{agent:{kind:'main'},config,host:{routingInventory:async()=>({agents:['task'],models:['test/model'],roles:[]})}});
+  let review='';
+  h.ctx.hasUI=true;
+  h.ctx.ui.formDialog=async()=>({data:{customPresets:'quiet=freehand+compaction:native',agents:'main=quiet,tsak',models:'unknown-model=stock'}});
+  h.ctx.ui.confirm=async(_title,text)=>{review=text;return true;};
+  await h.start();
+  await h.run('settings advanced');
+  assert.match(review,/Check these rules before saving:/);
+  assert.match(review,/tsak/);
+  assert.match(review,/unknown-model/);
+  assert.match(await h.run('status'),/preset=quiet;.*presetSource=agent \(main\)/);
+  assert.equal(config.customPresets,'quiet=freehand+compaction:native');
+});
+
+
+test('specific preset leaves unrelated settings in force without overriding tool-off',async t=>{
+  const h=makeHarness(t,{agent:{kind:'main'},config:{preset:'raw',agents:'main=balanced',promptMode:'raw',editTiming:'cache-aware',toolProfile:'off'}});
+  await h.start();
+  assert.deepEqual(h.selection,h.native);
+  const status=await h.run('status');
+  assert.match(status,/^Freehand 0\.40\.1: off; preset=balanced;/);
+  assert.match(status,/prompt=minimal/);
+  assert.match(status,/editTiming=cache-aware/);
+  const base=['native prompt'];
+  assert.equal(await h.before({systemPrompt:base}),undefined);
+});
+test('Model > Role > Inherit: exact configs activate Freehand, then unmatched inherit returns to stock',async t=>{
+  const config={preset:'inherit',agents:'main'};
+  config.targetConfigs=withTargetConfig(config,{kind:'role',id:'smol'},{base:'freehand',overrides:{compaction:'native'}});
+  config.targetConfigs=withTargetConfig(config,{kind:'model',id:`${model.provider}/${model.id}`},{base:'guided',overrides:{compaction:'last-resort'}});
+  let roles=['smol'];
+  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'precedence',config,host:{matchedRoles:()=>roles}});
+  await h.start();
+  assert.match(await h.run('status'),/preset=guided;.*presetSource=model-config \(test\/model\);.*compaction=last-resort/);
+  h.ctx.model={...model,id:'other-model'};
+  await h.before({systemPrompt:['base']});
+  assert.match(await h.run('status'),/preset=freehand;.*presetSource=role-config \(smol\);.*compaction=native/);
+  roles=[];
+  await h.before({systemPrompt:['base']});
+  assert.match(await h.run('status'),/stock OMP for this session/);
+  assert.deepEqual(h.selection,h.native);
+});
+
+test('status follows exact role snapshots even when the base preset stays the same',async t=>{
+  const config={preset:'native',customPresets:'focused=guided+compaction:last-resort'};
+  config.targetConfigs=withTargetConfig(config,{kind:'role',id:'smol'},{base:'guided',overrides:{compaction:'last-resort'}});
+  config.targetConfigs=withTargetConfig(config,{kind:'role',id:'reviewer'},{base:'guided',overrides:{contextEditing:'paused'}});
+  let role='smol';
+  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'role-status',config,host:{matchedRoles:()=>[role]}});
+  h.ctx.hasUI=true;
+  await h.start();
+  assert.equal(h.status.at(-1)?.v,'FH: focused');
+  role='reviewer';
+  await h.before({systemPrompt:['base']});
+  assert.equal(h.status.at(-1)?.v,'FH: guided +1 · paused');
+  await h.run('preset balanced');
+  assert.match(h.status.at(-1)?.v,/^FH: balanced/);
+  await h.run('preset auto');
+  assert.equal(h.status.at(-1)?.v,'FH: guided +1 · paused');
+});
+
+test('Model > Role: the first matched role with a config wins, and roles never merge',async t=>{
+  const config={preset:'native',agents:'main'};
+  config.targetConfigs=withTargetConfig(config,{kind:'role',id:'reviewer'},{base:'raw',overrides:{}});
+  config.targetConfigs=withTargetConfig(config,{kind:'role',id:'smol'},{base:'freehand',overrides:{}});
+  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'role-order',config,host:{matchedRoles:()=>['smol','reviewer','unconfigured']}});
+  h.ctx.model={...model,id:'other-model'};
+  await h.start();
+  assert.match(await h.run('status'),/preset=freehand;.*presetSource=role-config \(smol\)/);
+});
+
+test('unassigned preset inherit runs stock OMP until a session preset override is applied',async t=>{
+  const h=makeHarness(t,{agent:{kind:'main'},sessionId:'inherit-stock',config:{preset:'inherit'}});
+  h.ctx.hasUI=true;
+  await h.start();
+  assert.equal(h.tools.freehand_context,undefined);
+  assert.equal(h.setCalls,0);
+  assert.equal(await h.before({systemPrompt:['base']}),undefined);
+  assert.match(await h.run('status'),/stock OMP for this session/);
+  assert.match(await h.run('preset raw'),/Preset raw applied for this session/);
+  assert.ok(h.tools.freehand_context);
+  assert.match(await h.run('status'),/preset=raw;/);
+});
+
+test('switching between exact model configs with the same base still reapplies feature values', async t=>{
+  const config={preset:'native'};
+  config.targetConfigs=withTargetConfig(config,{kind:'model',id:`${model.provider}/${model.id}`},{base:'freehand',overrides:{compaction:'native'}});
+  config.targetConfigs=withTargetConfig(config,{kind:'model',id:`${model.provider}/alternate`},{base:'freehand',overrides:{compaction:'last-resort'}});
+  const h=makeHarness(t,{agent:{kind:'main'},config});
+  await h.start();
+  assert.match(await h.run('status'),/presetSource=model-config.*compaction=native/);
+  h.ctx.model={...model,id:'alternate'};
+  await h.before({systemPrompt:['base']});
+  assert.match(await h.run('status'),/presetSource=model-config .*alternate.*compaction=last-resort/);
 });

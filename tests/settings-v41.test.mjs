@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {SETTINGS_SCHEMA,DEFAULT_UI,PRESETS,validateNativePreferences,effectiveUi,mergePreferences,resolveModeSettings} from '../src/settings.ts';
 import {validateProfile,readProfile,saveProfile} from '../src/common.ts';
-import {nativeSettingsForm,modelBindingSection,modelBindingSummary,applyModelBinding,editModelBinding} from '../src/ui.ts';
+import {nativeSettingsForm,editNativeSettings,controlCenter} from '../src/ui.ts';
 const legacy={version:1,profile:'context',memoryMode:'native',promptMode:'minimal',skillMode:'catalog',autoTelemetry:false,effortGrant:null};
 const extended={...legacy,onlyModel:'test/model',promptMode:'descriptive',skillMode:'off',cues:'off',meter:true,meterStyle:'freehand',editTiming:'cache-aware',contextAccess:'file',transcriptScope:'safe',compactionMode:'freehand',compactionReserve:80,promptProjectContext:false,reminders:'off',ttsr:'off',intentTracing:'off',bashOutput:'raw',autoPrune:'off'};
 const temp=t=>{const d=fs.mkdtempSync(path.join(os.tmpdir(),'fh41-test-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));return d;};
@@ -51,6 +51,11 @@ test('presets freehand and hybrid map to the documented runtime shape',()=>{
   assert.equal(PRESETS.freehand.cues,'off');
   assert.equal(PRESETS.freehand.contextAccess,'file');
   assert.equal(PRESETS.freehand.transcriptScope,'safe');
+  assert.equal(PRESETS.unchained.skillMode,'off');
+  assert.equal(PRESETS.unchained.transcriptScope,'full');
+  assert.equal(PRESETS.unchained.autoPrune,'off');
+  assert.equal(SETTINGS_SCHEMA.myConfig,undefined);
+  assert.equal(PRESETS['my-config'],undefined);
   assert.equal(PRESETS.hybrid.profile,'hybrid');
   assert.equal(PRESETS.hybrid.contextAccess,'both');
   const freehand=mergePreferences(legacy,false,{preset:'freehand'});
@@ -111,9 +116,10 @@ test('old saved profiles still validate and new mode fields round-trip',t=>{
   assert.throws(()=>validateProfile({...legacy,contextAccess:'all'}),/context access/);
 });
 
-test('settings form renders every new field with clickable choices and exact bounds',()=>{
-  const html=nativeSettingsForm(defaults(),null);
+test('settings form renders documented fields and omits the removed model-binding UI',()=>{
+  const html=nativeSettingsForm(defaults());
   assert.deepEqual(selectValues(html,'promptMode'),SETTINGS_SCHEMA.promptMode.values);
+  assert(selectValues(html,'preset').includes('unchained'));
   assert.deepEqual(selectValues(html,'skillMode'),SETTINGS_SCHEMA.skillMode.values);
   assert.deepEqual(selectValues(html,'cues'),['inherit','on','off']);
   assert.deepEqual(selectValues(html,'contextAccess'),['inherit','tool','file','both']);
@@ -135,51 +141,45 @@ test('settings form renders every new field with clickable choices and exact bou
   assert.match(html,/name="promptProjectContext"/);
   assert.equal(SETTINGS_SCHEMA.agents.type,'string');
   assert.match(html,/<input type="text"[^>]*name="agents"[^>]*value="main"[^>]*>/);
+  assert.equal(SETTINGS_SCHEMA.customPresets.type,'string');
+  assert.match(html,/<input type="text"[^>]*name="customPresets"[^>]*value=""[^>]*placeholder="name=freehand\+compaction:native;other=hybrid\+meterStyle:percent"/);
+  assert.match(html,/Submit to review changes before saving/);
+  assert.match(html,/Inherit follows your preset or saved profile/);
+  assert.doesNotMatch(html,/Current model:|Saved exact-model bindings|name="modelBinding"/);
+  assert.doesNotMatch(html,/name="myConfig"|my-config/);
 });
 
-test('settings form shows the current model and saved exact-model bindings',()=>{
-  const saved={...legacy,onlyModel:'test/model',modelProfiles:[{...legacy,onlyModel:'test/other'}]};
-  const section=modelBindingSection('test/model',saved);
-  assert.match(section,/Current model:/);
-  assert.match(section,/test\/model/);
-  assert.match(section,/test\/other/);
-  assert.match(section,/Remove binding for current model/);
-  assert.match(modelBindingSection('test/third',saved),/Enable Freehand for current model/);
-  const html=nativeSettingsForm(defaults(),{model:'test/model',saved});
-  assert.match(html,/Current model/);
-  assert.match(html,/Saved exact-model bindings/);
-  assert.deepEqual(modelBindingSummary('test/model',saved),{current:'test/model',bindings:['test/model','test/other'],hasCurrent:true,global:false,count:2});
-});
-
-test('model binding reader/writer enables and removes exact-model profiles',async()=>{
-  const writes=[];
-  let store={...legacy,onlyModel:'keep/model'};
-  const io={model:'test/model',snapshot:{...legacy,profile:'bash',promptMode:'descriptive',skillMode:'catalog'},read:()=>store,write:profile=>{writes.push(profile);store=profile;}};
-  const enabled=await applyModelBinding('enable',io);
-  assert.equal(enabled.changed,true);
-  assert.equal(store.onlyModel,'test/model');
-  assert.equal(store.profile,'bash');
-  assert.deepEqual(store.modelProfiles.map(row=>row.onlyModel),['keep/model']);
-  const removed=await applyModelBinding('remove',io);
-  assert.equal(removed.changed,true);
-  assert.equal(store.onlyModel,'keep/model');
-  assert.equal(store.modelProfiles,undefined);
-  const last=await applyModelBinding('remove',{...io,model:'keep/model'});
-  assert.equal(store,null);
-  assert.equal(writes.length,3);
-  assert.deepEqual(await applyModelBinding('none',io),{changed:false,action:'none',model:'test/model',bindings:[]});
-});
-
-test('model binding menu uses injectable reader/writer and explicit confirmation',async()=>{
-  let store={...legacy,onlyModel:'test/model'};
-  const notifications=[],dialogs=[];
-  const ctx={hasUI:true,model:{provider:'test',id:'model'},ui:{
-    select:async(title,options)=>{dialogs.push({title,options});return 'Remove binding for current model';},
-    confirm:async(title,message)=>{dialogs.push({title,message});return true;},
+test('settings form validates merged custom preset references and preserves empty optional definitions',async()=>{
+  const existing={customPresets:'quiet=freehand+compaction:native',agents:'main=quiet',models:'*opus*=quiet'};
+  const notifications=[];
+  const removeDefinition=await editNativeSettings({ui:{
+    formDialog:async()=>({data:{customPresets:'other=hybrid'}}),
     notify:(message,level)=>notifications.push({message,level}),
-  }};
-  const result=await editModelBinding(ctx,{read:()=>store,write:profile=>{store=profile;}});
-  assert.equal(result.changed,true);
-  assert.equal(store,null);
-  assert.match(notifications[0].message,/removed for test\/model/);
+  }},existing);
+  assert.deepEqual(removeDefinition,[]);
+  assert.match(notifications.at(-1).message,/agents:.*quiet/);
+  assert.match(notifications.at(-1).message,/models:.*quiet/);
+  assert.match(notifications.at(-1).message,/Invalid Freehand plugin settings submission/);
+
+  const renamed=await editNativeSettings({ui:{
+    formDialog:async()=>({data:{customPresets:'other=hybrid',agents:'main=other',models:'*opus*=other'}}),
+  }},existing);
+  assert.deepEqual(renamed,[
+    {key:'customPresets',value:'other=hybrid'},
+    {key:'agents',value:'main=other'},
+    {key:'models',value:'*opus*=other'},
+  ]);
+
+  const cleared=await editNativeSettings({ui:{
+    formDialog:async()=>({data:{customPresets:'none'}}),
+  }},{customPresets:'quiet=freehand',agents:'main',models:''});
+  assert.deepEqual(cleared,[{key:'customPresets',value:''}]);
+});
+test('control center has no legacy exact-model entry and routes Settings to the workspace',async()=>{
+  const calls=[],menus=[];
+  const ctx={hasUI:true,ui:{select:async(title,options)=>{menus.push(options);return 'Settings workspace — targets, presets, advanced';}}};
+  await controlCenter(ctx,command=>calls.push(command),{profile:'context',promptMode:'normal'});
+  assert.deepEqual(calls,['settings']);
+  assert(menus[0].length>0);
+  assert(!menus[0].some(label=>/legacy|exact-model/i.test(label)));
 });
