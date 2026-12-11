@@ -21,16 +21,20 @@ const inherit = (fallback:string):ChoiceDoc => ({
 const SETTING_DOCS = {
   preset:{
     label:"Preset",
-    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. Reminder defaults: Progress updates On for Pure Freehand, Freehand + Basic Tools, Freehand + Core & Memory, Freehand + OMP Tools, Balanced and Guided, and Off for Unchained, Raw, Autonomous, Native, Inherit, Off and Full OMP. Context reminders are Adaptive only for Balanced and Guided and Off for every other preset; Periodic is opt-in only.",
+    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. Reminder defaults: Progress updates On for Pure Freehand, Freehand + Basic Tools, Freehand + Core & Memory, Freehand + OMP Tools, Cost Saver, Balanced and Guided, and Off for Unchained, Raw, Autonomous, Headless / Automation, Lite / Small Model, Subagent Worker, Native, Inherit, Off and Full OMP. Context reminders are Adaptive (cost-gated: they fire only when cleanup pays for itself) for Pure Freehand, Freehand + Basic Tools, Freehand + Core & Memory, Freehand + OMP Tools, Cost Saver, Headless / Automation, Balanced and Guided, and Off for every other preset; Periodic is opt-in only.",
     choices:{
       inherit:{name:"Inherit",description:"Unassigned: OMP's own rules, changed only by a saved profile or setting",detail:"A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only a saved profile or the settings you save explicitly change it."},
       unchained:{name:"Unchained",description:"Pure Freehand with no skill list and full transcript edits",detail:"Pure Freehand plus skillMode=off (OMP's skillful=false, so no skill list in the prompt), transcriptScope=full (the transcript file may also shorten and move your and the model's text) and autoPrune=off (no automatic removal of stale tool output). The rest is Pure Freehand: toolProfile=bash, promptMode=descriptive, memoryMode=lean, meter telemetry with meterStyle=freehand, cues off, contextAccess=file, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, editTiming=immediate.",practical:"The most hands-off Freehand setting. The model works in a bare harness with Bash, a short runtime description and a meter line on each tool result, with no skill list and no workflow rules in the prompt. OMP no longer prunes old tool output on its own, so the model's transcript edits and compaction do all the tidying, and the model may also shorten your messages there. Watch the meter on long runs and review what it trims, because this setting trusts the model with more of the history."},
-      freehand:{name:"Pure Freehand",description:"Shell-first: Bash for files, editable transcript, neutral meter",detail:"toolProfile=bash: Bash for file and shell work, with OMP-native task, wait, yield and checkpoint/rewind kept when OMP enabled them. promptMode=descriptive: a ~200-word runtime description with no workflow rules. skillMode=catalog. memoryMode=lean. contextAccess=file: the transcript file only, no freehand_context tool. transcriptScope=safe. telemetry=meter with meterStyle=freehand, a meter line on tool results every Pulse interval turns. cues off. compaction=freehand. reminders, ttsr and intentTracing off. bashOutput=raw. autoPrune native. editTiming=immediate.",practical:"It feels like working in a terminal with a careful collaborator. The model reads, searches and edits through Bash, and the short prompt leaves more of the window for your work. Every tool result carries a quiet meter line with the turn number and the context size, so the window stays in view. When it nears the limit, OMP compacts just before it would overflow. Old tool results can be trimmed in the transcript file, while your messages and the model's own text stay exactly as written."},
-      "freehand-core":{name:"Freehand + Basic Tools",description:"Core file tools plus both context editors",detail:"toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=lean: OMP memory tools removed. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate.",practical:"The model gets a small, familiar toolbox. Read, grep and write sit beside Bash, so simple file work rarely needs improvised shell commands. It can trim its own context with freehand_context and also edit the transcript file, so there are two ways to make changes. OMP memory tools stay off, which keeps the tool list lean, while the meter and near-limit compaction work as in Pure Freehand."},
-      hybrid:{name:"Freehand + Core & Memory",description:"Basic tools with OMP memory kept",detail:"toolProfile=hybrid (the core tool list above, plus freehand_context), contextAccess=both and memoryMode=native, so OMP's memory tools stay. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate. The hybrid command name is retained for existing configurations.",practical:"It is Basic Tools with a memory. The model keeps the same small core toolbox, the freehand_context tool and the transcript file, and it can also reach OMP's memory tools to recall, retain and reflect on earlier work. Those few extra tools make the tool list a little longer than in the core variant. The meter and near-limit compaction behave as in Pure Freehand."},
-      "freehand-omp":{name:"Freehand + OMP Tools",description:"Freehand prompt and meter with every OMP tool",detail:"toolProfile=native: every OMP tool plus freehand_context. contextAccess=both. memoryMode=native. compaction=native, reminders=native, ttsr=native, intentTracing=native and bashOutput=native, so OMP's own settings apply. Freehand's descriptive prompt, skillMode=catalog, transcriptScope=safe, meter telemetry with meterStyle=freehand, cues off, editTiming=immediate and autoPrune=native stay in place.",practical:"This is OMP with Freehand's eyes. Every native tool stays, and so do OMP's own compaction, todo reminders, stream rules, intent labels and shell output handling. The prompt is Freehand's short descriptive runtime description, and a meter line rides on tool results so the window stays in view. The model can trim context both ways, with freehand_context and the transcript file, while OMP does the heavy lifting when the window fills."},
+      freehand:{name:"Pure Freehand",description:"Shell-first: Bash for files, editable transcript, neutral meter",detail:"toolProfile=bash: Bash for file and shell work, with OMP-native task, wait, yield and checkpoint/rewind kept when OMP enabled them. promptMode=descriptive: a ~200-word runtime description with no workflow rules. skillMode=catalog. memoryMode=lean. contextAccess=file: the transcript file only, no freehand_context tool. transcriptScope=safe. telemetry=meter with meterStyle=freehand, a meter line on tool results every Pulse interval turns. cues off. compaction=freehand. reminders, ttsr and intentTracing off. bashOutput=raw. autoPrune native. editTiming=immediate. contextReminders=adaptive: cost-gated cleanup reminders that fire only when trimming stale output pays for itself.",practical:"It feels like working in a terminal with a careful collaborator. The model reads, searches and edits through Bash, and the short prompt leaves more of the window for your work. Every tool result carries a quiet meter line with the turn number and the context size, so the window stays in view. When it nears the limit, OMP compacts just before it would overflow. Old tool results can be trimmed in the transcript file, while your messages and the model's own text stay exactly as written."},
+      "freehand-core":{name:"Freehand + Basic Tools",description:"Core file tools plus both context editors",detail:"toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=lean: OMP memory tools removed. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders).",practical:"The model gets a small, familiar toolbox. Read, grep and write sit beside Bash, so simple file work rarely needs improvised shell commands. It can trim its own context with freehand_context and also edit the transcript file, so there are two ways to make changes. OMP memory tools stay off, which keeps the tool list lean, while the meter and near-limit compaction work as in Pure Freehand."},
+      hybrid:{name:"Freehand + Core & Memory",description:"Basic tools with OMP memory kept",detail:"toolProfile=hybrid (the core tool list above, plus freehand_context), contextAccess=both and memoryMode=native, so OMP's memory tools stay. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders). The hybrid command name is retained for existing configurations.",practical:"It is Basic Tools with a memory. The model keeps the same small core toolbox, the freehand_context tool and the transcript file, and it can also reach OMP's memory tools to recall, retain and reflect on earlier work. Those few extra tools make the tool list a little longer than in the core variant. The meter and near-limit compaction behave as in Pure Freehand."},
+      "freehand-omp":{name:"Freehand + OMP Tools",description:"Freehand prompt and meter with every OMP tool",detail:"toolProfile=native: every OMP tool plus freehand_context. contextAccess=both. memoryMode=native. compaction=native, reminders=native, ttsr=native, intentTracing=native and bashOutput=native, so OMP's own settings apply. Freehand's descriptive prompt, skillMode=catalog, transcriptScope=safe, meter telemetry with meterStyle=freehand, cues off, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders quoting the cleanup cost and payback) and autoPrune=native stay in place.",practical:"This is OMP with Freehand's eyes. Every native tool stays, and so do OMP's own compaction, todo reminders, stream rules, intent labels and shell output handling. The prompt is Freehand's short descriptive runtime description, and a meter line rides on tool results so the window stays in view. The model can trim context both ways, with freehand_context and the transcript file, while OMP does the heavy lifting when the window fills."},
+      economy:{name:"Cost Saver",description:"Long expensive sessions: cache-aware edits, cost-gated cleanup reminders",detail:"toolProfile=native: every OMP tool plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=native. compaction=native, reminders=native, ttsr=native, intentTracing=native and bashOutput=native, so OMP's own settings apply. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, transcriptScope=safe, meter telemetry with meterStyle=freehand, cues off, autoPrune=native. editTiming=cache-aware: while the cache is warm, an edit is held unless it touches only the last ~8k tokens or pays back the cache rebuild within 10 requests. contextReminders=adaptive: cleanup reminders fire only when trimming pays for itself and quote the estimated cleanup cost and payback. progressUpdates=on.",practical:"Built for long sessions on expensive models. Every OMP tool stays, edits wait while the prompt cache is warm unless they pay for themselves, and the cleanup reminder stays silent until dropping stale output saves more than the cache rebuild would cost — then it says so in numbers. The shortest path is a session that runs for hundreds of turns without paying twice for the same context."},
       raw:{name:"Raw",description:"Fewest stock rules, quiet pulses (experimental)",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=raw: the Freehand prompt with more stock policy lines shortened (experimental). skillMode=catalog. memoryMode=native. telemetry=auto: a pulse every Pulse interval (8) turns, as plain numbers because cues are off. cues=off. reminders=off: todo.reminders=false and todo.midRunNudges=off. compaction=last-resort: thresholdPercent set to the Last-resort reserve (95% by default), with idle compaction and per-model thresholds off and cache warming pinned to keepalive.",practical:"Choose Raw when you want the model to receive the least instruction. Several stock policy lines are shortened, the guidance paragraph and todo reminders are off, and compaction waits until the window is nearly full. Pulses report plain numbers every few turns. Raw is experimental, so check that the model still follows your project rules on tasks that leaned on the stock wording."},
       autonomous:{name:"Autonomous",description:"Neutral workflow rules with a periodic pulse",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=freehand: recognized stock workflow rules (exploration, delegation, verification, delivery) replaced with short neutral versions, project rules kept. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. Other settings stay at OMP defaults: cues on, compaction native, reminders native.",practical:"The model is asked to decide and act on its own judgement rather than follow a checklist. The stock workflow rules become short neutral ones, and skills appear as a compact list. It keeps every OMP tool, so delegation, verification and delivery work the way the model normally does. A short pulse arrives every few turns, so you can follow the window's growth without reading each tool result. A good default when you want the model to drive."},
+      headless:{name:"Headless / Automation",description:"Unattended print/RPC/CI runs: no progress nudges, cost-gated cleanup, OMP compaction",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=freehand: short neutral workflow rules, project rules kept. skillMode=catalog. memoryMode=native. autoTelemetry=false (manual telemetry: no pulse or meter line unless requested). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native, so OMP compaction is the safety net when the window fills. editTiming=cache-aware: while the cache is warm, an edit is held unless it pays back the cache rebuild. progressUpdates=off: nobody is watching, so no progress nudges. contextReminders=adaptive: cost-gated cleanup reminders that fire only when trimming pays for itself. reminders, ttsr, intentTracing, bashOutput and autoPrune stay native.",practical:"For print-mode, RPC and CI runs nobody watches live. There are no progress nudges and no periodic pulses, but a cleanup reminder still appears when dropping stale output clearly saves more than it costs, and OMP compaction catches anything that fills the window anyway."},
+      lite:{name:"Lite / Small Model",description:"Small or local models: fewest tool schemas, shortest prompt, OMP compaction",detail:"toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=off: no skill list in the prompt. memoryMode=lean: OMP memory tools removed. autoTelemetry=false (manual telemetry). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native: OMP compaction handles context. reminders=native and ttsr=native stay on. progressUpdates=off and contextReminders=off.",practical:"The smallest working surface for a small or local model: few tool schemas, no skill list, a near-minimal prompt and no memory tools. Nobody nags it about progress or cleanup; OMP compaction takes over when the window fills."},
+      worker:{name:"Subagent Worker",description:"For Agents rules like main,task=worker,scout=worker: OMP tools, short prompt, no nudges",detail:"toolProfile=native: every OMP tool plus freehand_context, so OMP keeps its own tool selection. promptMode=minimal: one stock tactics paragraph replaced. skillMode=catalog. memoryMode=lean: no memory tools. autoTelemetry=false (manual telemetry). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native. progressUpdates=off and contextReminders=off: no nudges in a delegated run. reminders, ttsr, intentTracing, bashOutput and autoPrune stay native.",practical:"Point task and scout agents at Worker in an Agents rule (for example main,task=worker,scout=worker) and they keep OMP's full tool selection with a short prompt, no memory tools and no progress or cleanup nudges — they just do the delegated work and report back."},
       balanced:{name:"Balanced",description:"Minimal prompt edit, compact skills, cache-aware edits",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. editTiming=cache-aware: while the cache is warm, an edit is held unless it touches only the last ~8k tokens or pays back the cache rebuild within 10 requests. Other settings stay at OMP defaults.",practical:"Balanced is the everyday choice. The prompt is almost stock, so the model still sounds like OMP, and the skill list is compact. Every few turns a small pulse shows the context size and cache share. Context edits are gentle: while the cache is warm, an edit that costs more than it saves waits until the cache cools or the edit pays for itself, so a small trim never forces a large cache rebuild."},
       guided:{name:"Guided OMP",description:"Stock prompt with context tools and adaptive pulses",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full. memoryMode=native. contextAccess=tool: freehand_context only, no transcript file. cues=on: a guidance paragraph each request. telemetry=adaptive: a pulse only when context passes the Pressure threshold (60% by default), when large tool outputs accumulate, or when the cache goes cold after a model switch.",practical:"It looks and feels like stock OMP: the prompt, the full skill list and every tool stay as they are. What changes is that freehand_context is available to trim old results, and a short guidance paragraph explains how to use it. Pulses stay quiet until something matters, such as a full window, a build-up of large tool outputs or a cold cache after a model switch. A good starting point when you want OMP's guidance with a safety net."},
       native:{name:"Native",description:"Stock prompt and skills plus the context tool",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full (OMP's skill section). memoryMode=native. telemetry=manual: pulses only on /freehand pulse or freehand_context action=pulse. Other settings stay at OMP defaults: cues on, contextAccess=tool, compaction native.",practical:"It feels like stock OMP. The prompt, skills and tools are what you would normally see, and the context tool is there when you want to trim or inspect the window. Nothing is printed unless you ask: type /freehand pulse to see the numbers. It is the gentlest way to try Freehand without changing the prompt."},
@@ -108,7 +112,7 @@ const SETTING_DOCS = {
       inherit:inherit("Manual"),
       manual:{name:"Manual",description:"Only on request",detail:"Adds nothing to the model's context; use /freehand pulse or freehand_context action=pulse."},
       auto:{name:"Auto",description:"Pulse every few turns",detail:"Adds a short [FH pulse] line to the model's context every Pulse interval turns."},
-      adaptive:{name:"Adaptive",description:"Pulse only when it matters",detail:"Adds a pulse only when context passes Pressure threshold, large tool outputs accumulate, or the cache went cold after a model switch."},
+      adaptive:{name:"Adaptive",description:"Pulse only when it matters",detail:"Adds a pulse only when context passes Pressure threshold, removing stale tool output would pay for its cache rebuild, or the cache went cold after a model switch."},
       ui:{name:"UI only",description:"Widget for you, nothing for the model",detail:"Shows the pulse in a local widget; the model sees nothing."},
       meter:{name:"Meter",description:"Neutral meter line, no advice",detail:"Attaches a neutral meter line (no advice) to tool results every Pulse interval turns, as in the FreeHand paper; a final reply's line arrives with your next prompt. Format: Meter style."},
     },
@@ -160,7 +164,7 @@ const SETTING_DOCS = {
     choices:{
       inherit:inherit("Immediate"),
       immediate:{name:"Immediate",description:"Apply at the next request",detail:"Every edit applies at the next request, as in FreeHand."},
-      "cache-aware":{name:"Cache-aware",description:"Hold edits that cost more than they save",detail:"While the cache is warm (same model, last request under 5 minutes ago), an edit is held unless it touches only the last ~8k tokens or the tokens it removes pay back the cache rebuild within 10 requests. Held edits apply once the cache goes cold or they pay off."},
+      "cache-aware":{name:"Cache-aware",description:"Hold edits that cost more than they save",detail:"While the cache is warm (same model, last request under 5 minutes ago), an edit is held unless it touches only the last ~8k tokens or its removed tokens repay the cache rebuild within the expected remaining requests: at least 10, and about as many as the session has already made. The rebuild uses the model's cache-write and cache-read prices when known. Held edits apply once the cache goes cold or they pay off."},
     },
   },
   contextEditing:{
@@ -222,7 +226,7 @@ const SETTING_DOCS = {
     choices:{
       inherit:inherit("Off"),
       off:{name:"Off",description:"No context reminders",detail:"No context reminders are added, even when the window fills or repeated cleanup would help. Todo reminders, telemetry pulses and Policy cues are unaffected."},
-      adaptive:{name:"Adaptive",description:"Remind only when pressure thresholds are crossed",detail:"A reminder is added only when the current pressure, reclaimable-output or cold-cache thresholds are crossed, the same signals Adaptive telemetry watches. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule."},
+      adaptive:{name:"Adaptive",description:"Remind only when cleanup pays",detail:"A reminder is added only when at least 8k stale tokens (or 2% of the window, if larger) can be removed and the cleanup pays for its cache rebuild: the cache is cold, pressure is at the telemetry threshold, or the rebuild repays within the expected remaining requests (at least 10, and about as many as the session has already made). When the model's prices are known, the reminder states the measured cost. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule."},
       periodic:{name:"Periodic",description:"Remind every few tool rounds",detail:"A reminder is added every Context reminder interval completed assistant tool rounds (rounds, not individual tools), whether or not pressure has built up. Best for long runs where you want regular housekeeping prompts; choose Off or Adaptive if fixed prompts would feel like noise."},
     },
   },
@@ -328,7 +332,7 @@ const VERSION = "0.40.1";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
 // Stable command IDs, in order from fewer harness instructions to full OMP.
-const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","hybrid","freehand-omp","raw","autonomous","balanced","guided","native"] as const;
+const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","hybrid","freehand-omp","economy","raw","autonomous","headless","lite","worker","balanced","guided","native"] as const;
 type PresetBase = typeof ACTIVE_PRESET_BASES[number];
 const PRESET_SPECTRUM = [...ACTIVE_PRESET_BASES,"stock"] as const;
 const RULE_PRESETS = [...PRESET_SPECTRUM,"off"] as const;
@@ -437,18 +441,22 @@ function resolveReminderSettings(p:NativePreferences):ResolvedReminderSettings {
 const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,meterStyle:"percent" as MeterStyle,editTiming:"immediate" as EditTiming,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode,ttsr:"native" as TtsrMode,intentTracing:"native" as IntentTracingMode,bashOutput:"native" as BashOutputMode,autoPrune:"native" as AutoPruneMode} as const;
 // Common settings for the descriptive-prompt rungs. Changing a rung is not
 // permission escalation: each tool profile can only retain OMP's selection.
-const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate",progressUpdates:"on",contextReminders:"off"} as const;
+const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate",progressUpdates:"on",contextReminders:"adaptive"} as const;
 const PRESETS = {
   native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
   balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware",progressUpdates:"on",contextReminders:"adaptive"},
   autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,progressUpdates:"off",contextReminders:"off"},
   raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort",progressUpdates:"off",contextReminders:"off"},
   off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
-  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off"},
+  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off",contextReminders:"off"},
   freehand:PURE_FREEHAND,
   "freehand-core":{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both"},
   hybrid:{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both",memoryMode:"native"},
   "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native"},
+  economy:{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native",editTiming:"cache-aware",contextReminders:"adaptive"},
+  headless:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",editTiming:"cache-aware",progressUpdates:"off",contextReminders:"adaptive"},
+  lite:{profile:"hybrid",promptMode:"minimal",skillMode:"off",memoryMode:"lean",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",progressUpdates:"off",contextReminders:"off"},
+  worker:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"lean",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",progressUpdates:"off",contextReminders:"off"},
   guided:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",contextAccess:"tool",cues:"on",progressUpdates:"on",contextReminders:"adaptive"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];
@@ -1205,8 +1213,8 @@ type FreehandReminderClaim = { progress: boolean; context: boolean };
 type FreehandReminderClaimOptions = {
   nowMs: number;
   batchKey?: string | null;
-  // Stable key of the current adaptive alert (same candidate set at the same
-  // size bucket), or null when no adaptive alert is triggered right now.
+  // Stable key of the current adaptive cleanup (economic reason and size class),
+  // or null when no adaptive cleanup is due right now.
   adaptiveAlertKey?: string | null;
   // True only when this batch already carries actionable cleanup guidance
   // (a pulse/footer telling the model what to review). That guidance
@@ -1246,12 +1254,59 @@ function claimFreehandReminders(state: FreehandReminderState, settings: Resolved
 function freehandProgressReminderText(): string {
   return "[Freehand progress] If there’s news, share one finding, plan change or blocker in the user's language with your next tool call. No private reasoning or filler. Continue working.";
 }
-function freehandContextReminderText(kind: "adaptive" | "periodic", contextAccess: string | undefined, toolAvailable: boolean): string {
-  const reason = kind === "adaptive" ? "Large prior outputs" : "Periodic check";
-  const review = contextAccess === "file" || (contextAccess === "both" && !toolAvailable)
-    ? "review the transcript file"
-    : toolAvailable ? 'review freehand_context(action="inspect")' : "review prior results";
-  return `[Freehand context] ${reason}. Optional: ${review}. Trim only stale output; preserve constraints and useful evidence.`;
+type FreehandContextReminderDetails = {
+  economics?: CleanupEconomics | null;
+  contextTokens?: number | null;
+  contextWindow?: number | null;
+};
+// Periodic reminders keep their generic wording. An adaptive reminder states the
+// measured cleanup economics; the generic wording covers only unmeasured cases.
+function freehandContextReminderText(
+  kind: "adaptive" | "periodic",
+  contextAccess: string | undefined,
+  toolAvailable: boolean,
+  details?: FreehandContextReminderDetails | null,
+): string {
+  const fileReview = contextAccess === "file" || (contextAccess === "both" && !toolAvailable);
+  const economics = kind === "adaptive" ? details?.economics ?? null : null;
+  if (!economics) {
+    const reason = kind === "adaptive" ? "Large prior outputs" : "Periodic check";
+    const review = fileReview
+      ? "review the transcript file"
+      : toolAvailable ? 'review freehand_context(action="inspect")' : "review prior results";
+    return `[Freehand context] ${reason}. Optional: ${review}. Trim only stale output; preserve constraints and useful evidence.`;
+  }
+  const priced = economics.priceSource === "model";
+  const share = stalenessShare(economics.removedTokens, details);
+  const carry = priced ? `: ≈${formatMoney(economics.carryPerRequest)}/request` : " at typical cache prices";
+  const head = `[Freehand context] ≈${formatTokenCount(economics.removedTokens)} tokens of stale output${share} are re-read on every request${carry}.`;
+  const review = fileReview
+    ? "Review the transcript file and drop or shorten stale results there in one batch"
+    : toolAvailable
+      ? 'Review freehand_context(action="inspect") and drop or shorten stale results in one batch'
+      : "Review prior results and drop or shorten stale results in one batch";
+  return `${head} ${economicsSentence(economics, priced)} ${review}; keep constraints and evidence.`;
+}
+function stalenessShare(removed: number, details?: FreehandContextReminderDetails | null): string {
+  const context = details?.contextTokens;
+  const window = details?.contextWindow;
+  if (typeof context === "number" && Number.isFinite(context) && context > 0) {
+    return ` (${Math.min(100, Math.round((100 * removed) / context))}% of context)`;
+  }
+  if (typeof window === "number" && Number.isFinite(window) && window > 0) {
+    return ` (${Math.min(100, Math.round((100 * removed) / window))}% of window)`;
+  }
+  return "";
+}
+function economicsSentence(economics: CleanupEconomics, priced: boolean): string {
+  if (economics.reason === "cold-cache") return "Cache is cold now: cleanup needs no rebuild.";
+  const cost = priced ? `≈${formatMoney(economics.rebuildOnce)} once (cache rebuild)` : "a one-time cache rebuild";
+  const requests = economics.requestsSoFar;
+  const session = requests !== null && requests > 0 ? `; this session has made ≈${formatCount(requests)}` : "";
+  const pressure = economics.reason === "pressure" && economics.pressure !== null
+    ? ` Pressure is at ${economics.pressure.toFixed(1)}%: cleanup also postpones compaction.`
+    : "";
+  return `Cleanup costs ${cost} and ${paybackPhrase(economics)}${session}.${pressure}`;
 }
 
 // ---- guidance.ts ----
@@ -5963,6 +6018,9 @@ type CacheEditInputs = {
   now: number;
   inputCost?: number | null;
   cacheReadCost?: number | null;
+  cacheWriteCost?: number | null;
+  /** Provider requests already made; sets the payback horizon. Unknown -> 10. */
+  requestsSoFar?: number | null;
 };
 type CacheEditDecision = {
   apply: boolean;
@@ -5973,23 +6031,24 @@ type CacheEditDecision = {
   cold: boolean;
   ratio: number;
   reason: "cold-cache" | "last-8k" | "break-even" | "deferred";
+  expectedRemainingRequests: number;
+  carryPerRequest: number;
+  rebuildOnce: number;
+  priceSource: CleanupEconomics["priceSource"];
+  economics: CleanupEconomics;
 };
-const CACHE_LAST_TOKENS = 8192;
-const CACHE_BREAK_EVEN_CALLS = 10;
-const CACHE_WARM_MS = 5 * 60 * 1000;
-const tokenCount = (text: string | null | undefined): number => typeof text === "string" && text.length ? Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 4)) : 0;
-
 // Estimate whether applying an adopted edit now pays for the cache break it
-// causes. Formula and thresholds are deliberately simple and local: no
-// provider call, billing claim or tokenizer assumption beyond UTF-8/4.
+// causes, via the shared economics model in context-economics.ts: the
+// remaining tail is re-written once, the removed tokens stop being re-read
+// on every later request, and the edit applies when that pays back within
+// the expected remaining requests (or the cache is cold / the tail tiny).
+// No provider call or billing claim beyond the UTF-8/4 token estimate.
 function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
   const entries = input.doc.entries;
   const indexById = new Map<string, number>();
   const indexByGroup = new Map<string, number[]>();
-  const entryById = new Map<string, TranscriptEntry>();
   entries.forEach((entry, index) => {
     indexById.set(entry.id, index);
-    entryById.set(entry.id, entry);
     const group = indexByGroup.get(entry.group);
     if (group) group.push(index); else indexByGroup.set(entry.group, [index]);
   });
@@ -6015,42 +6074,69 @@ function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
     }
   }
   const earliest = indexes.length ? Math.min(...indexes) : null;
+  // Tokens this batch removes from each entry, capped at the entry's own
+  // tokens. The tail T is what remains after the earliest edited entry once
+  // those removals are subtracted: removed tokens are gone, not re-read, so
+  // they must not inflate the cache-rebuild cost.
+  const removedByIndex = new Map<number, number>();
+  const removeFrom = (index: number, tokens: number) => {
+    const original = textTokens(entries[index]?.text);
+    removedByIndex.set(index, Math.min(original, (removedByIndex.get(index) ?? 0) + Math.max(0, tokens)));
+  };
+  for (const edit of input.changes.toolEdits) {
+    const index = indexById.get(edit.id);
+    if (index !== undefined) removeFrom(index, textTokens(entries[index]!.text) - textTokens(edit.replacement));
+  }
+  for (const edit of input.changes.textEdits ?? []) {
+    const index = indexById.get(edit.id);
+    if (index !== undefined) removeFrom(index, textTokens(entries[index]!.text) - textTokens(edit.replacement));
+  }
+  for (const group of input.changes.omitGroups) for (const index of indexByGroup.get(group) ?? []) removeFrom(index, textTokens(entries[index]!.text));
+  if (input.changes.notesChanged) {
+    const current = new Map(input.changes.notes.filter(note => note.id).map(note => [note.id!, note.text]));
+    entries.forEach((entry, index) => {
+      if (entry.role !== "note") return;
+      const next = current.get(entry.id);
+      if (next === undefined) removeFrom(index, textTokens(entry.text));
+      else if (next !== entry.text) removeFrom(index, textTokens(entry.text) - textTokens(next));
+    });
+  }
+  let removedTokens = 0;
+  for (const tokens of removedByIndex.values()) removedTokens += tokens;
   let tailTokens = 0;
   let suffixTokens = 0;
   if (earliest === null) {
-    for (const entry of entries) suffixTokens += tokenCount(entry.text);
+    for (const entry of entries) suffixTokens += textTokens(entry.text);
   } else {
     for (let index = earliest; index < entries.length; index++) {
-      const tokens = tokenCount(entries[index]!.text);
+      const tokens = textTokens(entries[index]!.text);
       suffixTokens += tokens;
-      if (index > earliest) tailTokens += tokens;
+      if (index > earliest) tailTokens += Math.max(0, tokens - (removedByIndex.get(index) ?? 0));
     }
   }
-
-  let removedTokens = 0;
-  for (const edit of input.changes.toolEdits) removedTokens += Math.max(0, tokenCount(entryById.get(edit.id)?.text) - tokenCount(edit.replacement));
-  for (const edit of input.changes.textEdits ?? []) removedTokens += Math.max(0, tokenCount(entryById.get(edit.id)?.text) - tokenCount(edit.replacement));
-  for (const group of input.changes.omitGroups) for (const entry of entries) if (entry.group === group) removedTokens += tokenCount(entry.text);
-  if (input.changes.notesChanged) {
-    const current = new Map(input.changes.notes.filter(note => note.id).map(note => [note.id!, note.text]));
-    for (const entry of entries) if (entry.role === "note") {
-      const next = current.get(entry.id);
-      if (next === undefined || next !== entry.text) removedTokens += tokenCount(entry.text);
-    }
-  }
-
-  const inputCost = typeof input.inputCost === "number" && Number.isFinite(input.inputCost) && input.inputCost > 0 ? input.inputCost : null;
-  const cacheReadCost = typeof input.cacheReadCost === "number" && Number.isFinite(input.cacheReadCost) && input.cacheReadCost >= 0 ? input.cacheReadCost : null;
-  let ratio = inputCost !== null && cacheReadCost !== null ? cacheReadCost / inputCost : 0.1;
-  if (!Number.isFinite(ratio) || ratio <= 0) ratio = 0.1;
-  const cold = !input.lastModel || !input.model || input.lastModel !== input.model ||
-    typeof input.lastRequestAt !== "number" || !Number.isFinite(input.lastRequestAt) ||
-    input.now - input.lastRequestAt > CACHE_WARM_MS;
-  const breakEvenCalls = removedTokens > 0 ? ((1 - ratio) * tailTokens) / (ratio * removedTokens) : Infinity;
-  if (cold) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "cold-cache" };
-  if (suffixTokens <= CACHE_LAST_TOKENS) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "last-8k" };
-  if (breakEvenCalls <= CACHE_BREAK_EVEN_CALLS) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "break-even" };
-  return { apply: false, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "deferred" };
+  const prices = cachePrices({ input: input.inputCost, cacheRead: input.cacheReadCost, cacheWrite: input.cacheWriteCost });
+  const cold = cacheIsCold({ model: input.model, lastModel: input.lastModel, lastRequestAt: input.lastRequestAt, now: input.now });
+  const economics = assessCleanupEconomics({ removedTokens, tailTokens, prices, cold, requestsSoFar: input.requestsSoFar });
+  const reason: CacheEditDecision["reason"] =
+    economics.reason === "cold-cache" ? "cold-cache"
+    : economics.reason === "tail-small" ? "last-8k"
+    : economics.reason === "not-yet" ? "deferred"
+    : "break-even";
+  return {
+    apply: economics.pays,
+    breakEvenCalls: economics.breakEvenRequests,
+    tailTokens,
+    removedTokens,
+    suffixTokens,
+    cold,
+    ratio: prices.ratio,
+    reason,
+    expectedRemainingRequests: economics.expectedRemainingRequests,
+    carryPerRequest: economics.carryPerRequest,
+    rebuildOnce: economics.rebuildOnce,
+    priceSource: economics.priceSource,
+    economics,
+  };
 }
 
 function buildTranscript(messages: any[], branch: readonly any[], edits: Map<string, string>, structural: StructuralState, scope: TranscriptScope, options: TranscriptBuildOptions = {}): TranscriptDoc {
@@ -7183,38 +7269,98 @@ function treeResources(ctx:any, signal?:AbortSignal, childOffset=0) {
 // V32: inexpensive, cumulative native session snapshot; no journal traversal.
 // A zero native ledger is not proof of free inference. No wire/cache guarantees.
 
-type ReclaimableSummary = { eligibleCount: number; reclaimableChars: number; top: { id: string; tool: string; chars: number }[] };
+type ReclaimableSummary = {
+  eligibleCount: number;
+  reclaimableChars: number;
+  // R: tokens that dropping every candidate removes (candidate text minus its marker).
+  reclaimableTokens: number;
+  // T: tokens still after the earliest candidate, excluding candidates. Null when not measured.
+  tailTokens: number | null;
+  top: { id: string; tool: string; chars: number }[];
+};
+// The context hook's message array and visible edits, per layout, so the tail is
+// measured on what the model actually receives. Not stored on State: a WeakMap
+// keyed by the layout object is released with that layout.
+const contextSources = new WeakMap<object, { messages: readonly unknown[]; edits?: Map<string, string> }>();
+function rememberContextSource(layout: object, messages: readonly unknown[], edits?: Map<string, string>): void {
+  contextSources.set(layout, { messages, edits });
+}
 
-function reclaimableSummary(s:State,edits?:Map<string,string>):ReclaimableSummary {
-  const rec:ReclaimableSummary={eligibleCount:0,reclaimableChars:0,top:[]};
+// The tail is measured only when the candidates are large enough to matter, or when
+// the caller asks for it. s.active holds only tool results, so the tail walks every
+// active context message after the earliest candidate.
+function reclaimableSummary(s:State,edits?:Map<string,string>,options:{tail?:boolean}={}):ReclaimableSummary {
+  const rec:ReclaimableSummary={eligibleCount:0,reclaimableChars:0,reclaimableTokens:0,tailTokens:null,top:[]};
   if(s.editsPaused)return rec;
+  const excluded=new Set<number>();
+  let earliest:number|null=null;
   for(const m of eligible(s)) {
     if(edits?edits.has(m.toolCallId):s.editedIds?.has(m.toolCallId))continue;
-    const visible=textOf(m).length;
+    const text=textOf(m);
+    const visible=text.length;
     if(visible<=120)continue;
     rec.eligibleCount++;
     rec.reclaimableChars+=visible;
+    rec.reclaimableTokens+=Math.max(0,textTokens(text)-textTokens(markerFor(m.toolCallId)));
     rec.top.push({id:m.toolCallId,tool:m.toolName,chars:visible});
+    const positions=s.layout?.positions.get(m.toolCallId);
+    if(positions?.length===1){
+      excluded.add(positions[0]!);
+      earliest=earliest===null?positions[0]!:Math.min(earliest,positions[0]!);
+    }
   }
   rec.top=rec.top.sort((a,b)=>b.chars-a.chars).slice(0,4);
+  if(earliest!==null&&(options.tail===true||rec.reclaimableTokens>=CLEANUP_MIN_TOKENS))rec.tailTokens=tailTokensAfter(s,edits,earliest,excluded);
   return rec;
+}
+function tailTokensAfter(s:State,edits:Map<string,string>|undefined,earliest:number,excluded:ReadonlySet<number>):number|null {
+  const source=s.layout?contextSources.get(s.layout):undefined;
+  if(!source)return null;
+  const visible=edits??source.edits;
+  let tokens=0;
+  for(let index=earliest+1;index<source.messages.length;index++){
+    if(excluded.has(index))continue;
+    const message=source.messages[index];
+    if(isResult(message)&&visible?.has(message.toolCallId))tokens+=textTokens(visible.get(message.toolCallId));
+    else tokens+=Math.ceil(replayBytes([message])/4);
+  }
+  return tokens;
+}
+// Economics of the eligible set, or null when nothing is measured. Cold means a
+// model switch or an idle cache, where the rebuild costs nothing.
+function cleanupEconomicsOf(ctx:any,s:State,rec:ReclaimableSummary,options:{cold:boolean;pressure:number|null}):CleanupEconomics|null {
+  if(rec.eligibleCount===0||rec.reclaimableTokens<=0||rec.tailTokens===null)return null;
+  return assessCleanupEconomics({
+    removedTokens:rec.reclaimableTokens,
+    tailTokens:rec.tailTokens,
+    cost:ctx?.model?.cost,
+    cold:options.cold,
+    requestsSoFar:countRecordedRequests(branchOf(ctx)),
+    pressure:options.pressure,
+    pressureThreshold:s.uiPrefs?.pressureThreshold??60,
+  });
+}
+function branchOf(ctx:any):readonly unknown[]|null {
+  try {return ctx?.sessionManager?.getBranch?.()??null;}catch{return null;}
 }
 
 type PulseAlert = { triggered: boolean; reason: "pressure" | "cold-cache" | "bloat" | null };
-function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,coldCache=false):PulseAlert {
+// Pressure and cold-cache alerts keep their rules. The stale-bloat alert is the
+// cleanup economics itself: enough removable tokens, and a cleanup that pays now.
+function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,coldCache=false,economics:CleanupEconomics|null=null,contextWindow:number|null=null):PulseAlert {
   const threshold=s.uiPrefs?.pressureThreshold??60;
   if(rec.eligibleCount===0||rec.reclaimableChars<2000)return {triggered:false,reason:null};
   if(threshold>0&&pressure!==null&&pressure>=threshold)return {triggered:true,reason:"pressure"};
   if(coldCache&&rec.reclaimableChars>=8000)return {triggered:true,reason:"cold-cache"};
-  if(rec.reclaimableChars>=32000)return {triggered:true,reason:"bloat"};
+  if(economics?.pays&&economics.removedTokens>=adaptiveCleanupThreshold(contextWindow))return {triggered:true,reason:"bloat"};
   return {triggered:false,reason:null};
 }
 type PulseContext = { tokens?: unknown; percent?: unknown; contextWindow?: unknown };
-type PulseObservation = { context: PulseContext | null | undefined; pressure: number | null; rec: ReclaimableSummary; alert: PulseAlert; actionable: boolean };
+type PulseObservation = { context: PulseContext | null | undefined; pressure: number | null; rec: ReclaimableSummary; economics: CleanupEconomics | null; alert: PulseAlert; actionable: boolean };
 // One context read and one reclaimable scan for a whole delivery: the meter,
 // the pulse footer and the adaptive-reminder claim all judge the same state,
 // with the cold-cache flag as it stood when the delivery began.
-async function observePulse(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>}):Promise<PulseObservation> {
+async function observePulse(ctx:any,s:State,opts?:{coldCache?:boolean;cacheCold?:boolean;edits?:Map<string,string>}):Promise<PulseObservation> {
   let context:PulseContext|null|undefined;
   try { context=await ctx.getContextUsage(); } catch { /* unavailable */ }
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
@@ -7222,11 +7368,12 @@ async function observePulse(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map
   const pressure=reportedPct!==null?reportedPct:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
   const rec=reclaimableSummary(s,opts?.edits);
   const coldCache=!!opts?.coldCache;
-  const alert=shouldAlertPulse(s,pressure,rec,coldCache);
-  return {context,pressure,rec,alert,actionable:s.cues!=="off"&&alert.triggered};
+  const economics=cleanupEconomicsOf(ctx,s,rec,{cold:coldCache||!!opts?.cacheCold,pressure});
+  const alert=shouldAlertPulse(s,pressure,rec,coldCache,economics,window);
+  return {context,pressure,rec,economics,alert,actionable:s.cues!=="off"&&alert.triggered};
 }
-async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>;observation?:PulseObservation}) {
-  const observation=opts?.observation??await observePulse(ctx,s,{coldCache:opts?.coldCache,edits:opts?.edits});
+async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;cacheCold?:boolean;edits?:Map<string,string>;observation?:PulseObservation}) {
+  const observation=opts?.observation??await observePulse(ctx,s,{coldCache:opts?.coldCache,cacheCold:opts?.cacheCold,edits:opts?.edits});
   const context=observation.context;
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
   const ledger=resourceLedger(ctx);
@@ -7240,12 +7387,14 @@ async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<strin
   const base=s.meterStyle==="freehand"
     ? `[FH pulse] ${freehandMeterLine(ctx,s,context,{turn:s.observedTurns},"")}.`
     : `[FH pulse] ctx~${tokens??"?"}/${window??"?"} | recorded session cost~${cost} | cache~${share} | load elapsed=${elapsed}s | observed turns=${s.observedTurns}.`;
-  const {pressure,rec,alert}=observation;
+  const {pressure,rec,alert,economics}=observation;
   if(s.cues==="off")return base;
-  if(!alert.triggered)return `${base} Estimates/partial ledger; no action needed.`;
+  if(!alert.triggered)return `${base} Estimates/partial ledger.`;
   const topList=rec.top.map(r=>`${r.id}(${r.tool}:${r.chars})`).join(", ");
   const review=s.contextAccess==="file"?"Review the editable transcript and shorten or drop stale tool results there.":'Review: freehand_context(action="inspect"). If results are stale, use action="drop" with exact ids[]; shorten useful evidence instead.';
-  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:""}. ${review} Keep what you still need. Candidates: [${topList}].`;
+  const reason=alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:"";
+  const economy=economics?` (≈${formatTokenCount(economics.removedTokens)} tokens; ${paybackPhrase(economics)})`:"";
+  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${reason}${economy}. ${review} Keep what you still need. Candidates: [${topList}].`;
 }
 
 // One neutral, model-facing resource line. Values only: no advice or candidates.
@@ -7570,8 +7719,8 @@ async function meterDetails(ctx: unknown, measurement?: ContextEditMeasurement, 
 // ---- capabilities.ts ----
 // V31: one compact entry point; exact action names and authorization unchanged.
 const HELP_TOPICS:Record<string,Record<string,string>> = {
-  context:{inspect:"List active result IDs (offset pages 25).",groups:"Group active editable results by user turn or tool-call batch; query=turn|batch, optional id selects exact group; offset pages.",history:"Search recorded user/assistant/tool text on current branch (literal query, offset). For other sessions use native history:// where permitted.",archive:"Find inactive recorded text results (optional literal query, offset).",cache:"Inspect cache position of id or ids; historical cache share, not a prediction.",output:"Find native spill references for exact result id; use native read for raw data.",recall:"Read recorded original for exact id; query searches literal matching lines, offset pages.",shorten:"Replace exact active text result with shorter summary; id and summary required.",drop:"Hide old exact active text result by single id or batch ids (1–25 exact eligible tool-result IDs); original retained.",restore:"Clear saved overlay for id or 1–25 exact ids.",reset:"Clear all saved overlays on current branch."},
-  resources:{pulse:"Compact host context, recorded session cost/cache, elapsed time and reclaimable hotspot hints when pressure, stale-bloat or cold-cache model-switch thresholds trip; unknown is not zero.",meter:"Detailed usage, native ledger and separate linked journal tree; offset pages child records. Never add these views.",breakdown:"Native host context categories.",effort:"Inspect effort grant; optional level changes only within user-authorized model ceiling.",models:"Authenticated model catalog; query, offset, or query=@role."},
+  context:{inspect:"List active result IDs (offset pages 25).",groups:"Group active editable results by user turn or tool-call batch; query=turn|batch, optional id selects exact group; offset pages.",history:"Search recorded user/assistant/tool text on current branch (literal query, offset). For other sessions use native history:// where permitted.",archive:"Find inactive recorded text results (optional literal query, offset).",cache:"Inspect cache position of id or ids; historical cache share, not a prediction.",output:"Find native spill references for exact result id; use native read for raw data.",recall:"Read recorded original for exact id; query searches literal matching lines, offset pages.",shorten:"Replace exact active text result with shorter summary; id and summary required.",drop:"Hide old exact active text results by single id or batch ids (1–100 exact eligible tool-result IDs). A batch applies every applicable id in one reversible entry and reports skipped ids by reason (already edited, not eligible, too small, would not reduce); it fails only when none apply. Original retained.",restore:"Clear saved overlay for id or 1–100 exact ids.",reset:"Clear all saved overlays on current branch."},
+  resources:{pulse:"Compact host context, recorded session cost/cache, elapsed time and reclaimable hotspot hints when pressure, cold-cache model switch, or a stale-output cleanup that pays back trips; unknown is not zero.",meter:"Detailed usage, native ledger and separate linked journal tree; offset pages child records. Never add these views.",breakdown:"Native host context categories.",effort:"Inspect effort grant; optional level changes only within user-authorized model ceiling.",models:"Authenticated model catalog; query, offset, or query=@role."},
   capabilities:{skills:"Search verified skill catalog (query, offset); read skill natively before use.",tools:"Inspect user-granted tools; id or ids activates only exact authorized native names.",prompt:"Show prompt preparation report.",help:"List topics or query a topic/action for details."},
   batch:{transcript_export:"Export 1–25 exact eligible result IDs via id or ids, max 1 MiB; edit only results[].text (null=drop); keep file private.",transcript_apply:"Validate and atomically commit prepared transcript edits; originals preserved.",transcript_discard:"Discard temporary export without applying."},
   experimental:{assistant_inspect:"Only when user explicitly enabled experimental assistant overlays: list eligible unsigned historical text. Exact ID for shorten/recall/restore; no drop/export. Native replay may reject edits. Prefer native Shake when available."}
@@ -7579,7 +7728,7 @@ const HELP_TOPICS:Record<string,Record<string,string>> = {
 function operationHelp(queryRaw:unknown) {
   const q=typeof queryRaw==="string"?queryRaw.trim().toLowerCase():"";
   const topics=Object.fromEntries(Object.entries(HELP_TOPICS).map(([k,v])=>[k,Object.keys(v)]));
-  if(!q)return {topics,note:"Optional operations; query a topic or action for details. Positive triggers: reclaimable hotspots, cold-cache model switch, or recall of recorded originals. No routine maintenance required; editing may disturb cache. Native history and permissions remain unchanged."};
+  if(!q)return {topics,note:"Optional operations; query a topic or action for details. Positive triggers: reclaimable hotspots, cold-cache model switch, or recall of recorded originals. Context hygiene is the model's job: clean stale output in one batch when a reminder or alerted pulse appears. Editing may disturb cache. Native history and permissions remain unchanged."};
   if(Object.prototype.hasOwnProperty.call(HELP_TOPICS,q))return {topic:q,actions:HELP_TOPICS[q]};
   for(const [topic,actions] of Object.entries(HELP_TOPICS))if(Object.prototype.hasOwnProperty.call(actions,q))return {topic,action:q,usage:actions[q]};
   return {status:"unknown-topic",topics};
@@ -9601,7 +9750,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     return resolvedPresetPreferences(prefs,{preset:s.preset??"inherit",source:s.presetSource??"global",rule:s.presetRule});
   }
   const refreshStatus = (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) updateStatus(ctx,s,modelKey(ctx)); };
-  const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s)); };
+  const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s,pulseOptions(ctx,s))); };
   const resetUI = (ctx:AgentContext|undefined,s?:State) => { if(isMainAgent(ctx)) clearUI(ctx,s); else if(s){s.uiStatusKnown=false;s.lastUiPulse=undefined;} };
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
   // Per-session runtime for the Freehand transcript file and meter. Not persisted:
@@ -9624,7 +9773,31 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   const reminderState = (s: State): FreehandReminderState => { const r = rt(s); return r.reminder ??= createFreehandReminderState(Date.now()); };
   const reminderSettingsFor = (s: State): ResolvedReminderSettings => rt(s).reminderSettings ??= resolveReminderSettings(presetPreferences(s));
   type ReminderPlan = { effective: ResolvedReminderSettings; contextMode: ResolvedReminderSettings["contextReminders"] };
-  const adaptiveAlertKeyOf = (obs: PulseObservation): string => `${obs.alert.reason}:${obs.rec.top.map(r => r.id).join(",")}:${Math.floor(obs.rec.reclaimableChars / 8000)}`;
+  // Cache warmth for cleanup economics: a pending model switch, or no request on this
+  // model within five minutes. The same rule that governs transcript edit timing.
+  const cacheColdNow = (ctx: any, s: State): boolean => {
+    const r = rt(s);
+    return !!s.coldCachePending || cacheIsCold({ model: modelKey(ctx) ?? null, lastModel: r.lastRequestModel ?? null, lastRequestAt: r.lastRequestAt, now: Date.now() });
+  };
+  const pulseOptions = (ctx: any, s: State) => ({ coldCache: !!s.coldCachePending, cacheCold: cacheColdNow(ctx, s) });
+  // Economic reason and size class: the key changes when the cleanup changes kind or its size doubles.
+  const adaptiveAlertKeyOf = (obs: PulseObservation): string => `${obs.alert.reason}:${cleanupSizeBucket(obs.rec.reclaimableTokens)}`;
+  function economicsReport(e: CleanupEconomics) {
+    return {
+      removedTokens: e.removedTokens, tailTokens: e.tailTokens, carryPerRequest: e.carryPerRequest, rebuildOnce: e.rebuildOnce,
+      breakEvenRequests: Number.isFinite(e.breakEvenRequests) ? e.breakEvenRequests : null,
+      expectedRemainingRequests: e.expectedRemainingRequests, requestsSoFar: e.requestsSoFar, cold: e.cold, pressure: e.pressure,
+      pays: e.pays, reason: e.reason, priceSource: e.priceSource,
+      scope: "UTF-8/4 token estimates. carryPerRequest and rebuildOnce are catalog $ when priceSource is model, relative units otherwise. breakEvenRequests null means savings never repay the rebuild. Not billing.",
+    };
+  }
+  // Inspect's cleanup view: the candidates plus the economics the reminder and pulse judge.
+  async function reclaimableReport(ctx: any, s: State, edits: Map<string, string>) {
+    const rec = reclaimableSummary(s, edits, { tail: true });
+    const { pressure } = await contextReading(ctx);
+    const economics = cleanupEconomicsOf(ctx, s, rec, { cold: cacheColdNow(ctx, s), pressure });
+    return { ...rec, economics: economics ? economicsReport(economics) : null };
+  }
   function reminderPlan(ctx: AgentContext, s: State): ReminderPlan | undefined {
     const settings = reminderSettingsFor(s);
     const main = isMainAgent(ctx);
@@ -9637,15 +9810,19 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     if (!plan) return undefined;
     const { effective, contextMode } = plan;
     let adaptiveAlertKey: string | null = null;
+    let details: FreehandContextReminderDetails | undefined;
     if (contextMode === "adaptive") {
-      const obs = observation ?? await observePulse(ctx, s, { coldCache: !!s.coldCachePending });
-      if (obs.alert.triggered) adaptiveAlertKey = adaptiveAlertKeyOf(obs);
+      const obs = observation ?? await observePulse(ctx, s, pulseOptions(ctx, s));
+      const contextWindow = finite(obs.context?.contextWindow);
+      // Adaptive reminders need a large cleanup that pays now (see context-economics.ts).
+      adaptiveAlertKey = adaptiveCleanupAlertKey(obs.economics, contextWindow);
+      details = { economics: obs.economics, contextTokens: finite(obs.context?.tokens), contextWindow };
     }
     const claim = claimFreehandReminders(reminderState(s), effective, { nowMs: Date.now(), batchKey, adaptiveAlertKey, hasActionableCleanupHint });
     if (!claim) return undefined;
     const texts: string[] = [];
     if (claim.progress) texts.push(freehandProgressReminderText());
-    if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL)));
+    if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL), details));
     return texts.length ? texts.join("\n") : undefined;
   }
   function applyMode(s: State, mode: ResolvedModeSettings) {
@@ -9731,17 +9908,21 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     s.promptTemplate=null;
     s.promptTemplateReason="session-only native overrides cleared";
   }
-  async function contextPressure(ctx: { getContextUsage?: () => unknown } | null | undefined): Promise<number | null> {
+  // Pressure (percent) and window from one host usage reading; unknown fields stay null.
+  function usageReading(usage: unknown): { pressure: number | null; contextWindow: number | null } {
+    if (!usage || typeof usage !== "object") return { pressure: null, contextWindow: null };
+    const { percent: reported, tokens: rawTokens, contextWindow: rawWindow } = usage as { percent?: unknown; tokens?: unknown; contextWindow?: unknown };
+    const contextWindow = typeof rawWindow === "number" && Number.isFinite(rawWindow) && rawWindow > 0 ? rawWindow : null;
+    if (typeof reported === "number" && Number.isFinite(reported)) return { pressure: reported, contextWindow };
+    if (typeof rawTokens !== "number" || !Number.isFinite(rawTokens) || contextWindow === null) return { pressure: null, contextWindow };
+    const computed = 100 * rawTokens / contextWindow;
+    return { pressure: Number.isFinite(computed) ? computed : null, contextWindow };
+  }
+  async function contextReading(ctx: { getContextUsage?: () => unknown } | null | undefined): Promise<{ pressure: number | null; contextWindow: number | null }> {
     try {
-      if (typeof ctx?.getContextUsage !== "function") return null;
-      const usage = await ctx.getContextUsage();
-      if (!usage || typeof usage !== "object") return null;
-      const { percent: reported, tokens: rawTokens, contextWindow: rawWindow } = usage as { percent?: unknown; tokens?: unknown; contextWindow?: unknown };
-      if (typeof reported === "number" && Number.isFinite(reported)) return reported;
-      if (typeof rawTokens !== "number" || typeof rawWindow !== "number" || !Number.isFinite(rawTokens) || !Number.isFinite(rawWindow) || rawWindow <= 0) return null;
-      const computed = 100 * rawTokens / rawWindow;
-      return Number.isFinite(computed) ? computed : null;
-    } catch { return null; }
+      if (typeof ctx?.getContextUsage !== "function") return { pressure: null, contextWindow: null };
+      return usageReading(await ctx.getContextUsage());
+    } catch { return { pressure: null, contextWindow: null }; }
   }
   const reply = (text: string) => ({content: [{type: "text" as const, text}], details: {}});
 
@@ -9806,7 +9987,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     let decision;
     try {
       const doc=buildTranscript(messages,branch,new Map([...visible].filter(([id])=>!ASSISTANT_ID.test(id))),emptyStructural(),"safe",{incremental:false});
-      decision=cacheEditDecision({doc,changes:{status:"changed",toolEdits:pending.map(([id,replacement])=>({id,replacement})),omitGroups:[],restoreGroups:[],notes:[],textEdits:[],assistantEdits:[],noteDrops:[],notesChanged:false} as any,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead});
+      decision=cacheEditDecision({doc,changes:{status:"changed",toolEdits:pending.map(([id,replacement])=>({id,replacement})),omitGroups:[],restoreGroups:[],notes:[],textEdits:[],assistantEdits:[],noteDrops:[],notesChanged:false} as any,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead,cacheWriteCost:ctx.model?.cost?.cacheWrite,requestsSoFar:countRecordedRequests(branch)});
     } catch { return commit(edits); }
     if(decision.apply)return commit(edits);
     const calls=Number.isFinite(decision.breakEvenCalls)?Math.ceil(decision.breakEvenCalls):"∞";
@@ -9976,7 +10157,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     registeredLoadMode=mode;
     pi.registerTool({
       name: TOOL, label: "Freehand Context", loadMode: registeredLoadMode,
-      description: "Optional Freehand controls; no housekeeping is mandatory. Use freehand_context(action=\"inspect\") after a [FH pulse] when candidates are unclear, freehand_context(action=\"drop\", ids=[\"<exact id>\"]) only for strict stale IDs, freehand_context(action=\"shorten\", id=\"<exact id>\", summary=\"<faithful summary>\") for useful evidence, and freehand_context(action=\"recall\", id=\"<exact id>\") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.",
+      description: "Freehand context controls; keeping stale output trimmed is the model's job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. Use freehand_context(action=\"inspect\") after a [FH pulse] when candidates are unclear, freehand_context(action=\"drop\", ids=[\"<exact id>\"]) for strict stale IDs (1–100 per call), freehand_context(action=\"shorten\", id=\"<exact id>\", summary=\"<faithful summary>\") for useful evidence, and freehand_context(action=\"recall\", id=\"<exact id>\") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.",
       parameters: z.object({
         action: z.enum(["inspect", "assistant_inspect", "archive", "cache", "output", "meter", "breakdown", "shorten", "drop", "recall", "restore", "reset", "skills", "prompt", "transcript_export", "transcript_apply", "transcript_discard", "effort", "models", "tools", "help", "pulse", "history", "groups"]),
         id: z.string().optional(), ids: z.array(z.string()).optional(), summary: z.string().optional(), offset: z.number().optional(), query:z.string().optional(), level:z.string().optional(),
@@ -9991,7 +10172,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         if (params.action === "help") return reply(JSON.stringify(operationHelp(params.query),null,2));
         if (params.action === "pulse") {
           if(signal?.aborted)return reply("Cancelled.");
-          return reply(await footer(ctx,s));
+          return reply(await footer(ctx,s,pulseOptions(ctx,s)));
         }
         if (params.action === "tools") {
           try {return reply(JSON.stringify(await activateDynamic(s,ctx,params,signal),null,2));}
@@ -10088,7 +10269,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
             usageScope: "usage is assistant-only on current branch; resources is the separate native indexed session ledger; treeResources is an alternative call-record view. Never add these views. Context is OMP's estimate, not exact post-edit wire tokens.",
             estimatedTextCharsRemoved: rows.reduce((n,r) => n + r.chars-r.visibleChars,0),
             assistantEdits:{enabled:assistantAllowed(s,ctx),saved:[...savedEdits.keys()].filter(id=>ASSISTANT_ID.test(id)).length,estimatedTextCharsRemoved:assistantAllowed(s,ctx)&&!s.editsPaused&&s.assistantReplay?.status!=="size-guard-bypassed"?(s.assistantRows??[]).reduce((n,r)=>n+Math.max(0,r.text.length-(edits.get(r.id)?.length??r.text.length)),0):0},
-            ...(params.action === "inspect" ? {reclaimable: reclaimableSummary(s, edits), total: rows.length, offset, pageSize:25, returned:rows.slice(offset,offset+25).length, nextOffset:offset+25<rows.length?offset+25:null, results: rows.slice(offset,offset+25)} : {}),
+            ...(params.action === "inspect" ? {reclaimable: await reclaimableReport(ctx, s, edits), total: rows.length, offset, pageSize:25, returned:rows.slice(offset,offset+25).length, nextOffset:offset+25<rows.length?offset+25:null, results: rows.slice(offset,offset+25)} : {}),
           },null,2));
         }
         if (signal?.aborted) return reply("Cancelled.");
@@ -10100,7 +10281,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
           else {
             const one=typeof params.id==="string"&&params.id.trim()?params.id:undefined;
             const many=Array.isArray(params.ids)&&params.ids.length?params.ids:undefined;
-            if((one&&many)||(!one&&!many)|| (many&&(many.length>25||many.some(x=>typeof x!=="string"||!x.trim())||new Set(many).size!==many.length))) return reply("Supply id or 1–25 distinct exact IDs, not both.");
+            if((one&&many)||(!one&&!many)|| (many&&(many.length>100||many.some(x=>typeof x!=="string"||!x.trim())||new Set(many).size!==many.length))) return reply("Supply id or 1–100 distinct exact IDs, not both.");
             ids=one?[one]:many!;
             if(ids.some(id=>!savedEdits.has(id))) return reply("No edit for one or more selected IDs; nothing restored.");
           }
@@ -10116,22 +10297,44 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         if (params.action === "drop" && Array.isArray(params.ids) && params.ids.length) {
           if (params.id !== undefined) return reply("Supply id or ids, not both.");
           const ids = params.ids;
-          if (ids.length > 25 || ids.some(x => typeof x !== "string" || !x.trim()) || new Set(ids).size !== ids.length) return reply("Supply 1–25 distinct exact IDs, not both.");
-          if (ids.some(id => ASSISTANT_ID.test(id))) return reply("Assistant messages do not support drop; use shorten, recall or restore.");
+          if (ids.length > 100 || ids.some(x => typeof x !== "string" || !x.trim()) || new Set(ids).size !== ids.length) return reply("Supply 1–100 distinct exact IDs.");
+          // Apply every applicable ID in one journal entry; report the rest by reason.
           const active = new Map(s.active.map(m => [m.toolCallId, m]));
+          const eligibleNow = new Set(eligible(s));
+          const resultCounts = new Map<string, number>();
+          for (const e of branch) if (e.type === "message" && isResult(e.message)) resultCounts.set(e.message.toolCallId, (resultCounts.get(e.message.toolCallId) ?? 0) + 1);
+          const applicable: string[] = [];
+          const skipped: Record<string, number> = {};
+          let droppedTokens = 0;
           for (const id of ids) {
             const current = active.get(id);
-            const originals = branch.filter(e => e.type === "message" && isResult(e.message) && e.message.toolCallId === id);
-            if (!current || !eligible(s).includes(current) || originals.length > 1) return reply(`Choose an active text-only tool result with an unambiguous ID: ${id}`);
-            if (markerFor(id).length >= (edits.get(id)?.length ?? textOf(current).length)) return reply(`Replacement would not reduce visible text: ${id}`);
+            const visible = current ? textOf(current) : "";
+            let skip: string | null = null;
+            if (ASSISTANT_ID.test(id)) skip = "assistant";
+            else if (!current || !eligibleNow.has(current) || (resultCounts.get(id) ?? 0) > 1) skip = "not-eligible";
+            else if (savedEdits.has(id)) skip = "already-edited";
+            else if (visible.length <= 120) skip = "too-small";
+            else if (markerFor(id).length >= visible.length) skip = "would-not-reduce";
+            if (skip) {
+              skipped[skip] = (skipped[skip] ?? 0) + 1;
+              continue;
+            }
+            applicable.push(id);
+            droppedTokens += Math.max(0, textTokens(visible) - textTokens(markerFor(id)));
           }
+          const label: Record<string, string> = { assistant: "assistant message", "not-eligible": "not eligible", "already-edited": "already edited", "too-small": "too small", "would-not-reduce": "would not reduce" };
+          const skippedCount = ids.length - applicable.length;
+          const skippedText = Object.entries(skipped).map(([reason, count]) => `${count} ${label[reason]}`).join(", ");
+          if (!applicable.length) return reply(`Nothing dropped; skipped ${skippedCount}: ${skippedText}.${skipped.assistant ? " Assistant messages do not support drop; use shorten, recall or restore." : ""}`);
           s.transcriptBusy = true;
           try {
             if (s.transcript) discardTranscript(s);
-            await pi.appendEntry(BATCH_ENTRY, { edits: ids.map(id => ({ id, replacement: markerFor(id) } satisfies Edit)) });
+            await pi.appendEntry(BATCH_ENTRY, { edits: applicable.map(id => ({ id, replacement: markerFor(id) } satisfies Edit)) });
             const set = s.editedIds ??= new Set();
-            for (const id of ids) set.add(id);
-            return reply(`Dropped ${ids.length} tool results in one reversible batch: ${ids.join(", ")}.${s.editTiming==="cache-aware"?" Edit timing is cache-aware, so the drop reaches the model once the cache is cold or it pays back its cache rebuild; the meter reports a held edit.":""}`);
+            for (const id of applicable) set.add(id);
+            const dropped = `${applicable.length} ${applicable.length === 1 ? "result" : "results"}`;
+            const skip = skippedCount ? `; skipped ${skippedCount}: ${skippedText}` : "";
+            return reply(`Dropped ${dropped} (≈${formatTokenCount(droppedTokens)} tokens)${skip}.${s.editTiming==="cache-aware"?" Edit timing is cache-aware, so the drop reaches the model once the cache is cold or it pays back its cache rebuild; the meter reports a held edit.":""}`);
           } finally { s.transcriptBusy = false; }
         }
         const id = params.id;
@@ -10362,7 +10565,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const perf=s.perf??={promptHits:0,promptMisses:0,promptBypasses:0,contextScans:0,contextMessages:0,branchEntries:0};
     perf.missedOpportunities=(perf.missedOpportunities??0)+1;
   }
-  type HookCtx = { cwd?: string; agent?: { kind?: string }; model?: { provider?: string; id?: string; api?: string; cost?: { input?: number; cacheRead?: number } }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
+  type HookCtx = { cwd?: string; agent?: { kind?: string }; model?: { provider?: string; id?: string; api?: string; cost?: { input?: number; cacheRead?: number; cacheWrite?: number } }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
   function clearTransient(ctx: HookCtx) { const s=get(ctx); if(s) { const prev=runtimes.get(s);runtimes.set(s,{path:prev?.path,pathKind:prev?.pathKind,localUrl:prev?.localUrl});s.interventionCounts=undefined;try{discardTranscript(s);}catch{/* temporary file may need manual cleanup */} s.active=[];s.assistantRows=undefined;s.assistantGrant=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantRecovery=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined; s.samples=[]; s.observedTurns=0; s.telemetryPrepared=0; s.lastFooter=undefined; s.coldCachePending=undefined; s.cleanupOpportunityOpen=false; s.lastAlertKey=undefined; s.catalog=[]; s.promptReport=undefined; s.promptCache=undefined; s.effortGrant=undefined; resetUI(ctx,s); refreshStatus(ctx,s);}else if(isMainAgent(ctx))clearUI(ctx); }
   for(const name of ["ttsr_triggered","todo_reminder","auto_compaction_start","auto_retry_start"] as const) {
     pi.on(name, (event:{reason?:unknown},ctx) => {
@@ -10790,10 +10993,10 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       else {
         const note=res.ignored?.length?`kept ${res.ignored.length} result(s) unchanged (edit would not be shorter)`:null;
         if(res.status==="changed"){
-          // cache-aware: defer an edit whose cache break costs more than ten
-          // calls to recoup. The model's file content stays untouched.
+          // cache-aware: defer an edit whose cache rebuild does not pay back within the
+          // expected remaining requests. The model's file content stays untouched.
           if(s.editTiming==="cache-aware"&&res.changes){
-            const decision=cacheEditDecision({doc:r.lastDoc,changes:res.changes,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead});
+            const decision=cacheEditDecision({doc:r.lastDoc,changes:res.changes,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead,cacheWriteCost:ctx.model?.cost?.cacheWrite,requestsSoFar:countRecordedRequests(branch)});
             if(!decision.apply){
               r.deferred=true;
               const calls=Number.isFinite(decision.breakEvenCalls)?Math.ceil(decision.breakEvenCalls):"∞";
@@ -10877,6 +11080,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const fr=rt(s);
     const turnResults:unknown[]=Array.isArray(event.toolResults)?event.toolResults:[];
     const rejection=failed?.role==="assistant"&&failed.stopReason==="error"&&typeof failed.errorMessage==="string"?rejectionReason(failed.errorMessage):null;
+    // A completed response is the latest request that warmed the cache, so its time
+    // starts the warm window for this batch's adoption and for cleanup economics.
+    if(!rejection&&failed?.role==="assistant"&&failed.stopReason!=="error"&&failed.stopReason!=="aborted"){fr.lastRequestAt=Date.now();fr.lastRequestModel=modelKey(ctx)??fr.lastRequestModel??null;}
     let reverted=false;
     if(rejection)reverted=await rollbackLatestTransaction(s,ctx,rejection);
     else if(failed?.role==="assistant"&&failed.stopReason!=="error"&&failed.stopReason!=="aborted")await settleTransaction(s,ctx);
@@ -10904,9 +11110,10 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     s.perf ??= { promptHits: 0, promptMisses: 0, promptBypasses: 0, contextScans: 0, contextMessages: 0, branchEntries: 0 };
     const rec = reclaimableSummary(s);
     s.perf.peakReclaimableChars = Math.max(s.perf.peakReclaimableChars ?? 0, rec.reclaimableChars);
-    const pressure = await contextPressure(ctx);
+    const { pressure, contextWindow } = await contextReading(ctx);
     if (pressure !== null) s.perf.peakContextPercent = Math.max(s.perf.peakContextPercent ?? 0, Number(pressure.toFixed(1)));
-    observeCleanupOpportunity(s, shouldAlertPulse(s, pressure, rec, !!s.coldCachePending).triggered);
+    const economics = cleanupEconomicsOf(ctx, s, rec, { cold: cacheColdNow(ctx, s), pressure });
+    observeCleanupOpportunity(s, shouldAlertPulse(s, pressure, rec, !!s.coldCachePending, economics, contextWindow).triggered);
     refreshStatus(ctx,s);
     await refreshPulse(ctx,s);
   });
@@ -10936,7 +11143,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       let existingText: string | undefined;
       let cleanupHint = false;
       let observation: PulseObservation | undefined;
-      const getObservation = async () => observation ??= await observePulse(ctx, s, { coldCache: !!s.coldCachePending });
+      const getObservation = async () => observation ??= await observePulse(ctx, s, pulseOptions(ctx, s));
       let plan: ReminderPlan | undefined;
       let planComputed = false;
       const getPlan = () => { if (!planComputed) { plan = reminderPlan(ctx, s); planComputed = true; } return plan; };
@@ -11054,6 +11261,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     }
     if(s.editsPaused)return finish(input);
     const edits=timedToolEdits(s,ctx,input,branch,scanned.edits);
+    if(s.layout)rememberContextSource(s.layout,input,edits);
     if (!edits.size){
       if(ctx.model?.api==="antigravity-acp"&&assistantAllowed(s,ctx))s.assistantReplay={status:"no-assistant-overlays",fullVisibleTextBytes:replayBytes(input),nativeLimitBytes:150000,note:"Approximate visible UTF-8 content, not native replay size."};
       return finish(input);
@@ -11146,7 +11354,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     if (currentModel) s.lastModel = currentModel;
     if (s.profile === "off") {refreshStatus(ctx,s);await refreshPulse(ctx,s);return;}
     const effort=effortStatus(s,ctx);
-    const policy = `Freehand is optional; no housekeeping is mandatory. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context(action="inspect"). Use freehand_context(action="drop", ids=["<exact id>"]) only for strict stale IDs, freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") to keep useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
+    const policy = `Context hygiene is the model's job: when a [Freehand context] reminder or an alerted [FH pulse] appears, clean stale tool output in one batch at a natural break, because stale tokens are re-read and billed on every request. Never drop constraints or evidence still needed. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context(action="inspect"). Use freehand_context(action="drop", ids=["<exact id>"]) only for strict stale IDs, freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") to keep useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
     const fr=rt(s);
     if(s.contextAccess&&s.contextAccess!=="tool"){
       // Edits made between prompts (by the model's last turn or the user) apply now;
@@ -11181,7 +11389,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     // Cues own Freehand's guidance paragraph. With the transcript file as the only surface
     // it describes the file instead of freehand_context; cues=off sends no guidance.
     const transcriptAt=fr.localUrl??fr.path??"local://freehand-transcript.json";
-    const filePolicy=`Freehand is optional; no housekeeping is mandatory. The conversation is mirrored in ${transcriptAt}; you may shorten or drop stale tool results there, and edits apply before the next request. Keep what you still need.`;
+    const filePolicy=`Context hygiene is the model's job: when a [Freehand context] reminder or an alerted [FH pulse] appears, shorten or drop stale tool results in the transcript file in one batch at a natural break, because stale tokens are re-read and billed on every request. The conversation is mirrored in ${transcriptAt}; edits apply before the next request. Keep what you still need.`;
     const cue=s.editsPaused?"Freehand context editing is paused. The original messages are used.":toolVisible?policy:filePolicy;
     const guidance=s.cues!=="off"?[cue+effortHint]:effortHint?[effortHint.trim()]:[];
     if(s.promptMode==="descriptive"){

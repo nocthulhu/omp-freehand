@@ -8,6 +8,8 @@ import { BATCH_ENTRY } from "./common.ts";
 import type { Edit } from "./common.ts";
 import { digest, isResult, markerFor, textOf, textOnly } from "./context.ts";
 import { transcriptOverlayRecords } from "./transcript-journal.ts";
+import { assessCleanupEconomics, cacheIsCold, cachePrices, textTokens } from "./context-economics.ts";
+import type { CleanupEconomics } from "./context-economics.ts";
 // The live transcript holds the whole visible conversation, unlike the bounded
 // 1 MiB export workspace, so long sessions need a larger ceiling.
 const MAX_TRANSCRIPT_FILE_BYTES = 32 * 1024 * 1024;
@@ -510,6 +512,9 @@ export type CacheEditInputs = {
   now: number;
   inputCost?: number | null;
   cacheReadCost?: number | null;
+  cacheWriteCost?: number | null;
+  /** Provider requests already made; sets the payback horizon. Unknown -> 10. */
+  requestsSoFar?: number | null;
 };
 export type CacheEditDecision = {
   apply: boolean;
@@ -520,23 +525,24 @@ export type CacheEditDecision = {
   cold: boolean;
   ratio: number;
   reason: "cold-cache" | "last-8k" | "break-even" | "deferred";
+  expectedRemainingRequests: number;
+  carryPerRequest: number;
+  rebuildOnce: number;
+  priceSource: CleanupEconomics["priceSource"];
+  economics: CleanupEconomics;
 };
-const CACHE_LAST_TOKENS = 8192;
-const CACHE_BREAK_EVEN_CALLS = 10;
-const CACHE_WARM_MS = 5 * 60 * 1000;
-const tokenCount = (text: string | null | undefined): number => typeof text === "string" && text.length ? Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 4)) : 0;
-
 // Estimate whether applying an adopted edit now pays for the cache break it
-// causes. Formula and thresholds are deliberately simple and local: no
-// provider call, billing claim or tokenizer assumption beyond UTF-8/4.
+// causes, via the shared economics model in context-economics.ts: the
+// remaining tail is re-written once, the removed tokens stop being re-read
+// on every later request, and the edit applies when that pays back within
+// the expected remaining requests (or the cache is cold / the tail tiny).
+// No provider call or billing claim beyond the UTF-8/4 token estimate.
 export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
   const entries = input.doc.entries;
   const indexById = new Map<string, number>();
   const indexByGroup = new Map<string, number[]>();
-  const entryById = new Map<string, TranscriptEntry>();
   entries.forEach((entry, index) => {
     indexById.set(entry.id, index);
-    entryById.set(entry.id, entry);
     const group = indexByGroup.get(entry.group);
     if (group) group.push(index); else indexByGroup.set(entry.group, [index]);
   });
@@ -562,42 +568,69 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
     }
   }
   const earliest = indexes.length ? Math.min(...indexes) : null;
+  // Tokens this batch removes from each entry, capped at the entry's own
+  // tokens. The tail T is what remains after the earliest edited entry once
+  // those removals are subtracted: removed tokens are gone, not re-read, so
+  // they must not inflate the cache-rebuild cost.
+  const removedByIndex = new Map<number, number>();
+  const removeFrom = (index: number, tokens: number) => {
+    const original = textTokens(entries[index]?.text);
+    removedByIndex.set(index, Math.min(original, (removedByIndex.get(index) ?? 0) + Math.max(0, tokens)));
+  };
+  for (const edit of input.changes.toolEdits) {
+    const index = indexById.get(edit.id);
+    if (index !== undefined) removeFrom(index, textTokens(entries[index]!.text) - textTokens(edit.replacement));
+  }
+  for (const edit of input.changes.textEdits ?? []) {
+    const index = indexById.get(edit.id);
+    if (index !== undefined) removeFrom(index, textTokens(entries[index]!.text) - textTokens(edit.replacement));
+  }
+  for (const group of input.changes.omitGroups) for (const index of indexByGroup.get(group) ?? []) removeFrom(index, textTokens(entries[index]!.text));
+  if (input.changes.notesChanged) {
+    const current = new Map(input.changes.notes.filter(note => note.id).map(note => [note.id!, note.text]));
+    entries.forEach((entry, index) => {
+      if (entry.role !== "note") return;
+      const next = current.get(entry.id);
+      if (next === undefined) removeFrom(index, textTokens(entry.text));
+      else if (next !== entry.text) removeFrom(index, textTokens(entry.text) - textTokens(next));
+    });
+  }
+  let removedTokens = 0;
+  for (const tokens of removedByIndex.values()) removedTokens += tokens;
   let tailTokens = 0;
   let suffixTokens = 0;
   if (earliest === null) {
-    for (const entry of entries) suffixTokens += tokenCount(entry.text);
+    for (const entry of entries) suffixTokens += textTokens(entry.text);
   } else {
     for (let index = earliest; index < entries.length; index++) {
-      const tokens = tokenCount(entries[index]!.text);
+      const tokens = textTokens(entries[index]!.text);
       suffixTokens += tokens;
-      if (index > earliest) tailTokens += tokens;
+      if (index > earliest) tailTokens += Math.max(0, tokens - (removedByIndex.get(index) ?? 0));
     }
   }
-
-  let removedTokens = 0;
-  for (const edit of input.changes.toolEdits) removedTokens += Math.max(0, tokenCount(entryById.get(edit.id)?.text) - tokenCount(edit.replacement));
-  for (const edit of input.changes.textEdits ?? []) removedTokens += Math.max(0, tokenCount(entryById.get(edit.id)?.text) - tokenCount(edit.replacement));
-  for (const group of input.changes.omitGroups) for (const entry of entries) if (entry.group === group) removedTokens += tokenCount(entry.text);
-  if (input.changes.notesChanged) {
-    const current = new Map(input.changes.notes.filter(note => note.id).map(note => [note.id!, note.text]));
-    for (const entry of entries) if (entry.role === "note") {
-      const next = current.get(entry.id);
-      if (next === undefined || next !== entry.text) removedTokens += tokenCount(entry.text);
-    }
-  }
-
-  const inputCost = typeof input.inputCost === "number" && Number.isFinite(input.inputCost) && input.inputCost > 0 ? input.inputCost : null;
-  const cacheReadCost = typeof input.cacheReadCost === "number" && Number.isFinite(input.cacheReadCost) && input.cacheReadCost >= 0 ? input.cacheReadCost : null;
-  let ratio = inputCost !== null && cacheReadCost !== null ? cacheReadCost / inputCost : 0.1;
-  if (!Number.isFinite(ratio) || ratio <= 0) ratio = 0.1;
-  const cold = !input.lastModel || !input.model || input.lastModel !== input.model ||
-    typeof input.lastRequestAt !== "number" || !Number.isFinite(input.lastRequestAt) ||
-    input.now - input.lastRequestAt > CACHE_WARM_MS;
-  const breakEvenCalls = removedTokens > 0 ? ((1 - ratio) * tailTokens) / (ratio * removedTokens) : Infinity;
-  if (cold) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "cold-cache" };
-  if (suffixTokens <= CACHE_LAST_TOKENS) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "last-8k" };
-  if (breakEvenCalls <= CACHE_BREAK_EVEN_CALLS) return { apply: true, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "break-even" };
-  return { apply: false, breakEvenCalls, tailTokens, removedTokens, suffixTokens, cold, ratio, reason: "deferred" };
+  const prices = cachePrices({ input: input.inputCost, cacheRead: input.cacheReadCost, cacheWrite: input.cacheWriteCost });
+  const cold = cacheIsCold({ model: input.model, lastModel: input.lastModel, lastRequestAt: input.lastRequestAt, now: input.now });
+  const economics = assessCleanupEconomics({ removedTokens, tailTokens, prices, cold, requestsSoFar: input.requestsSoFar });
+  const reason: CacheEditDecision["reason"] =
+    economics.reason === "cold-cache" ? "cold-cache"
+    : economics.reason === "tail-small" ? "last-8k"
+    : economics.reason === "not-yet" ? "deferred"
+    : "break-even";
+  return {
+    apply: economics.pays,
+    breakEvenCalls: economics.breakEvenRequests,
+    tailTokens,
+    removedTokens,
+    suffixTokens,
+    cold,
+    ratio: prices.ratio,
+    reason,
+    expectedRemainingRequests: economics.expectedRemainingRequests,
+    carryPerRequest: economics.carryPerRequest,
+    rebuildOnce: economics.rebuildOnce,
+    priceSource: economics.priceSource,
+    economics,
+  };
 }
 
 export function buildTranscript(messages: any[], branch: readonly any[], edits: Map<string, string>, structural: StructuralState, scope: TranscriptScope, options: TranscriptBuildOptions = {}): TranscriptDoc {

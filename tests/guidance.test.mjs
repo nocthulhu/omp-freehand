@@ -176,7 +176,7 @@ test('a role-config target explains its preset source and Full OMP choice', ()=>
   assert.match(stock,/^Why \(config\): role config \(smol\) selects Full OMP\.$/m);
 });
 
-test('explain shows the progress cadence and off context reminders for a freehand preset', ()=>{
+test('explain shows the progress cadence and adaptive context reminders for a freehand preset', ()=>{
   const text=explainConfiguration({
     target:{preset:'freehand',source:'global'},
     preferences:{preset:'freehand'},
@@ -184,16 +184,16 @@ test('explain shows the progress cadence and off context reminders for a freehan
   });
   assert.match(text,/^- Reminders \(progress\): Progress updates On\b.*\b5 silent responses\b.*\b60s\b.*\b3 reminders\b/m);
   assert.match(text,/interactive only/);
-  assert.match(text,/^- Reminders \(context\): Context reminders Off\./m);
+  assert.match(text,/^- Reminders \(context\): Context reminders Adaptive\b/m);
 });
 
-test('explain shows adaptive context reminders for guided and balanced presets', ()=>{
-  for(const preset of ['guided','balanced']){
+test('explain shows adaptive context reminders for guided, balanced, freehand, economy and headless presets', ()=>{
+  for(const preset of ['guided','balanced','freehand','economy','headless']){
     const base=preset==='guided'
       ?{profile:'context',promptMode:'normal',contextAccess:'tool',compactionMode:'native',telemetry:'manual',editTiming:'immediate',editsPaused:false,promptRouting:'per-turn replacement (promptMode=normal)'}
       :{profile:'context',promptMode:'minimal',contextAccess:'tool',compactionMode:'native',telemetry:'auto',editTiming:'cache-aware',editsPaused:false,promptRouting:'per-turn replacement (promptMode=minimal)'};
     const text=explainConfiguration({target:{preset,source:'global'},preferences:{preset},active:base});
-    assert.match(text,/^- Reminders \(progress\): Progress updates On/m);
+    assert.match(text,preset==='headless'?/^- Reminders \(progress\): Progress updates Off\./m:/^- Reminders \(progress\): Progress updates On/m);
     assert.match(text,/^- Reminders \(context\): Context reminders Adaptive\b/m);
   }
 });
@@ -232,7 +232,7 @@ test('a rule preset reminder policy beats saved global fields it defines', ()=>{
     active:freehandBash,
   });
   assert.match(text,/^- Reminders \(progress\): Progress updates On\b.*\b5 silent responses\b/m);
-  assert.match(text,/^- Reminders \(context\): Context reminders Off\./m);
+  assert.match(text,/^- Reminders \(context\): Context reminders Adaptive\b/m);
 });
 
 test('paused edits suppress adaptive context reminders in explain', ()=>{

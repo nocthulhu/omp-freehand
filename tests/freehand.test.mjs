@@ -155,7 +155,7 @@ test('history search excludes reasoning/tool arguments and is literal',()=>{cons
 test('history bounds and cancellation',()=>{const r=historySearch([msg('h','user','x'.repeat(100000)+'tail')],'tail',0);assert.equal(r.coverage,'partial');assert.equal(r.totalMatches,0);assert.equal(historySearch(sample(),'abc',0,AbortSignal.abort()).status,'cancelled');});
 test('exact prompt cache hit, detects text or registry mutation',()=>{let n=0;const s={promptMode:'minimal',skillMode:'catalog'},b=['<skills>\nfoo: a detailed description here\n</skills>'],skills=[{name:'foo',description:'a detailed description here'}];const go=()=>prepareCached(s,b,skills,()=>{n++;const prepared=prepareCatalog(b,skills);return {prepared,tactics:prepareSelectedTactics(prepared.blocks,s.promptMode),report:{}}});assert.deepEqual(go(),go());assert.equal(n,1);skills[0].description='changed';go();assert.equal(n,2);b[0]+='!';go();assert.equal(n,3);s.promptMode='raw';go();assert.equal(n,4);});
 test('cache bounded and switchable, copies aliased host arrays',()=>{const s={promptMode:'normal',skillMode:'full'},b=['original'];const a=prepareCached(s,b,null,()=>({prepared:{blocks:b},tactics:{blocks:b}}));b[0]='modified';assert.equal(a.tactics.blocks[0],'original');assert.equal(promptCacheKey(['x'.repeat(524289)],[], 'normal','full'),null);s.uiPrefs={promptCache:false};prepareCached(s,b,[],()=>({prepared:{blocks:b},tactics:{blocks:b}}));assert.equal(s.promptCache,undefined);});
-test('pure V36 parity: profiles, help, history, groups, output, prompts, usage',async t=>{const d=temp(t),p=path.join(d,'baseline.ts');fs.writeFileSync(p,fs.readFileSync(new URL('./fixtures/v36.ts',import.meta.url),'utf8')+'\nexport {validateProfile,normalizeUsage,prepareCatalog,prepareSelectedTactics,operationHelp,historySearch,contextGroups,outputDiscovery,usageFrom,resourceLedger};\n');const old=await import(pathToFileURL(p));assert.deepEqual(validateProfile(legacy),old.validateProfile(legacy));for(const u of [undefined,{},usage(),{input:1},{input:0,output:0,cacheRead:0,cacheWrite:0,cost:{total:0}}])assert.deepEqual(normalizeUsage(u),old.normalizeUsage(u));const b=sample();assert.deepEqual(historySearch(b,'[abc]',0),old.historySearch(b,'[abc]',0));const active=b.filter(x=>x.message?.role==='toolResult').map(x=>x.message);const s={active,layout:{messageCount:b.length,positions:new Map(active.map((x,i)=>[x.toolCallId,[i]]))}};assert.deepEqual(contextGroups(s,b,new Map(),'turn',undefined,0),old.contextGroups(s,b,new Map(),'turn',undefined,0));assert.deepEqual(outputDiscovery(s,b,'a',undefined),old.outputDiscovery(s,b,'a',undefined));const ctxHelp=operationHelp('context'),oldCtxHelp=old.operationHelp('context');assert.equal(ctxHelp.topic,oldCtxHelp.topic);assert.deepEqual({...ctxHelp.actions,drop:oldCtxHelp.actions.drop},oldCtxHelp.actions);assert.match(ctxHelp.actions.drop,/ids/);assert.deepEqual(usageFrom(b),old.usageFrom(b));for(const m of ['normal','minimal','freehand','raw']){for(const p of [['base'],['You are a coding agent working in OMP.\nFreehand native-minimal template v30.']])assert.deepEqual(prepareSelectedTactics(p,m),old.prepareSelectedTactics(p,m));}const skills=[{name:'foo',description:'detailed explanation that is long enough to compress '.repeat(12)}];const base=[`<skills>\nfoo: ${skills[0].description.trim()}\n</skills>`];assert.deepEqual(prepareCatalog(base,skills),old.prepareCatalog(base,skills));});
+test('pure V36 parity: profiles, help, history, groups, output, prompts, usage',async t=>{const d=temp(t),p=path.join(d,'baseline.ts');fs.writeFileSync(p,fs.readFileSync(new URL('./fixtures/v36.ts',import.meta.url),'utf8')+'\nexport {validateProfile,normalizeUsage,prepareCatalog,prepareSelectedTactics,operationHelp,historySearch,contextGroups,outputDiscovery,usageFrom,resourceLedger};\n');const old=await import(pathToFileURL(p));assert.deepEqual(validateProfile(legacy),old.validateProfile(legacy));for(const u of [undefined,{},usage(),{input:1},{input:0,output:0,cacheRead:0,cacheWrite:0,cost:{total:0}}])assert.deepEqual(normalizeUsage(u),old.normalizeUsage(u));const b=sample();assert.deepEqual(historySearch(b,'[abc]',0),old.historySearch(b,'[abc]',0));const active=b.filter(x=>x.message?.role==='toolResult').map(x=>x.message);const s={active,layout:{messageCount:b.length,positions:new Map(active.map((x,i)=>[x.toolCallId,[i]]))}};assert.deepEqual(contextGroups(s,b,new Map(),'turn',undefined,0),old.contextGroups(s,b,new Map(),'turn',undefined,0));assert.deepEqual(outputDiscovery(s,b,'a',undefined),old.outputDiscovery(s,b,'a',undefined));const ctxHelp=operationHelp('context'),oldCtxHelp=old.operationHelp('context');assert.equal(ctxHelp.topic,oldCtxHelp.topic);assert.deepEqual({...ctxHelp.actions,drop:oldCtxHelp.actions.drop,restore:oldCtxHelp.actions.restore},oldCtxHelp.actions);assert.match(ctxHelp.actions.drop,/ids/);assert.match(ctxHelp.actions.drop,/1–100 exact eligible/);assert.match(ctxHelp.actions.restore,/1–100/);assert.deepEqual(usageFrom(b),old.usageFrom(b));for(const m of ['normal','minimal','freehand','raw']){for(const p of [['base'],['You are a coding agent working in OMP.\nFreehand native-minimal template v30.']])assert.deepEqual(prepareSelectedTactics(p,m),old.prepareSelectedTactics(p,m));}const skills=[{name:'foo',description:'detailed explanation that is long enough to compress '.repeat(12)}];const base=[`<skills>\nfoo: ${skills[0].description.trim()}\n</skills>`];assert.deepEqual(prepareCatalog(base,skills),old.prepareCatalog(base,skills));});
 test('headless startup: native selection, no dialogs/widgets, no precompact hook',async t=>{const h=await host(t,{saved:legacy});assert(h.selection.includes('freehand_context'));assert(h.selection.includes('task'));assert.equal(h.events.session_before_compact,undefined);assert.equal(h.status.length,0);await h.run('');assert.equal(h.dialogs.length,0);assert.equal(h.widgets.length,0);assert.match(h.notifications.at(-1).x,/^Freehand 0\.40\.1:/);});
 test('duplicate tool fails closed with selection unchanged',async t=>{const h=await host(t,{duplicate:true});assert.equal(h.sets,0);assert(!h.tools.freehand_context);assert.match(h.notifications.at(-1).x,/Duplicate/);});
 test('subagent cannot initialize or invoke Freehand',async t=>{const h=await host(t,{defer:true});await h.events.session_start({}, {...h.ctx,agent:{kind:'sub'}});assert(!h.tools.freehand_context);await h.events.session_start({},h.ctx);assert.match(await h.execute({action:'help'},{...h.ctx,agent:{kind:'sub'}}),/disabled/);});
@@ -224,7 +224,7 @@ test('adaptive telemetry alerts on pressure and cold-cache model switch, dedups 
   const cold=await h.events.tool_result({toolName:'read'},h.ctx);
   assert.match(cold.additionalContext,/cold cache after model switch/);
   const dropMsg=await h.execute({action:'drop',ids:['big1','big2']});
-  assert.match(dropMsg,/Dropped 2 tool results/);
+  assert.match(dropMsg,/Dropped 2 results/);
   h.ctx.getContextUsage=()=>({tokens:7500,contextWindow:10000});
   await h.events.turn_end({message:{role:'assistant',usage:usage()}},h.ctx);
   assert.equal(await h.events.tool_result({toolName:'read'},h.ctx),undefined);
@@ -235,7 +235,7 @@ test('guided, auto and manual deliveries share one context read and reclaimable 
   const delivery = async (config, usage, cold = false) => {
     const h = await host(t, {native:true, config});
     let scans = 0;
-    const bigText = 'X'.repeat(9000);
+    const bigText = 'X'.repeat(40000);
     const block = {type:'text', get text() { scans++; return bigText; }};
     h.branch.push({id:'r4', type:'message', message:{role:'toolResult', toolCallId:'big1', toolName:'read', content:[block]}});
     h.observe();
@@ -274,7 +274,25 @@ test('guided, auto and manual deliveries share one context read and reclaimable 
   assert.match(coldGuided.out.additionalContext, /cold cache after model switch/);
   assert(!coldGuided.out.additionalContext.includes('[Freehand context]'));
 });
-test('batch drop atomic validation and inspect reclaimable summary',async t=>{const h=await host(t);h.observe();const insp=j(await h.execute({action:'inspect'}));assert.equal(insp.reclaimable.eligibleCount,3);assert.equal(insp.reclaimable.top[0].id,'b');assert.match(await h.execute({action:'drop',id:'a',ids:['b']}),/not both/);assert.match(await h.execute({action:'drop',ids:['a','a']}),/distinct/);assert.match(await h.execute({action:'drop',ids:['assistant:msg1:'+'a'.repeat(64)]}),/Assistant/);assert.match(await h.execute({action:'drop',ids:['a','missing']}),/unambiguous/);assert.equal(readEdits(h.branch).size,0);assert.match(await h.execute({action:'drop',ids:['a','b']}),/Dropped 2/);assert.equal(readEdits(h.branch).size,2);});
+test('batch drop applies every applicable id once, reports skips by reason, and accepts up to 100 ids',async t=>{
+  const h=await host(t);h.observe();
+  const insp=j(await h.execute({action:'inspect'}));
+  assert.equal(insp.reclaimable.eligibleCount,3);
+  assert.equal(insp.reclaimable.top[0].id,'b');
+  assert.match(await h.execute({action:'drop',id:'a',ids:['b']}),/not both/);
+  assert.match(await h.execute({action:'drop',ids:['a','a']}),/distinct/);
+  assert.match(await h.execute({action:'drop',ids:['assistant:msg1:'+'a'.repeat(64)]}),/Assistant/);
+  assert.match(await h.execute({action:'drop',ids:['missing']}),/not eligible/);
+  assert.equal(readEdits(h.branch).size,0,'nothing applicable appends nothing');
+  assert.match(await h.execute({action:'drop',ids:['a','missing']}),/^Dropped 1 result \(≈\d+ tokens\); skipped 1: 1 not eligible\.$/);
+  assert.equal(readEdits(h.branch).size,1);
+  assert.match(await h.execute({action:'drop',ids:['a','b']}),/^Dropped 1 result \(≈\d+ tokens\); skipped 1: 1 already edited\.$/);
+  assert.equal(readEdits(h.branch).size,2);
+  assert.match(await h.execute({action:'drop',ids:Array.from({length:101},(_,i)=>`x${i}`)}),/1–100 distinct/);
+  assert.match(await h.execute({action:'drop',ids:Array.from({length:100},(_,i)=>`missing${i}`)}),/^Nothing dropped; skipped 100: 100 not eligible\.$/);
+  assert.match(await h.execute({action:'drop',ids:['c',...Array.from({length:99},(_,i)=>`missing${i}`)]}),/^Dropped 1 result \(≈\d+ tokens\); skipped 99: 99 not eligible\.$/);
+  assert.equal(readEdits(h.branch).size,3);
+});
 test('cleanup opportunity episodes dedup per backlog, survive read-only calls and failed drops, and reopen after resolution', async t => {
   const h = await host(t, {native:true, config:{telemetry:'adaptive',pressureThreshold:50}});
   h.observe();
@@ -282,7 +300,7 @@ test('cleanup opportunity episodes dedup per backlog, survive read-only calls an
   const pulseReads = h.branchReads;
   const quiet = await h.execute({action:'pulse'});
   assert.equal(h.branchReads, pulseReads);
-  assert.match(quiet, /no action needed/);
+  assert.match(quiet, /Estimates\/partial ledger\./);
   assert(!quiet.includes('Candidates:'));
   assert(!quiet.includes('freehand_context(action="inspect")'));
   let p = j(await h.run('perf'));
@@ -313,7 +331,7 @@ test('cleanup opportunity episodes dedup per backlog, survive read-only calls an
   assert.equal(p.usageSummary.missedOpportunities, 1);
   assert.equal(p.usageSummary.cleanupOpportunityOpen, true);
 
-  assert.match(await h.execute({action:'drop',ids:['huge','missing']}), /unambiguous/);
+  assert.match(await h.execute({action:'drop',ids:['missing']}), /not eligible/);
   p = j(await h.run('perf'));
   assert.equal(p.usageSummary.missedOpportunities, 1);
   assert.equal(p.usageSummary.cleanupOpportunityOpen, true);
@@ -348,13 +366,13 @@ test('paused context editing exposes no candidates and emits no adaptive pulse o
   h.ctx.getContextUsage = () => ({percent:80,tokens:8000,contextWindow:10000});
   assert.equal(await h.events.tool_result({toolName:'read'}, h.ctx), undefined);
   const pulse = await h.execute({action:'pulse'});
-  assert.match(pulse, /no action needed/);
+  assert.match(pulse, /Estimates\/partial ledger\./);
   assert(!pulse.includes('Reclaimable≈'));
   assert(!pulse.includes('Candidates:'));
   assert(!pulse.includes('freehand_context(action="inspect")'));
   const insp = j(await h.execute({action:'inspect'}));
   assert.equal(insp.contextEdits.mode, 'paused');
-  assert.deepEqual(insp.reclaimable, {eligibleCount:0,reclaimableChars:0,top:[]});
+  assert.deepEqual(insp.reclaimable, {eligibleCount:0,reclaimableChars:0,reclaimableTokens:0,tailTokens:null,top:[],economics:null});
   await h.turn();
   h.events.auto_compaction_start({}, h.ctx);
   const p = j(await h.run('perf'));
@@ -1488,13 +1506,15 @@ test('reminders: auto pulse without candidates is not actionable and the periodi
   h.observe();await h.prep();h.events.turn_start({turnIndex:0},h.ctx);
   silentReply(h,'pa1');
   const r=await h.toolResult({toolName:'read'});
-  assert.match(r.additionalContext,/\[FH pulse\][^]*no action needed/);
+  assert.match(r.additionalContext,/\[FH pulse\][^]*Estimates\/partial ledger\./);
   assert.equal(r.additionalContext.match(/\[Freehand context\]/g).length,1,'periodic reminder present once');
 });
 
 test('reminders: stable adaptive pressure sends one reminder per alert and re-arms after it clears',async t=>{
   const h=await host(t,{native:true,config:{preset:'guided',cues:'off',progressUpdates:'off'}});
-  h.branch.push({id:'r4',type:'message',message:result('big1','read','X'.repeat(5000))},{id:'r5',type:'message',message:result('big2','bash','Y'.repeat(4500))});
+  // Two candidates of ~5000 tokens each, then a 10k-token tail that is not a candidate:
+  // the cleanup pays under pressure but not at a 10-request horizon once pressure clears.
+  h.branch.push({id:'r4',type:'message',message:result('big1','read','X'.repeat(20000))},{id:'r5',type:'message',message:result('big2','bash','Y'.repeat(20000))},msg('u9','user','T'.repeat(40000)));
   h.observe();await h.prep();
   h.ctx.getContextUsage=()=>({tokens:6500,contextWindow:10000});
   h.events.turn_start({turnIndex:0},h.ctx);
@@ -1519,4 +1539,37 @@ test('reminders: paused edits keep progress counting while context stays silent'
   const r=await h.toolResult({toolName:'read'});
   assert.match(r.additionalContext,/\[Freehand progress\] /);
   assert.doesNotMatch(r.additionalContext,/\[Freehand context\]/);
+});
+test('reminders: adaptive economics reminder waits for a cleanup that pays, then states the measured economics', async t => {
+  const h = await host(t, {native:true, config:{preset:'guided', telemetry:'manual', progressUpdates:'off'}});
+  // ~10k stale tokens, then a 60k-token tail that is not a candidate: at default prices the warm rebuild takes ~70 requests to repay.
+  h.branch.push({id:'r4', type:'message', message:result('big1','read','X'.repeat(40_000))}, msg('u9','user','T'.repeat(240_000)));
+  h.observe(); await h.prep();
+  h.ctx.getContextUsage = () => ({tokens:100_000, contextWindow:200_000});
+  assert.equal(await h.toolResult({toolName:'read'}), undefined, 'a ten-request horizon does not justify the rebuild');
+  const economics = j(await h.execute({action:'inspect'})).reclaimable.economics;
+  assert.ok(economics.removedTokens >= 8_000);
+  assert.ok(economics.tailTokens >= 60_000 && economics.tailTokens < 60_100, 'the tail is every active message after the earliest candidate (here the sample result a), minus candidates');
+  assert.equal(economics.priceSource, 'default');
+  assert.equal(economics.pays, false);
+  assert.equal(economics.reason, 'not-yet');
+  for (let i = 0; i < 90; i++) h.branch.push({id:`a${i}`, type:'message', message:{role:'assistant', content:[text('ok')], usage:usage()}});
+  h.observe();
+  const out = await h.toolResult({toolName:'read'});
+  assert.equal(out.additionalContext.match(/\[Freehand context\]/g).length, 1);
+  assert.match(out.additionalContext, /^\[Freehand context\] ≈[\d.]+k tokens of stale output \(\d+% of context\) are re-read on every request at typical cache prices\. Cleanup costs a one-time cache rebuild and pays back after ≈\d+ requests; this session has made ≈90\. Review /);
+  assert.match(out.additionalContext, /(freehand_context\(action="inspect"\)|prior results) and drop or shorten stale results in one batch; keep constraints and evidence\./);
+});
+
+test('reminders: a cold cache after a model switch says cleanup needs no rebuild', async t => {
+  const h = await host(t, {native:true, config:{preset:'guided', telemetry:'manual', progressUpdates:'off'}});
+  h.branch.push({id:'r4', type:'message', message:result('big1','read','X'.repeat(40_000))}, msg('u9','user','T'.repeat(240_000)));
+  h.observe(); await h.prep();
+  h.ctx.getContextUsage = () => ({tokens:20_000, contextWindow:200_000});
+  assert.equal(await h.toolResult({toolName:'read'}), undefined, 'warm cache with a long tail stays quiet');
+  h.ctx.model = {...model, id:'other-model'};
+  await h.prep();
+  const out = await h.toolResult({toolName:'read'});
+  assert.match(out.additionalContext, /Cache is cold now: cleanup needs no rebuild\./);
+  assert.equal(out.additionalContext.match(/\[Freehand context\]/g).length, 1);
 });

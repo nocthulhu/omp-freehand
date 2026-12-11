@@ -5,6 +5,13 @@
 // text present, tool round present). It never sees or retains assistant
 // message content, schedules no work, and stores no process-global state.
 import type { ResolvedReminderSettings } from "./settings.ts";
+import {
+  formatCount,
+  formatMoney,
+  formatTokenCount,
+  paybackPhrase,
+} from "./context-economics.ts";
+import type { CleanupEconomics } from "./context-economics.ts";
 
 export type FreehandReminderState = {
   silentResponses: number;
@@ -62,8 +69,8 @@ export type FreehandReminderClaim = { progress: boolean; context: boolean };
 export type FreehandReminderClaimOptions = {
   nowMs: number;
   batchKey?: string | null;
-  // Stable key of the current adaptive alert (same candidate set at the same
-  // size bucket), or null when no adaptive alert is triggered right now.
+  // Stable key of the current adaptive cleanup (economic reason and size class),
+  // or null when no adaptive cleanup is due right now.
   adaptiveAlertKey?: string | null;
   // True only when this batch already carries actionable cleanup guidance
   // (a pulse/footer telling the model what to review). That guidance
@@ -103,10 +110,57 @@ export function claimFreehandReminders(state: FreehandReminderState, settings: R
 export function freehandProgressReminderText(): string {
   return "[Freehand progress] If there’s news, share one finding, plan change or blocker in the user's language with your next tool call. No private reasoning or filler. Continue working.";
 }
-export function freehandContextReminderText(kind: "adaptive" | "periodic", contextAccess: string | undefined, toolAvailable: boolean): string {
-  const reason = kind === "adaptive" ? "Large prior outputs" : "Periodic check";
-  const review = contextAccess === "file" || (contextAccess === "both" && !toolAvailable)
-    ? "review the transcript file"
-    : toolAvailable ? 'review freehand_context(action="inspect")' : "review prior results";
-  return `[Freehand context] ${reason}. Optional: ${review}. Trim only stale output; preserve constraints and useful evidence.`;
+export type FreehandContextReminderDetails = {
+  economics?: CleanupEconomics | null;
+  contextTokens?: number | null;
+  contextWindow?: number | null;
+};
+// Periodic reminders keep their generic wording. An adaptive reminder states the
+// measured cleanup economics; the generic wording covers only unmeasured cases.
+export function freehandContextReminderText(
+  kind: "adaptive" | "periodic",
+  contextAccess: string | undefined,
+  toolAvailable: boolean,
+  details?: FreehandContextReminderDetails | null,
+): string {
+  const fileReview = contextAccess === "file" || (contextAccess === "both" && !toolAvailable);
+  const economics = kind === "adaptive" ? details?.economics ?? null : null;
+  if (!economics) {
+    const reason = kind === "adaptive" ? "Large prior outputs" : "Periodic check";
+    const review = fileReview
+      ? "review the transcript file"
+      : toolAvailable ? 'review freehand_context(action="inspect")' : "review prior results";
+    return `[Freehand context] ${reason}. Optional: ${review}. Trim only stale output; preserve constraints and useful evidence.`;
+  }
+  const priced = economics.priceSource === "model";
+  const share = stalenessShare(economics.removedTokens, details);
+  const carry = priced ? `: ≈${formatMoney(economics.carryPerRequest)}/request` : " at typical cache prices";
+  const head = `[Freehand context] ≈${formatTokenCount(economics.removedTokens)} tokens of stale output${share} are re-read on every request${carry}.`;
+  const review = fileReview
+    ? "Review the transcript file and drop or shorten stale results there in one batch"
+    : toolAvailable
+      ? 'Review freehand_context(action="inspect") and drop or shorten stale results in one batch'
+      : "Review prior results and drop or shorten stale results in one batch";
+  return `${head} ${economicsSentence(economics, priced)} ${review}; keep constraints and evidence.`;
+}
+function stalenessShare(removed: number, details?: FreehandContextReminderDetails | null): string {
+  const context = details?.contextTokens;
+  const window = details?.contextWindow;
+  if (typeof context === "number" && Number.isFinite(context) && context > 0) {
+    return ` (${Math.min(100, Math.round((100 * removed) / context))}% of context)`;
+  }
+  if (typeof window === "number" && Number.isFinite(window) && window > 0) {
+    return ` (${Math.min(100, Math.round((100 * removed) / window))}% of window)`;
+  }
+  return "";
+}
+function economicsSentence(economics: CleanupEconomics, priced: boolean): string {
+  if (economics.reason === "cold-cache") return "Cache is cold now: cleanup needs no rebuild.";
+  const cost = priced ? `≈${formatMoney(economics.rebuildOnce)} once (cache rebuild)` : "a one-time cache rebuild";
+  const requests = economics.requestsSoFar;
+  const session = requests !== null && requests > 0 ? `; this session has made ≈${formatCount(requests)}` : "";
+  const pressure = economics.reason === "pressure" && economics.pressure !== null
+    ? ` Pressure is at ${economics.pressure.toFixed(1)}%: cleanup also postpones compaction.`
+    : "";
+  return `Cleanup costs ${cost} and ${paybackPhrase(economics)}${session}.${pressure}`;
 }

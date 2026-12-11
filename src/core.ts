@@ -5,8 +5,8 @@ import { join, isAbsolute, dirname, basename } from "node:path";
 import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION } from "./settings.ts";
 import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "./settings.ts";
 import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "./reminders.ts";
-import type { FreehandReminderState } from "./reminders.ts";
-import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest } from "./resources.ts";
+import type { FreehandReminderState, FreehandContextReminderDetails } from "./reminders.ts";
+import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest, cleanupEconomicsOf, rememberContextSource } from "./resources.ts";
 import { resolveProfilePath, uiAvailable, compatibility } from "./compat.ts";
 import type { ContextEditMeasurement, RecordedRequest, PulseObservation } from "./resources.ts";
 import { prepareCached } from "./perf.ts";
@@ -15,10 +15,12 @@ import type { NativeSettingChange, SettingsPage, PresetManagerResult } from "./u
 import { openSettingsWorkspace } from "./settings-workspace.ts";
 import type { WorkspaceAction, WorkspaceActionOptions, WorkspaceTab } from "./settings-workspace.ts";
 import { explainConfiguration } from "./guidance.ts";
-import { TOOL, ENTRY, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown } from "./common.ts";
+import { TOOL, ENTRY, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown, finite } from "./common.ts";
 import type { Profile, Edit, Result, PromptMode, Effort, AssistantRow, State, SavedProfile } from "./common.ts";
 import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextBranch, digest, markerFor, ASSISTANT_ID, assistantIdentity, assistantBlocks, recordedAssistants, assistantAllowed, assistantCandidates, replayBytes, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "./context.ts";
 import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision, emptyStructural, prepareTranscriptEdit, prepareTranscriptRange } from "./transcript.ts";
+import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket, countRecordedRequests, formatTokenCount, textTokens } from "./context-economics.ts";
+import type { CleanupEconomics } from "./context-economics.ts";
 import type { TranscriptBuildCache, TranscriptDoc, AdoptResult } from "./transcript.ts";
 import { stageTranscriptTransaction, settleTranscriptTransaction, transcriptRecovery, rollbackTranscriptTransaction } from "./transcript-journal.ts";
 import { createCompletionCheck, parseCompletionCommand } from "./completion-check.ts";
@@ -137,7 +139,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     return resolvedPresetPreferences(prefs,{preset:s.preset??"inherit",source:s.presetSource??"global",rule:s.presetRule});
   }
   const refreshStatus = (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) updateStatus(ctx,s,modelKey(ctx)); };
-  const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s)); };
+  const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s,pulseOptions(ctx,s))); };
   const resetUI = (ctx:AgentContext|undefined,s?:State) => { if(isMainAgent(ctx)) clearUI(ctx,s); else if(s){s.uiStatusKnown=false;s.lastUiPulse=undefined;} };
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
   // Per-session runtime for the Freehand transcript file and meter. Not persisted:
@@ -160,7 +162,31 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   const reminderState = (s: State): FreehandReminderState => { const r = rt(s); return r.reminder ??= createFreehandReminderState(Date.now()); };
   const reminderSettingsFor = (s: State): ResolvedReminderSettings => rt(s).reminderSettings ??= resolveReminderSettings(presetPreferences(s));
   type ReminderPlan = { effective: ResolvedReminderSettings; contextMode: ResolvedReminderSettings["contextReminders"] };
-  const adaptiveAlertKeyOf = (obs: PulseObservation): string => `${obs.alert.reason}:${obs.rec.top.map(r => r.id).join(",")}:${Math.floor(obs.rec.reclaimableChars / 8000)}`;
+  // Cache warmth for cleanup economics: a pending model switch, or no request on this
+  // model within five minutes. The same rule that governs transcript edit timing.
+  const cacheColdNow = (ctx: any, s: State): boolean => {
+    const r = rt(s);
+    return !!s.coldCachePending || cacheIsCold({ model: modelKey(ctx) ?? null, lastModel: r.lastRequestModel ?? null, lastRequestAt: r.lastRequestAt, now: Date.now() });
+  };
+  const pulseOptions = (ctx: any, s: State) => ({ coldCache: !!s.coldCachePending, cacheCold: cacheColdNow(ctx, s) });
+  // Economic reason and size class: the key changes when the cleanup changes kind or its size doubles.
+  const adaptiveAlertKeyOf = (obs: PulseObservation): string => `${obs.alert.reason}:${cleanupSizeBucket(obs.rec.reclaimableTokens)}`;
+  function economicsReport(e: CleanupEconomics) {
+    return {
+      removedTokens: e.removedTokens, tailTokens: e.tailTokens, carryPerRequest: e.carryPerRequest, rebuildOnce: e.rebuildOnce,
+      breakEvenRequests: Number.isFinite(e.breakEvenRequests) ? e.breakEvenRequests : null,
+      expectedRemainingRequests: e.expectedRemainingRequests, requestsSoFar: e.requestsSoFar, cold: e.cold, pressure: e.pressure,
+      pays: e.pays, reason: e.reason, priceSource: e.priceSource,
+      scope: "UTF-8/4 token estimates. carryPerRequest and rebuildOnce are catalog $ when priceSource is model, relative units otherwise. breakEvenRequests null means savings never repay the rebuild. Not billing.",
+    };
+  }
+  // Inspect's cleanup view: the candidates plus the economics the reminder and pulse judge.
+  async function reclaimableReport(ctx: any, s: State, edits: Map<string, string>) {
+    const rec = reclaimableSummary(s, edits, { tail: true });
+    const { pressure } = await contextReading(ctx);
+    const economics = cleanupEconomicsOf(ctx, s, rec, { cold: cacheColdNow(ctx, s), pressure });
+    return { ...rec, economics: economics ? economicsReport(economics) : null };
+  }
   function reminderPlan(ctx: AgentContext, s: State): ReminderPlan | undefined {
     const settings = reminderSettingsFor(s);
     const main = isMainAgent(ctx);
@@ -173,15 +199,19 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     if (!plan) return undefined;
     const { effective, contextMode } = plan;
     let adaptiveAlertKey: string | null = null;
+    let details: FreehandContextReminderDetails | undefined;
     if (contextMode === "adaptive") {
-      const obs = observation ?? await observePulse(ctx, s, { coldCache: !!s.coldCachePending });
-      if (obs.alert.triggered) adaptiveAlertKey = adaptiveAlertKeyOf(obs);
+      const obs = observation ?? await observePulse(ctx, s, pulseOptions(ctx, s));
+      const contextWindow = finite(obs.context?.contextWindow);
+      // Adaptive reminders need a large cleanup that pays now (see context-economics.ts).
+      adaptiveAlertKey = adaptiveCleanupAlertKey(obs.economics, contextWindow);
+      details = { economics: obs.economics, contextTokens: finite(obs.context?.tokens), contextWindow };
     }
     const claim = claimFreehandReminders(reminderState(s), effective, { nowMs: Date.now(), batchKey, adaptiveAlertKey, hasActionableCleanupHint });
     if (!claim) return undefined;
     const texts: string[] = [];
     if (claim.progress) texts.push(freehandProgressReminderText());
-    if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL)));
+    if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL), details));
     return texts.length ? texts.join("\n") : undefined;
   }
   function applyMode(s: State, mode: ResolvedModeSettings) {
@@ -267,17 +297,21 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     s.promptTemplate=null;
     s.promptTemplateReason="session-only native overrides cleared";
   }
-  async function contextPressure(ctx: { getContextUsage?: () => unknown } | null | undefined): Promise<number | null> {
+  // Pressure (percent) and window from one host usage reading; unknown fields stay null.
+  function usageReading(usage: unknown): { pressure: number | null; contextWindow: number | null } {
+    if (!usage || typeof usage !== "object") return { pressure: null, contextWindow: null };
+    const { percent: reported, tokens: rawTokens, contextWindow: rawWindow } = usage as { percent?: unknown; tokens?: unknown; contextWindow?: unknown };
+    const contextWindow = typeof rawWindow === "number" && Number.isFinite(rawWindow) && rawWindow > 0 ? rawWindow : null;
+    if (typeof reported === "number" && Number.isFinite(reported)) return { pressure: reported, contextWindow };
+    if (typeof rawTokens !== "number" || !Number.isFinite(rawTokens) || contextWindow === null) return { pressure: null, contextWindow };
+    const computed = 100 * rawTokens / contextWindow;
+    return { pressure: Number.isFinite(computed) ? computed : null, contextWindow };
+  }
+  async function contextReading(ctx: { getContextUsage?: () => unknown } | null | undefined): Promise<{ pressure: number | null; contextWindow: number | null }> {
     try {
-      if (typeof ctx?.getContextUsage !== "function") return null;
-      const usage = await ctx.getContextUsage();
-      if (!usage || typeof usage !== "object") return null;
-      const { percent: reported, tokens: rawTokens, contextWindow: rawWindow } = usage as { percent?: unknown; tokens?: unknown; contextWindow?: unknown };
-      if (typeof reported === "number" && Number.isFinite(reported)) return reported;
-      if (typeof rawTokens !== "number" || typeof rawWindow !== "number" || !Number.isFinite(rawTokens) || !Number.isFinite(rawWindow) || rawWindow <= 0) return null;
-      const computed = 100 * rawTokens / rawWindow;
-      return Number.isFinite(computed) ? computed : null;
-    } catch { return null; }
+      if (typeof ctx?.getContextUsage !== "function") return { pressure: null, contextWindow: null };
+      return usageReading(await ctx.getContextUsage());
+    } catch { return { pressure: null, contextWindow: null }; }
   }
   const reply = (text: string) => ({content: [{type: "text" as const, text}], details: {}});
 
@@ -342,7 +376,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     let decision;
     try {
       const doc=buildTranscript(messages,branch,new Map([...visible].filter(([id])=>!ASSISTANT_ID.test(id))),emptyStructural(),"safe",{incremental:false});
-      decision=cacheEditDecision({doc,changes:{status:"changed",toolEdits:pending.map(([id,replacement])=>({id,replacement})),omitGroups:[],restoreGroups:[],notes:[],textEdits:[],assistantEdits:[],noteDrops:[],notesChanged:false} as any,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead});
+      decision=cacheEditDecision({doc,changes:{status:"changed",toolEdits:pending.map(([id,replacement])=>({id,replacement})),omitGroups:[],restoreGroups:[],notes:[],textEdits:[],assistantEdits:[],noteDrops:[],notesChanged:false} as any,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead,cacheWriteCost:ctx.model?.cost?.cacheWrite,requestsSoFar:countRecordedRequests(branch)});
     } catch { return commit(edits); }
     if(decision.apply)return commit(edits);
     const calls=Number.isFinite(decision.breakEvenCalls)?Math.ceil(decision.breakEvenCalls):"∞";
@@ -512,7 +546,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     registeredLoadMode=mode;
     pi.registerTool({
       name: TOOL, label: "Freehand Context", loadMode: registeredLoadMode,
-      description: "Optional Freehand controls; no housekeeping is mandatory. Use freehand_context(action=\"inspect\") after a [FH pulse] when candidates are unclear, freehand_context(action=\"drop\", ids=[\"<exact id>\"]) only for strict stale IDs, freehand_context(action=\"shorten\", id=\"<exact id>\", summary=\"<faithful summary>\") for useful evidence, and freehand_context(action=\"recall\", id=\"<exact id>\") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.",
+      description: "Freehand context controls; keeping stale output trimmed is the model's job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. Use freehand_context(action=\"inspect\") after a [FH pulse] when candidates are unclear, freehand_context(action=\"drop\", ids=[\"<exact id>\"]) for strict stale IDs (1–100 per call), freehand_context(action=\"shorten\", id=\"<exact id>\", summary=\"<faithful summary>\") for useful evidence, and freehand_context(action=\"recall\", id=\"<exact id>\") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.",
       parameters: z.object({
         action: z.enum(["inspect", "assistant_inspect", "archive", "cache", "output", "meter", "breakdown", "shorten", "drop", "recall", "restore", "reset", "skills", "prompt", "transcript_export", "transcript_apply", "transcript_discard", "effort", "models", "tools", "help", "pulse", "history", "groups"]),
         id: z.string().optional(), ids: z.array(z.string()).optional(), summary: z.string().optional(), offset: z.number().optional(), query:z.string().optional(), level:z.string().optional(),
@@ -527,7 +561,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         if (params.action === "help") return reply(JSON.stringify(operationHelp(params.query),null,2));
         if (params.action === "pulse") {
           if(signal?.aborted)return reply("Cancelled.");
-          return reply(await footer(ctx,s));
+          return reply(await footer(ctx,s,pulseOptions(ctx,s)));
         }
         if (params.action === "tools") {
           try {return reply(JSON.stringify(await activateDynamic(s,ctx,params,signal),null,2));}
@@ -624,7 +658,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
             usageScope: "usage is assistant-only on current branch; resources is the separate native indexed session ledger; treeResources is an alternative call-record view. Never add these views. Context is OMP's estimate, not exact post-edit wire tokens.",
             estimatedTextCharsRemoved: rows.reduce((n,r) => n + r.chars-r.visibleChars,0),
             assistantEdits:{enabled:assistantAllowed(s,ctx),saved:[...savedEdits.keys()].filter(id=>ASSISTANT_ID.test(id)).length,estimatedTextCharsRemoved:assistantAllowed(s,ctx)&&!s.editsPaused&&s.assistantReplay?.status!=="size-guard-bypassed"?(s.assistantRows??[]).reduce((n,r)=>n+Math.max(0,r.text.length-(edits.get(r.id)?.length??r.text.length)),0):0},
-            ...(params.action === "inspect" ? {reclaimable: reclaimableSummary(s, edits), total: rows.length, offset, pageSize:25, returned:rows.slice(offset,offset+25).length, nextOffset:offset+25<rows.length?offset+25:null, results: rows.slice(offset,offset+25)} : {}),
+            ...(params.action === "inspect" ? {reclaimable: await reclaimableReport(ctx, s, edits), total: rows.length, offset, pageSize:25, returned:rows.slice(offset,offset+25).length, nextOffset:offset+25<rows.length?offset+25:null, results: rows.slice(offset,offset+25)} : {}),
           },null,2));
         }
         if (signal?.aborted) return reply("Cancelled.");
@@ -636,7 +670,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
           else {
             const one=typeof params.id==="string"&&params.id.trim()?params.id:undefined;
             const many=Array.isArray(params.ids)&&params.ids.length?params.ids:undefined;
-            if((one&&many)||(!one&&!many)|| (many&&(many.length>25||many.some(x=>typeof x!=="string"||!x.trim())||new Set(many).size!==many.length))) return reply("Supply id or 1–25 distinct exact IDs, not both.");
+            if((one&&many)||(!one&&!many)|| (many&&(many.length>100||many.some(x=>typeof x!=="string"||!x.trim())||new Set(many).size!==many.length))) return reply("Supply id or 1–100 distinct exact IDs, not both.");
             ids=one?[one]:many!;
             if(ids.some(id=>!savedEdits.has(id))) return reply("No edit for one or more selected IDs; nothing restored.");
           }
@@ -652,22 +686,44 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         if (params.action === "drop" && Array.isArray(params.ids) && params.ids.length) {
           if (params.id !== undefined) return reply("Supply id or ids, not both.");
           const ids = params.ids;
-          if (ids.length > 25 || ids.some(x => typeof x !== "string" || !x.trim()) || new Set(ids).size !== ids.length) return reply("Supply 1–25 distinct exact IDs, not both.");
-          if (ids.some(id => ASSISTANT_ID.test(id))) return reply("Assistant messages do not support drop; use shorten, recall or restore.");
+          if (ids.length > 100 || ids.some(x => typeof x !== "string" || !x.trim()) || new Set(ids).size !== ids.length) return reply("Supply 1–100 distinct exact IDs.");
+          // Apply every applicable ID in one journal entry; report the rest by reason.
           const active = new Map(s.active.map(m => [m.toolCallId, m]));
+          const eligibleNow = new Set(eligible(s));
+          const resultCounts = new Map<string, number>();
+          for (const e of branch) if (e.type === "message" && isResult(e.message)) resultCounts.set(e.message.toolCallId, (resultCounts.get(e.message.toolCallId) ?? 0) + 1);
+          const applicable: string[] = [];
+          const skipped: Record<string, number> = {};
+          let droppedTokens = 0;
           for (const id of ids) {
             const current = active.get(id);
-            const originals = branch.filter(e => e.type === "message" && isResult(e.message) && e.message.toolCallId === id);
-            if (!current || !eligible(s).includes(current) || originals.length > 1) return reply(`Choose an active text-only tool result with an unambiguous ID: ${id}`);
-            if (markerFor(id).length >= (edits.get(id)?.length ?? textOf(current).length)) return reply(`Replacement would not reduce visible text: ${id}`);
+            const visible = current ? textOf(current) : "";
+            let skip: string | null = null;
+            if (ASSISTANT_ID.test(id)) skip = "assistant";
+            else if (!current || !eligibleNow.has(current) || (resultCounts.get(id) ?? 0) > 1) skip = "not-eligible";
+            else if (savedEdits.has(id)) skip = "already-edited";
+            else if (visible.length <= 120) skip = "too-small";
+            else if (markerFor(id).length >= visible.length) skip = "would-not-reduce";
+            if (skip) {
+              skipped[skip] = (skipped[skip] ?? 0) + 1;
+              continue;
+            }
+            applicable.push(id);
+            droppedTokens += Math.max(0, textTokens(visible) - textTokens(markerFor(id)));
           }
+          const label: Record<string, string> = { assistant: "assistant message", "not-eligible": "not eligible", "already-edited": "already edited", "too-small": "too small", "would-not-reduce": "would not reduce" };
+          const skippedCount = ids.length - applicable.length;
+          const skippedText = Object.entries(skipped).map(([reason, count]) => `${count} ${label[reason]}`).join(", ");
+          if (!applicable.length) return reply(`Nothing dropped; skipped ${skippedCount}: ${skippedText}.${skipped.assistant ? " Assistant messages do not support drop; use shorten, recall or restore." : ""}`);
           s.transcriptBusy = true;
           try {
             if (s.transcript) discardTranscript(s);
-            await pi.appendEntry(BATCH_ENTRY, { edits: ids.map(id => ({ id, replacement: markerFor(id) } satisfies Edit)) });
+            await pi.appendEntry(BATCH_ENTRY, { edits: applicable.map(id => ({ id, replacement: markerFor(id) } satisfies Edit)) });
             const set = s.editedIds ??= new Set();
-            for (const id of ids) set.add(id);
-            return reply(`Dropped ${ids.length} tool results in one reversible batch: ${ids.join(", ")}.${s.editTiming==="cache-aware"?" Edit timing is cache-aware, so the drop reaches the model once the cache is cold or it pays back its cache rebuild; the meter reports a held edit.":""}`);
+            for (const id of applicable) set.add(id);
+            const dropped = `${applicable.length} ${applicable.length === 1 ? "result" : "results"}`;
+            const skip = skippedCount ? `; skipped ${skippedCount}: ${skippedText}` : "";
+            return reply(`Dropped ${dropped} (≈${formatTokenCount(droppedTokens)} tokens)${skip}.${s.editTiming==="cache-aware"?" Edit timing is cache-aware, so the drop reaches the model once the cache is cold or it pays back its cache rebuild; the meter reports a held edit.":""}`);
           } finally { s.transcriptBusy = false; }
         }
         const id = params.id;
@@ -898,7 +954,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const perf=s.perf??={promptHits:0,promptMisses:0,promptBypasses:0,contextScans:0,contextMessages:0,branchEntries:0};
     perf.missedOpportunities=(perf.missedOpportunities??0)+1;
   }
-  type HookCtx = { cwd?: string; agent?: { kind?: string }; model?: { provider?: string; id?: string; api?: string; cost?: { input?: number; cacheRead?: number } }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
+  type HookCtx = { cwd?: string; agent?: { kind?: string }; model?: { provider?: string; id?: string; api?: string; cost?: { input?: number; cacheRead?: number; cacheWrite?: number } }; localProtocolOptions?: NativeContext["localProtocolOptions"]; sessionManager: { getSessionId?(): string | null; getBranch(): unknown[]; getHeader?(): { timestamp?: unknown } | null } };
   function clearTransient(ctx: HookCtx) { const s=get(ctx); if(s) { const prev=runtimes.get(s);runtimes.set(s,{path:prev?.path,pathKind:prev?.pathKind,localUrl:prev?.localUrl});s.interventionCounts=undefined;try{discardTranscript(s);}catch{/* temporary file may need manual cleanup */} s.active=[];s.assistantRows=undefined;s.assistantGrant=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantRecovery=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined; s.samples=[]; s.observedTurns=0; s.telemetryPrepared=0; s.lastFooter=undefined; s.coldCachePending=undefined; s.cleanupOpportunityOpen=false; s.lastAlertKey=undefined; s.catalog=[]; s.promptReport=undefined; s.promptCache=undefined; s.effortGrant=undefined; resetUI(ctx,s); refreshStatus(ctx,s);}else if(isMainAgent(ctx))clearUI(ctx); }
   for(const name of ["ttsr_triggered","todo_reminder","auto_compaction_start","auto_retry_start"] as const) {
     pi.on(name, (event:{reason?:unknown},ctx) => {
@@ -1326,10 +1382,10 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       else {
         const note=res.ignored?.length?`kept ${res.ignored.length} result(s) unchanged (edit would not be shorter)`:null;
         if(res.status==="changed"){
-          // cache-aware: defer an edit whose cache break costs more than ten
-          // calls to recoup. The model's file content stays untouched.
+          // cache-aware: defer an edit whose cache rebuild does not pay back within the
+          // expected remaining requests. The model's file content stays untouched.
           if(s.editTiming==="cache-aware"&&res.changes){
-            const decision=cacheEditDecision({doc:r.lastDoc,changes:res.changes,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead});
+            const decision=cacheEditDecision({doc:r.lastDoc,changes:res.changes,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead,cacheWriteCost:ctx.model?.cost?.cacheWrite,requestsSoFar:countRecordedRequests(branch)});
             if(!decision.apply){
               r.deferred=true;
               const calls=Number.isFinite(decision.breakEvenCalls)?Math.ceil(decision.breakEvenCalls):"∞";
@@ -1413,6 +1469,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const fr=rt(s);
     const turnResults:unknown[]=Array.isArray(event.toolResults)?event.toolResults:[];
     const rejection=failed?.role==="assistant"&&failed.stopReason==="error"&&typeof failed.errorMessage==="string"?rejectionReason(failed.errorMessage):null;
+    // A completed response is the latest request that warmed the cache, so its time
+    // starts the warm window for this batch's adoption and for cleanup economics.
+    if(!rejection&&failed?.role==="assistant"&&failed.stopReason!=="error"&&failed.stopReason!=="aborted"){fr.lastRequestAt=Date.now();fr.lastRequestModel=modelKey(ctx)??fr.lastRequestModel??null;}
     let reverted=false;
     if(rejection)reverted=await rollbackLatestTransaction(s,ctx,rejection);
     else if(failed?.role==="assistant"&&failed.stopReason!=="error"&&failed.stopReason!=="aborted")await settleTransaction(s,ctx);
@@ -1440,9 +1499,10 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     s.perf ??= { promptHits: 0, promptMisses: 0, promptBypasses: 0, contextScans: 0, contextMessages: 0, branchEntries: 0 };
     const rec = reclaimableSummary(s);
     s.perf.peakReclaimableChars = Math.max(s.perf.peakReclaimableChars ?? 0, rec.reclaimableChars);
-    const pressure = await contextPressure(ctx);
+    const { pressure, contextWindow } = await contextReading(ctx);
     if (pressure !== null) s.perf.peakContextPercent = Math.max(s.perf.peakContextPercent ?? 0, Number(pressure.toFixed(1)));
-    observeCleanupOpportunity(s, shouldAlertPulse(s, pressure, rec, !!s.coldCachePending).triggered);
+    const economics = cleanupEconomicsOf(ctx, s, rec, { cold: cacheColdNow(ctx, s), pressure });
+    observeCleanupOpportunity(s, shouldAlertPulse(s, pressure, rec, !!s.coldCachePending, economics, contextWindow).triggered);
     refreshStatus(ctx,s);
     await refreshPulse(ctx,s);
   });
@@ -1472,7 +1532,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       let existingText: string | undefined;
       let cleanupHint = false;
       let observation: PulseObservation | undefined;
-      const getObservation = async () => observation ??= await observePulse(ctx, s, { coldCache: !!s.coldCachePending });
+      const getObservation = async () => observation ??= await observePulse(ctx, s, pulseOptions(ctx, s));
       let plan: ReminderPlan | undefined;
       let planComputed = false;
       const getPlan = () => { if (!planComputed) { plan = reminderPlan(ctx, s); planComputed = true; } return plan; };
@@ -1590,6 +1650,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     }
     if(s.editsPaused)return finish(input);
     const edits=timedToolEdits(s,ctx,input,branch,scanned.edits);
+    if(s.layout)rememberContextSource(s.layout,input,edits);
     if (!edits.size){
       if(ctx.model?.api==="antigravity-acp"&&assistantAllowed(s,ctx))s.assistantReplay={status:"no-assistant-overlays",fullVisibleTextBytes:replayBytes(input),nativeLimitBytes:150000,note:"Approximate visible UTF-8 content, not native replay size."};
       return finish(input);
@@ -1682,7 +1743,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     if (currentModel) s.lastModel = currentModel;
     if (s.profile === "off") {refreshStatus(ctx,s);await refreshPulse(ctx,s);return;}
     const effort=effortStatus(s,ctx);
-    const policy = `Freehand is optional; no housekeeping is mandatory. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context(action="inspect"). Use freehand_context(action="drop", ids=["<exact id>"]) only for strict stale IDs, freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") to keep useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
+    const policy = `Context hygiene is the model's job: when a [Freehand context] reminder or an alerted [FH pulse] appears, clean stale tool output in one batch at a natural break, because stale tokens are re-read and billed on every request. Never drop constraints or evidence still needed. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context(action="inspect"). Use freehand_context(action="drop", ids=["<exact id>"]) only for strict stale IDs, freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") to keep useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
     const fr=rt(s);
     if(s.contextAccess&&s.contextAccess!=="tool"){
       // Edits made between prompts (by the model's last turn or the user) apply now;
@@ -1717,7 +1778,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     // Cues own Freehand's guidance paragraph. With the transcript file as the only surface
     // it describes the file instead of freehand_context; cues=off sends no guidance.
     const transcriptAt=fr.localUrl??fr.path??"local://freehand-transcript.json";
-    const filePolicy=`Freehand is optional; no housekeeping is mandatory. The conversation is mirrored in ${transcriptAt}; you may shorten or drop stale tool results there, and edits apply before the next request. Keep what you still need.`;
+    const filePolicy=`Context hygiene is the model's job: when a [Freehand context] reminder or an alerted [FH pulse] appears, shorten or drop stale tool results in the transcript file in one batch at a natural break, because stale tokens are re-read and billed on every request. The conversation is mirrored in ${transcriptAt}; edits apply before the next request. Keep what you still need.`;
     const cue=s.editsPaused?"Freehand context editing is paused. The original messages are used.":toolVisible?policy:filePolicy;
     const guidance=s.cues!=="off"?[cue+effortHint]:effortHint?[effortHint.trim()]:[];
     if(s.promptMode==="descriptive"){

@@ -6,7 +6,9 @@ import { join, isAbsolute, dirname } from "node:path";
 
 import { finite, normalizeUsage, modelKey } from "./common.ts";
 import type { State } from "./common.ts";
-import { eligible, textOf } from "./context.ts";
+import { eligible, isResult, markerFor, replayBytes, textOf } from "./context.ts";
+import { adaptiveCleanupThreshold, assessCleanupEconomics, CLEANUP_MIN_TOKENS, countRecordedRequests, formatTokenCount, paybackPhrase, textTokens } from "./context-economics.ts";
+import type { CleanupEconomics } from "./context-economics.ts";
 
 export function usageFrom(branch: readonly any[]) {
   const total = { calls:0, reportedCalls:0, partialCalls:0, unknownCalls:0, input:0, output:0, cacheRead:0, cacheWrite:0, reportedCostUSD:0 };
@@ -199,38 +201,98 @@ export function treeResources(ctx:any, signal?:AbortSignal, childOffset=0) {
 // V32: inexpensive, cumulative native session snapshot; no journal traversal.
 // A zero native ledger is not proof of free inference. No wire/cache guarantees.
 
-export type ReclaimableSummary = { eligibleCount: number; reclaimableChars: number; top: { id: string; tool: string; chars: number }[] };
+export type ReclaimableSummary = {
+  eligibleCount: number;
+  reclaimableChars: number;
+  // R: tokens that dropping every candidate removes (candidate text minus its marker).
+  reclaimableTokens: number;
+  // T: tokens still after the earliest candidate, excluding candidates. Null when not measured.
+  tailTokens: number | null;
+  top: { id: string; tool: string; chars: number }[];
+};
+// The context hook's message array and visible edits, per layout, so the tail is
+// measured on what the model actually receives. Not stored on State: a WeakMap
+// keyed by the layout object is released with that layout.
+const contextSources = new WeakMap<object, { messages: readonly unknown[]; edits?: Map<string, string> }>();
+export function rememberContextSource(layout: object, messages: readonly unknown[], edits?: Map<string, string>): void {
+  contextSources.set(layout, { messages, edits });
+}
 
-export function reclaimableSummary(s:State,edits?:Map<string,string>):ReclaimableSummary {
-  const rec:ReclaimableSummary={eligibleCount:0,reclaimableChars:0,top:[]};
+// The tail is measured only when the candidates are large enough to matter, or when
+// the caller asks for it. s.active holds only tool results, so the tail walks every
+// active context message after the earliest candidate.
+export function reclaimableSummary(s:State,edits?:Map<string,string>,options:{tail?:boolean}={}):ReclaimableSummary {
+  const rec:ReclaimableSummary={eligibleCount:0,reclaimableChars:0,reclaimableTokens:0,tailTokens:null,top:[]};
   if(s.editsPaused)return rec;
+  const excluded=new Set<number>();
+  let earliest:number|null=null;
   for(const m of eligible(s)) {
     if(edits?edits.has(m.toolCallId):s.editedIds?.has(m.toolCallId))continue;
-    const visible=textOf(m).length;
+    const text=textOf(m);
+    const visible=text.length;
     if(visible<=120)continue;
     rec.eligibleCount++;
     rec.reclaimableChars+=visible;
+    rec.reclaimableTokens+=Math.max(0,textTokens(text)-textTokens(markerFor(m.toolCallId)));
     rec.top.push({id:m.toolCallId,tool:m.toolName,chars:visible});
+    const positions=s.layout?.positions.get(m.toolCallId);
+    if(positions?.length===1){
+      excluded.add(positions[0]!);
+      earliest=earliest===null?positions[0]!:Math.min(earliest,positions[0]!);
+    }
   }
   rec.top=rec.top.sort((a,b)=>b.chars-a.chars).slice(0,4);
+  if(earliest!==null&&(options.tail===true||rec.reclaimableTokens>=CLEANUP_MIN_TOKENS))rec.tailTokens=tailTokensAfter(s,edits,earliest,excluded);
   return rec;
+}
+function tailTokensAfter(s:State,edits:Map<string,string>|undefined,earliest:number,excluded:ReadonlySet<number>):number|null {
+  const source=s.layout?contextSources.get(s.layout):undefined;
+  if(!source)return null;
+  const visible=edits??source.edits;
+  let tokens=0;
+  for(let index=earliest+1;index<source.messages.length;index++){
+    if(excluded.has(index))continue;
+    const message=source.messages[index];
+    if(isResult(message)&&visible?.has(message.toolCallId))tokens+=textTokens(visible.get(message.toolCallId));
+    else tokens+=Math.ceil(replayBytes([message])/4);
+  }
+  return tokens;
+}
+// Economics of the eligible set, or null when nothing is measured. Cold means a
+// model switch or an idle cache, where the rebuild costs nothing.
+export function cleanupEconomicsOf(ctx:any,s:State,rec:ReclaimableSummary,options:{cold:boolean;pressure:number|null}):CleanupEconomics|null {
+  if(rec.eligibleCount===0||rec.reclaimableTokens<=0||rec.tailTokens===null)return null;
+  return assessCleanupEconomics({
+    removedTokens:rec.reclaimableTokens,
+    tailTokens:rec.tailTokens,
+    cost:ctx?.model?.cost,
+    cold:options.cold,
+    requestsSoFar:countRecordedRequests(branchOf(ctx)),
+    pressure:options.pressure,
+    pressureThreshold:s.uiPrefs?.pressureThreshold??60,
+  });
+}
+function branchOf(ctx:any):readonly unknown[]|null {
+  try {return ctx?.sessionManager?.getBranch?.()??null;}catch{return null;}
 }
 
 export type PulseAlert = { triggered: boolean; reason: "pressure" | "cold-cache" | "bloat" | null };
-export function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,coldCache=false):PulseAlert {
+// Pressure and cold-cache alerts keep their rules. The stale-bloat alert is the
+// cleanup economics itself: enough removable tokens, and a cleanup that pays now.
+export function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,coldCache=false,economics:CleanupEconomics|null=null,contextWindow:number|null=null):PulseAlert {
   const threshold=s.uiPrefs?.pressureThreshold??60;
   if(rec.eligibleCount===0||rec.reclaimableChars<2000)return {triggered:false,reason:null};
   if(threshold>0&&pressure!==null&&pressure>=threshold)return {triggered:true,reason:"pressure"};
   if(coldCache&&rec.reclaimableChars>=8000)return {triggered:true,reason:"cold-cache"};
-  if(rec.reclaimableChars>=32000)return {triggered:true,reason:"bloat"};
+  if(economics?.pays&&economics.removedTokens>=adaptiveCleanupThreshold(contextWindow))return {triggered:true,reason:"bloat"};
   return {triggered:false,reason:null};
 }
 export type PulseContext = { tokens?: unknown; percent?: unknown; contextWindow?: unknown };
-export type PulseObservation = { context: PulseContext | null | undefined; pressure: number | null; rec: ReclaimableSummary; alert: PulseAlert; actionable: boolean };
+export type PulseObservation = { context: PulseContext | null | undefined; pressure: number | null; rec: ReclaimableSummary; economics: CleanupEconomics | null; alert: PulseAlert; actionable: boolean };
 // One context read and one reclaimable scan for a whole delivery: the meter,
 // the pulse footer and the adaptive-reminder claim all judge the same state,
 // with the cold-cache flag as it stood when the delivery began.
-export async function observePulse(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>}):Promise<PulseObservation> {
+export async function observePulse(ctx:any,s:State,opts?:{coldCache?:boolean;cacheCold?:boolean;edits?:Map<string,string>}):Promise<PulseObservation> {
   let context:PulseContext|null|undefined;
   try { context=await ctx.getContextUsage(); } catch { /* unavailable */ }
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
@@ -238,11 +300,12 @@ export async function observePulse(ctx:any,s:State,opts?:{coldCache?:boolean;edi
   const pressure=reportedPct!==null?reportedPct:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
   const rec=reclaimableSummary(s,opts?.edits);
   const coldCache=!!opts?.coldCache;
-  const alert=shouldAlertPulse(s,pressure,rec,coldCache);
-  return {context,pressure,rec,alert,actionable:s.cues!=="off"&&alert.triggered};
+  const economics=cleanupEconomicsOf(ctx,s,rec,{cold:coldCache||!!opts?.cacheCold,pressure});
+  const alert=shouldAlertPulse(s,pressure,rec,coldCache,economics,window);
+  return {context,pressure,rec,economics,alert,actionable:s.cues!=="off"&&alert.triggered};
 }
-export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>;observation?:PulseObservation}) {
-  const observation=opts?.observation??await observePulse(ctx,s,{coldCache:opts?.coldCache,edits:opts?.edits});
+export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;cacheCold?:boolean;edits?:Map<string,string>;observation?:PulseObservation}) {
+  const observation=opts?.observation??await observePulse(ctx,s,{coldCache:opts?.coldCache,cacheCold:opts?.cacheCold,edits:opts?.edits});
   const context=observation.context;
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
   const ledger=resourceLedger(ctx);
@@ -256,12 +319,14 @@ export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Ma
   const base=s.meterStyle==="freehand"
     ? `[FH pulse] ${freehandMeterLine(ctx,s,context,{turn:s.observedTurns},"")}.`
     : `[FH pulse] ctx~${tokens??"?"}/${window??"?"} | recorded session cost~${cost} | cache~${share} | load elapsed=${elapsed}s | observed turns=${s.observedTurns}.`;
-  const {pressure,rec,alert}=observation;
+  const {pressure,rec,alert,economics}=observation;
   if(s.cues==="off")return base;
-  if(!alert.triggered)return `${base} Estimates/partial ledger; no action needed.`;
+  if(!alert.triggered)return `${base} Estimates/partial ledger.`;
   const topList=rec.top.map(r=>`${r.id}(${r.tool}:${r.chars})`).join(", ");
   const review=s.contextAccess==="file"?"Review the editable transcript and shorten or drop stale tool results there.":'Review: freehand_context(action="inspect"). If results are stale, use action="drop" with exact ids[]; shorten useful evidence instead.';
-  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:""}. ${review} Keep what you still need. Candidates: [${topList}].`;
+  const reason=alert.reason==="cold-cache"?" (cold cache after model switch)":alert.reason==="pressure"&&pressure!==null?` (pressure ${pressure.toFixed(1)}%)`:"";
+  const economy=economics?` (≈${formatTokenCount(economics.removedTokens)} tokens; ${paybackPhrase(economics)})`:"";
+  return `${base} Reclaimable≈${rec.reclaimableChars} chars across ${rec.eligibleCount} result(s)${reason}${economy}. ${review} Keep what you still need. Candidates: [${topList}].`;
 }
 
 // One neutral, model-facing resource line. Values only: no advice or candidates.

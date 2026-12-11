@@ -9,7 +9,7 @@ export const VERSION = "0.40.1";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
 // Stable command IDs, in order from fewer harness instructions to full OMP.
-export const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","hybrid","freehand-omp","raw","autonomous","balanced","guided","native"] as const;
+export const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","hybrid","freehand-omp","economy","raw","autonomous","headless","lite","worker","balanced","guided","native"] as const;
 export type PresetBase = typeof ACTIVE_PRESET_BASES[number];
 export const PRESET_SPECTRUM = [...ACTIVE_PRESET_BASES,"stock"] as const;
 export const RULE_PRESETS = [...PRESET_SPECTRUM,"off"] as const;
@@ -118,18 +118,22 @@ export function resolveReminderSettings(p:NativePreferences):ResolvedReminderSet
 export const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,meterStyle:"percent" as MeterStyle,editTiming:"immediate" as EditTiming,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode,ttsr:"native" as TtsrMode,intentTracing:"native" as IntentTracingMode,bashOutput:"native" as BashOutputMode,autoPrune:"native" as AutoPruneMode} as const;
 // Common settings for the descriptive-prompt rungs. Changing a rung is not
 // permission escalation: each tool profile can only retain OMP's selection.
-const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate",progressUpdates:"on",contextReminders:"off"} as const;
+const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate",progressUpdates:"on",contextReminders:"adaptive"} as const;
 export const PRESETS = {
   native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
   balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware",progressUpdates:"on",contextReminders:"adaptive"},
   autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,progressUpdates:"off",contextReminders:"off"},
   raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort",progressUpdates:"off",contextReminders:"off"},
   off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
-  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off"},
+  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off",contextReminders:"off"},
   freehand:PURE_FREEHAND,
   "freehand-core":{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both"},
   hybrid:{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both",memoryMode:"native"},
   "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native"},
+  economy:{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native",editTiming:"cache-aware",contextReminders:"adaptive"},
+  headless:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",editTiming:"cache-aware",progressUpdates:"off",contextReminders:"adaptive"},
+  lite:{profile:"hybrid",promptMode:"minimal",skillMode:"off",memoryMode:"lean",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",progressUpdates:"off",contextReminders:"off"},
+  worker:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"lean",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",progressUpdates:"off",contextReminders:"off"},
   guided:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",contextAccess:"tool",cues:"on",progressUpdates:"on",contextReminders:"adaptive"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];

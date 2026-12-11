@@ -568,8 +568,12 @@ test("Presets shows each built-in’s practical and technical paragraphs once, w
     ["Freehand + Basic Tools", "freehand-core"],
     ["Freehand + Core & Memory", "hybrid"],
     ["Freehand + OMP Tools", "freehand-omp"],
+    ["Cost Saver", "economy"],
     ["Raw", "raw"],
     ["Autonomous", "autonomous"],
+    ["Headless / Automation", "headless"],
+    ["Lite / Small Model", "lite"],
+    ["Subagent Worker", "worker"],
     ["Balanced", "balanced"],
     ["Guided OMP", "guided"],
     ["Native", "native"],
@@ -577,7 +581,7 @@ test("Presets shows each built-in’s practical and technical paragraphs once, w
   ];
   assert.ok(text.includes("quick [yours]"));
   for (const [name, base] of builtins) assert.ok(text.includes(`${name} (${base})`), `missing preset row ${name}`);
-  assert.equal((text.match(/\[built-in\]/g) ?? []).length, 11);
+  assert.equal((text.match(/\[built-in\]/g) ?? []).length, 15);
 
   ws.press(KEY.down, KEY.down);
   for (let index = 0; index < builtins.length; index++) {
@@ -644,12 +648,14 @@ test("Presets preview summarizes effective reminder and model-edit policy for a 
   const ws = mountWorkspace({ initialTab: "presets" });
   const expectations = [
     [2, "Unchained", ["Progress updates: Off", "Context reminders: Off", "Model can edit context: Transcript file (transcript scope Full); timing Immediate"]],
-    [3, "Pure Freehand", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Off", "Model can edit context: Transcript file (transcript scope Safe); timing Immediate"]],
+    [3, "Pure Freehand", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Transcript file (transcript scope Safe); timing Immediate"]],
     [4, "Freehand + Basic Tools", ["Model can edit context: Tool + file (transcript scope Safe)", "Hybrid profile memory tools: Lean — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled)"]],
     [5, "Freehand + Core & Memory", ["Model can edit context: Tool + file (transcript scope Safe)", "Hybrid profile memory tools: Native — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled)"]],
-    [9, "Balanced", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file); timing Cache-aware"]],
-    [10, "Guided OMP", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file)"]],
-    [12, "Full OMP", ["Policy: Full OMP (stock) bypass — no progress or context reminders, no model context edits, and Freehand stays out completely."]],
+    [7, "Cost Saver", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool + file (transcript scope Safe); timing Cache-aware"]],
+    [10, "Headless / Automation", ["Progress updates: Off", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file); timing Cache-aware"]],
+    [13, "Balanced", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file); timing Cache-aware"]],
+    [14, "Guided OMP", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file)"]],
+    [16, "Full OMP", ["Policy: Full OMP (stock) bypass — no progress or context reminders, no model context edits, and Freehand stays out completely."]],
   ];
   let cursor = 0;
   for (const [row, name, fragments] of expectations) {
@@ -677,12 +683,16 @@ test("Enter on any built-in or saved preset teleports straight into Config with 
     { label: "Freehand + Basic Tools", steps: 3, expected: { base: "freehand-core", overrides: {} } },
     { label: "Freehand + Core & Memory", steps: 4, expected: { base: "hybrid", overrides: {} } },
     { label: "Freehand + OMP Tools", steps: 5, expected: { base: "freehand-omp", overrides: {} } },
-    { label: "Raw", steps: 6, expected: { base: "raw", overrides: {} } },
-    { label: "Autonomous", steps: 7, expected: { base: "autonomous", overrides: {} } },
-    { label: "Balanced", steps: 8, expected: { base: "balanced", overrides: {} } },
-    { label: "Guided OMP", steps: 9, expected: { base: "guided", overrides: {} } },
-    { label: "Native", steps: 10, expected: { base: "native", overrides: {} } },
-    { label: "Full OMP", steps: 11, expected: "stock" },
+    { label: "Cost Saver", steps: 6, expected: { base: "economy", overrides: {} } },
+    { label: "Raw", steps: 7, expected: { base: "raw", overrides: {} } },
+    { label: "Autonomous", steps: 8, expected: { base: "autonomous", overrides: {} } },
+    { label: "Headless / Automation", steps: 9, expected: { base: "headless", overrides: {} } },
+    { label: "Lite / Small Model", steps: 10, expected: { base: "lite", overrides: {} } },
+    { label: "Subagent Worker", steps: 11, expected: { base: "worker", overrides: {} } },
+    { label: "Balanced", steps: 12, expected: { base: "balanced", overrides: {} } },
+    { label: "Guided OMP", steps: 13, expected: { base: "guided", overrides: {} } },
+    { label: "Native", steps: 14, expected: { base: "native", overrides: {} } },
+    { label: "Full OMP", steps: 15, expected: "stock" },
   ];
   for (const preset of presets) {
     const ws = mountWorkspace({ initialTab: "presets" });

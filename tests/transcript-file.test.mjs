@@ -528,6 +528,50 @@ test("cache-aware edit timing defers large warm-cache breaks and applies on cold
   assert.equal(restored.breakEvenCalls, Infinity);
 });
 
+test("cache-aware decision prices the rebuild with cacheWrite, extends the horizon with requests, and falls back to relative defaults", () => {
+  const row = (id, body) => ({ id, role: "toolResult", group: `g:${id}`, editable: true, tool: "read", text: body });
+  const doc = entries => ({ version: 1, scope: "safe", instructions: "x", entries, hash: "" });
+  const changes = extra => ({ status: "changed", toolEdits: [], omitGroups: [], restoreGroups: [], notes: [], textEdits: [], notesChanged: false, noteDrops: [], ...extra });
+  const warm = { model: "test/model", lastModel: "test/model", lastRequestAt: 1_000, now: 2_000 };
+  const edited = { toolEdits: [{ id: "t1", replacement: "[FH t1; recall]\nshort" }] };
+  // About 10k stale tokens, then a 40k-token tail that a warm rebuild must re-write.
+  const entries = [row("t1", "x".repeat(40_000)), row("e0", "y".repeat(160_000))];
+  const priced = { inputCost: 5, cacheReadCost: 0.5, cacheWriteCost: 6.25 };
+  const tenRequests = cacheEditDecision({ doc: doc(entries), changes: changes(edited), ...warm, ...priced });
+  assert.equal(tenRequests.apply, false, "a payback of about 46 requests does not pay within the ten-request floor");
+  assert.equal(tenRequests.reason, "deferred");
+  assert.equal(tenRequests.priceSource, "model");
+  assert.equal(tenRequests.expectedRemainingRequests, 10);
+  assert.ok(tenRequests.breakEvenCalls > 40 && tenRequests.breakEvenCalls < 50, `breakEven ${tenRequests.breakEvenCalls}`);
+  const longSession = cacheEditDecision({ doc: doc(entries), changes: changes(edited), ...warm, ...priced, requestsSoFar: 500 });
+  assert.equal(longSession.apply, true, "500 requests of horizon repay the rebuild");
+  assert.equal(longSession.reason, "break-even");
+  assert.equal(longSession.expectedRemainingRequests, 500);
+  // No write premium: the rebuild is priced at the input price, which is cheaper than cacheWrite 6.25.
+  const noPremium = cacheEditDecision({ doc: doc(entries), changes: changes(edited), ...warm, inputCost: 5, cacheReadCost: 0.5 });
+  assert.equal(noPremium.priceSource, "model");
+  assert.ok(noPremium.breakEvenCalls < tenRequests.breakEvenCalls);
+  // Unpriced models use the relative defaults; the decision is still made, never shown as dollars.
+  const unpriced = cacheEditDecision({ doc: doc(entries), changes: changes(edited), ...warm });
+  assert.equal(unpriced.priceSource, "default");
+  assert.equal(unpriced.expectedRemainingRequests, 10);
+});
+
+test("cache-aware tail excludes what the same batch removes, and keeps the replacement that is rewritten", () => {
+  const row = (id, body) => ({ id, role: "toolResult", group: `g:${id}`, editable: true, tool: "read", text: body });
+  const doc = entries => ({ version: 1, scope: "safe", instructions: "x", entries, hash: "" });
+  const changes = extra => ({ status: "changed", toolEdits: [], omitGroups: [], restoreGroups: [], notes: [], textEdits: [], notesChanged: false, noteDrops: [], ...extra });
+  const warm = { model: "test/model", lastModel: "test/model", lastRequestAt: 1_000, now: 2_000 };
+  const entries = [row("t1", "x".repeat(40_000)), row("e0", "y".repeat(40_000)), row("e1", "z".repeat(4_000))];
+  const batch = changes({ toolEdits: [{ id: "t1", replacement: "[FH t1; recall]" }, { id: "e0", replacement: "[FH e0; recall]" }] });
+  const decision = cacheEditDecision({ doc: doc(entries), changes: batch, ...warm });
+  // e1 (1000 tokens) plus e0's 4-token replacement; e0's 10k removed tokens are not re-written.
+  assert.equal(decision.tailTokens, 1_004);
+  assert.equal(decision.apply, true);
+  assert.equal(decision.removedTokens, 9_996 + 9_996);
+});
+
+
 
 test("a positional omission cannot delete OMP's notebook after its context rebuild", t => {
   const original = msg('u1', 'user', 'first');

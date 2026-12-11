@@ -166,7 +166,8 @@ test('routing warnings say when Agents limits Models or a Models rule replaces a
 test('all active spectrum entries are immutable names usable as bases, plus Full OMP at the end',()=>{
   assert.equal(PRESET_SPECTRUM[0],'unchained');
   assert.equal(PRESET_SPECTRUM.at(-1),'stock');
-  assert.equal(PRESET_SPECTRUM.length,11);
+  assert.equal(PRESET_SPECTRUM.length,15);
+  assert.deepEqual([...PRESET_SPECTRUM],["unchained","freehand","freehand-core","hybrid","freehand-omp","economy","raw","autonomous","headless","lite","worker","balanced","guided","native","stock"]);
   assert.equal(new Set(PRESET_SPECTRUM).size,PRESET_SPECTRUM.length);
   for(const base of ACTIVE_PRESET_BASES){
     assert.ok(PRESETS[base]);
