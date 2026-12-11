@@ -48,6 +48,7 @@ export type TranscriptBuildCache = {
   compact: string[];
   pretty: string[];
   states: Hash[];
+  hash?: string;
 };
 export type TranscriptBuildOptions = { cache?: TranscriptBuildCache; incremental?: boolean };
 
@@ -992,7 +993,7 @@ function planTranscriptText(text: string, lastDoc: TranscriptDoc, scope: Transcr
     if (entry.text === before.text) continue;
     if (before.role === "toolResult") {
       if (before.editable !== true) return rejected(`Tool result ${entry.id} is not editable.`);
-      const replacement = toolReplacement(entry.id, entry.text, before.text);
+      const replacement = toolReplacement(entry.id, entry.text, before.text ?? "");
       if (typeof replacement !== "string") { ignored.push(replacement.reason); continue; }
       if (replacement !== before.text && !seenToolEdits.has(entry.id)) { seenToolEdits.add(entry.id); toolEdits.push({ id: entry.id, replacement }); }
       continue;

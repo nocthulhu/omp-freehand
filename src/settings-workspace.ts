@@ -63,6 +63,7 @@ export type WorkspaceAction =
   | { kind: "edit-target"; target: ConfigTarget; result: ConfigEditorResult; before?: TargetConfig; defaults?: PresetDraft }
   | { kind: "preset-action"; name: string; action: "rename" | "delete" }
   | { kind: "reset-all-targets" }
+  | { kind: "reset-rules"; rule: "agents" | "models" }
   | { kind: "session-preset"; name: string }
   | { kind: "freehand-command"; command: FreehandSessionCommand }
   | { kind: "advanced" }
@@ -120,6 +121,7 @@ type SwRowKind =
   | { type: "preset-invalid" }
   | { type: "preset-keep-current" }
   | { type: "advanced-explain" }
+  | { type: "advanced-diagnostics" }
   | { type: "advanced-session-preset"; name: string }
   | { type: "advanced-reset-rules"; rule: "agents" | "models" }
   | { type: "advanced-session-command"; command: FreehandSessionCommand }

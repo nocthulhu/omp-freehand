@@ -68,7 +68,7 @@ function assignedRoles(ctx:ExtensionContext,rules:readonly ModelRule[]):string[]
     const role=pattern.slice(1);
     if(matches.includes(role))continue;
     const model=models.resolve(pattern);
-    if(model?.provider===current.provider&&model.id===current.id)matches.push(role);
+    if(model&&model.provider===current.provider&&model.id===current.id)matches.push(role);
   }
   return matches;
 }

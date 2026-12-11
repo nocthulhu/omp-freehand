@@ -1,6 +1,6 @@
 import {uiAvailable} from "./compat.ts";
 import {VERSION,SETTINGS_SCHEMA,validateNativePreferences,nativeTextError,inactiveSettings,SETTING_PARAMETERS,PRESET_SPECTRUM,effectiveSettingValue,getTargetConfig,validConfigTarget,configuredTargetIds,withTargetConfig,targetShadowingNotes,describeTargetPreset,targetDefaultDraft,classifyModelInventory,PRESET_OVERRIDE_KEYS,parseCustomPresets,formatCustomPresets,customPresetNameError,presetReferences,renamedPresetReferences,presetBaseValue,resolveReminderSettings} from "./settings.ts";
-import type {NativePreferences,NativeSettingKey,NativeSettingValue,RulePreset,CustomPresetDefinition,PresetBase,ConfigTarget,TargetConfig,PresetTarget,RoutingInventory} from "./settings.ts";
+import type {NativePreferences,NativeSettingKey,NativeSettingValue,RulePreset,CustomPresetDefinition,ConfigTarget,TargetConfig,PresetTarget,RoutingInventory} from "./settings.ts";
 import {SETTING_DOCS} from "./setting-docs.ts";
 import {openConfigEditor} from "./config-editor.ts";
 import {reminderPolicyText} from "./guidance.ts";
@@ -293,10 +293,9 @@ export async function controlCenter(ctx:any,run:(cmd:string)=>Promise<unknown>,s
 // ---- Preset manager: create, change, rename, duplicate and delete saved custom presets.
 // Built-in presets stay read-only; "make an editable copy" starts a custom preset from one.
 // Nothing is written here: the caller confirms the review and saves the returned steps in order.
-export type PresetManagerResult=
-  {kind:"save";title:string;review:string;steps:NativeSettingChange[];confirmed?:boolean;removedPreset?:string}|
-  {kind:"session";name:string};
-export type PresetDraft={base:PresetBase;overrides:NativePreferences};
+type PresetSaveResult={kind:"save";title:string;review:string;steps:NativeSettingChange[];confirmed?:boolean;removedPreset?:string};
+export type PresetManagerResult=PresetSaveResult|{kind:"session";name:string};
+export type PresetDraft={base:RulePreset;overrides:NativePreferences};
 export const PRESET_SECTIONS=SETTING_SECTIONS.filter(section=>section!==ALL_SETTING_SECTION)
   .map(section=>({...section,keys:section.keys.filter(key=>PRESET_OVERRIDE_KEYS.includes(key))}))
   .filter(section=>section.keys.length>0);
@@ -327,7 +326,7 @@ export function targetEditorPresets(prefs:NativePreferences,allowStock:boolean):
   ];
 }
 const BASE_SENTINEL="base";
-const baseLabel=(base:PresetBase,key:NativeSettingKey)=>`same as ${base} (${presetValueLabel(key,presetBaseValue(base,key))})`;
+const baseLabel=(base:RulePreset,key:NativeSettingKey)=>`same as ${base} (${presetValueLabel(key,presetBaseValue(base,key))})`;
 const changeCount=(overrides:NativePreferences,keys:readonly NativeSettingKey[]=PRESET_OVERRIDE_KEYS)=>keys.filter(key=>overrides[key]!==undefined).length;
 const plural=(n:number,word:string)=>`${n} ${word}${n===1?"":"s"}`;
 async function askPresetName(ctx:any,title:string,suggestion:string,taken:Iterable<string>):Promise<string|undefined>{
@@ -391,7 +390,7 @@ function targetFieldValue(key:NativeSettingKey,raw:unknown):NativeSettingValue|u
     return Number.isInteger(n)&&n>=field.min&&n<=field.max?n:null;
   }
   if(field.type==="boolean")return raw===true||raw==="true"?true:raw===false||raw==="false"?false:null;
-  return typeof raw==="string"&&raw!=="inherit"&&(field.values as readonly string[]).includes(raw)?raw:null;
+  return typeof raw==="string"&&"values" in field&&raw!=="inherit"&&(field.values as readonly string[]).includes(raw)?raw:null;
 }
 // One section of a target's features: a form when the host offers one, otherwise a picker per field.
 async function editTargetSection(ctx:any,heading:string,draft:PresetDraft,section:SettingSection):Promise<NativePreferences|undefined>{
@@ -454,7 +453,7 @@ async function editTargetFeatures(ctx:any,heading:string,start:PresetDraft):Prom
   }
   return undefined;
 }
-function presetSave(title:string,lines:string[],steps:NativeSettingChange[]):PresetManagerResult{
+function presetSave(title:string,lines:string[],steps:NativeSettingChange[]):PresetSaveResult{
   return {kind:"save",title,review:lines.join("\n"),steps};
 }
 function withEntry(presets:ReadonlyMap<string,CustomPresetDefinition>,after:string|undefined,name:string,definition:CustomPresetDefinition):Map<string,CustomPresetDefinition>{
@@ -702,7 +701,7 @@ async function builtinPresetActions(ctx:any,base:RulePreset):Promise<PresetManag
   const doc=SETTING_DOCS.preset.choices[base];
   const picked=await choose(ctx,`Freehand · Built-in preset ${doc.name} (${base}, read-only)`,["Inspect — practical and technical detail","Try for this session"]);
   if(picked==="Try for this session")return {kind:"session",name:base};
-  if(picked)notifyUI(ctx,`${doc.name} (${base})\n\n${doc.practical??doc.description}\n\n${doc.detail}\n\n${base==="stock"?"Reminders: none in Full OMP.":`Reminders: ${reminderPolicyText(resolveReminderSettings({preset:base}))}`}`,"info");
+  if(picked){const practical="practical" in doc?doc.practical:undefined;notifyUI(ctx,`${doc.name} (${base})\n\n${practical??doc.description}\n\n${doc.detail}\n\n${base==="stock"?"Reminders: none in Full OMP.":`Reminders: ${reminderPolicyText(resolveReminderSettings({preset:base}))}`}`,"info");}
   return undefined;
 }
 /** Entry point for Settings › Presets and /freehand presets (RPC fallback). */
