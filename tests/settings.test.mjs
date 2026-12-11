@@ -129,7 +129,8 @@ test('freehand-omp, headless, lite and worker resolve to their stated settings a
   assert.equal(lite.reminders,'native');
   assert.equal(lite.ttsr,'native');
   assert.equal(resolveReminderSettings({preset:'lite'}).progressUpdates,'off');
-  assert.equal(resolveReminderSettings({preset:'lite'}).contextReminders,'off');
+  assert.equal(resolveReminderSettings({preset:'lite'}).contextReminders,'periodic');
+  assert.equal(resolveReminderSettings({preset:'lite'}).contextReminderInterval,8);
   const worker=resolved('worker');
   assert.equal(worker.profile,'context');
   assert.equal(worker.promptMode,'minimal');
@@ -186,7 +187,8 @@ test('reminder settings follow the preset matrix, explicit overrides, bounds and
   for(const preset of ['freehand','freehand-core','freehand-omp','balanced','guided'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'on',preset);
   for(const preset of ['unchained','raw','autonomous','headless','lite','worker','native','off','stock'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'off',preset);
   for(const preset of ['freehand','freehand-core','freehand-omp','headless','balanced','guided'])assert.equal(resolveReminderSettings({preset}).contextReminders,'adaptive',preset);
-  for(const preset of ['unchained','raw','autonomous','lite','worker','native','off','stock','inherit'])assert.equal(resolveReminderSettings({preset}).contextReminders,'off',preset);
+  for(const preset of ['autonomous','lite'])assert.equal(resolveReminderSettings({preset}).contextReminders,'periodic',preset);
+  for(const preset of ['unchained','raw','worker','native','off','stock','inherit'])assert.equal(resolveReminderSettings({preset}).contextReminders,'off',preset);
   assert.equal(PRESETS.freehand.progressUpdates,'on');
   assert.equal(PRESETS.unchained.progressUpdates,'off');
   assert.equal(PRESETS.guided.contextReminders,'adaptive');
@@ -195,7 +197,8 @@ test('reminder settings follow the preset matrix, explicit overrides, bounds and
   assert.equal(PRESETS['freehand-omp'].contextReminders,'adaptive');
   assert.equal(PRESETS.headless.contextReminders,'adaptive');
   assert.equal(PRESETS.unchained.contextReminders,'off');
-  assert.equal(PRESETS.lite.contextReminders,'off');
+  assert.equal(PRESETS.lite.contextReminders,'periodic');
+  assert.equal(PRESETS.autonomous.contextReminders,'periodic');
   assert.equal(PRESETS.worker.contextReminders,'off');
   assert.equal(presetBaseValue('guided','progressUpdates'),'on');
   assert.equal(presetBaseValue('guided','contextReminders'),'adaptive');
@@ -218,6 +221,46 @@ test('reminder settings follow the preset matrix, explicit overrides, bounds and
   assert.deepEqual(inactiveSettings({progressUpdates:'on',progressSilentTurns:9}),[]);
   assert.deepEqual(inactiveSettings({contextReminders:'adaptive',contextReminderInterval:9}).map(x=>x.key),['contextReminderInterval']);
   assert.deepEqual(inactiveSettings({contextReminders:'periodic',contextReminderInterval:9}),[]);
+});
+
+test('built-in presets pin the reminder, telemetry, edit-timing and progress matrix',()=>{
+  // [preset, telemetry, editTiming, progressUpdates, contextReminders, contextReminderInterval]
+  const matrix=[
+    ['unchained','meter','immediate','off','off',16],
+    ['freehand','meter','immediate','on','adaptive',16],
+    ['freehand-core','meter','immediate','on','adaptive',16],
+    ['freehand-omp','meter','cache-aware','on','adaptive',16],
+    ['raw','auto','immediate','off','off',16],
+    ['autonomous','adaptive','cache-aware','off','periodic',16],
+    ['headless','manual','cache-aware','off','adaptive',16],
+    ['lite','manual','immediate','off','periodic',8],
+    ['worker','manual','immediate','off','off',16],
+    ['balanced','auto','cache-aware','on','adaptive',16],
+    ['guided','adaptive','immediate','on','adaptive',16],
+    ['native','ui','immediate','off','off',16],
+    ['stock','manual','immediate','off','off',16],
+    ['off','manual','immediate','off','off',16],
+  ];
+  for(const [preset,telemetry,editTiming,progressUpdates,contextReminders,contextReminderInterval] of matrix){
+    assert.equal(effectiveSettingValue({preset},'telemetry'),telemetry,preset);
+    assert.equal(effectiveSettingValue({preset},'editTiming'),editTiming,preset);
+    const reminders=resolveReminderSettings({preset});
+    assert.equal(reminders.progressUpdates,progressUpdates,preset);
+    assert.equal(reminders.contextReminders,contextReminders,preset);
+    assert.equal(reminders.contextReminderInterval,contextReminderInterval,preset);
+  }
+  assert.deepEqual([...new Set(matrix.map(row=>row[1]))].sort(),['adaptive','auto','manual','meter','ui']);
+  assert.deepEqual([...new Set(matrix.map(row=>row[4]))].sort(),['adaptive','off','periodic']);
+  assert.deepEqual([...new Set(matrix.map(row=>row[2]))].sort(),['cache-aware','immediate']);
+});
+
+test('no two built-in presets resolve to identical effective settings',()=>{
+  const seen=new Map();
+  for(const preset of [...PRESET_SPECTRUM,'off']){
+    const fingerprint=Object.keys(SETTINGS_SCHEMA).filter(key=>key!=='preset').map(key=>`${key}=${effectiveSettingValue({preset},key)}`).join('|');
+    assert.ok(!seen.has(fingerprint),`${preset} resolves identically to ${seen.get(fingerprint)}`);
+    seen.set(fingerprint,preset);
+  }
 });
 
 test('reminder settings parse in custom presets and inherit through routed and exact targets',()=>{

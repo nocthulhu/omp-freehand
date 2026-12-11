@@ -102,7 +102,7 @@ test('paused edits are reported, get the pause check, and do not also get the ca
   const text=explainConfiguration({
     target:{preset:'native',source:'global'},
     preferences:{preset:'native',contextEditing:'paused',contextAccess:'both',editTiming:'cache-aware'},
-    active:{profile:'context',promptMode:'normal',contextAccess:'both',compactionMode:'native',telemetry:'manual',editTiming:'cache-aware',editsPaused:true,promptRouting:'per-turn replacement (promptMode=normal)'},
+    active:{profile:'context',promptMode:'normal',contextAccess:'both',compactionMode:'native',telemetry:'ui',editTiming:'cache-aware',editsPaused:true,promptRouting:'per-turn replacement (promptMode=normal)'},
   });
   assert.match(text,/^- Context edits: Paused\./m);
   assert.equal(text.split('\n').filter(line=>line.startsWith('- Check')).length,1);
@@ -114,7 +114,7 @@ test('paused in this session while saved contextEditing is not paused says so', 
   const text=explainConfiguration({
     target:{preset:'native',source:'global'},
     preferences:{preset:'native'},
-    active:{...nativeContext,editsPaused:true},
+    active:{...nativeContext,telemetry:'ui',editsPaused:true},
   });
   assert.match(text,/Paused in this session; saved contextEditing is not paused\./);
   assert.equal(text.split('\n').filter(line=>line.startsWith('- Check')).length,1);
