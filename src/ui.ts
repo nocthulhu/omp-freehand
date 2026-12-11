@@ -5,7 +5,7 @@ import {SETTING_DOCS} from "./setting-docs.ts";
 import {openConfigEditor} from "./config-editor.ts";
 import {reminderPolicyText} from "./guidance.ts";
 import type {ConfigEditorField,ConfigEditorPreset,ConfigEditorResult} from "./config-editor.ts";
-export const UI_KEY="omp-freehand";
+const UI_KEY="omp-freehand";
 export function modelIdentity(ctx:any):string|null{const provider=ctx?.model?.provider,id=ctx?.model?.id;return typeof provider==="string"&&provider&&typeof id==="string"&&id?`${provider}/${id}`:null;}
 export const safeText=(v:unknown,max=320)=>String(v??"").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,"").slice(0,max);
 export function notifyUI(ctx:any,message:string,level:"info"|"warning"|"error"="info"):void {
@@ -65,7 +65,7 @@ type NativeSettingDisplayMap={
           :{readonly choices?:never}
   );
 };
-export const NATIVE_SETTING_DISPLAY=SETTING_DOCS satisfies NativeSettingDisplayMap;
+const NATIVE_SETTING_DISPLAY=SETTING_DOCS satisfies NativeSettingDisplayMap;
 function nativeChoiceLabel(key:NativeSettingKey,value:NativeSettingValue,withDescription=true):string{
   const choice=(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).choices?.[String(value)];
   if(!choice)return typeof value==="boolean"?(value?"On":"Off"):String(value)||"(empty)";
@@ -343,7 +343,7 @@ async function askPresetName(ctx:any,title:string,suggestion:string,taken:Iterab
   }
   return undefined;
 }
-export function uniqueName(stem:string,taken:Iterable<string>):string{
+function uniqueName(stem:string,taken:Iterable<string>):string{
   const names=new Set(taken);
   const clean=stem.replace(/[^a-z0-9_-]/g,"-").slice(0,58)||"preset";
   if(!names.has(clean)&&!customPresetNameError(clean))return clean;
@@ -457,7 +457,7 @@ async function editTargetFeatures(ctx:any,heading:string,start:PresetDraft):Prom
 function presetSave(title:string,lines:string[],steps:NativeSettingChange[]):PresetManagerResult{
   return {kind:"save",title,review:lines.join("\n"),steps};
 }
-export function withEntry(presets:ReadonlyMap<string,CustomPresetDefinition>,after:string|undefined,name:string,definition:CustomPresetDefinition):Map<string,CustomPresetDefinition>{
+function withEntry(presets:ReadonlyMap<string,CustomPresetDefinition>,after:string|undefined,name:string,definition:CustomPresetDefinition):Map<string,CustomPresetDefinition>{
   const out=new Map<string,CustomPresetDefinition>();
   if(after===undefined)for(const [key,value] of presets)out.set(key,value);
   for(const [key,value] of presets){if(after===undefined)break;out.set(key,value);if(key===after)out.set(name,definition);}
@@ -490,7 +490,7 @@ function buildPresetDelete(prefs:NativePreferences,presets:ReadonlyMap<string,Cu
   const result=presetSave(`Delete preset ${name}`,[`Delete preset ${name} (based on ${definition.base}, ${plural(changeCount(definition.overrides),"change")}).`],[{key:"customPresets",value:formatCustomPresets(new Map([...presets].filter(([key])=>key!==name)))}]);
   return {...result,removedPreset:name};
 }
-export function buildSnapshotSave(prefs:NativePreferences,draft:PresetDraft,name:string,label:string,confirmed?:boolean):PresetManagerResult|{error:string}{
+function buildSnapshotSave(prefs:NativePreferences,draft:PresetDraft,name:string,label:string,confirmed?:boolean):PresetManagerResult|{error:string}{
   const presets=parseCustomPresets(prefs.customPresets??"");
   if("error" in presets)return presets;
   const err=customPresetNameError(name,[...presets.keys()]);

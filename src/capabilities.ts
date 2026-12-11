@@ -8,7 +8,7 @@ import { effortChoices, finite, breakdown } from "./common.ts";
 import { eligible } from "./context.ts";
 
 // One compact entry point; exact action names and authorization unchanged.
-export const HELP_TOPICS:Record<string,Record<string,string>> = {
+const HELP_TOPICS:Record<string,Record<string,string>> = {
   context:{inspect:"List active result IDs (offset pages 25).",groups:"Group active editable results by user turn or tool-call batch; query=turn|batch, optional id selects exact group; offset pages.",history:"Search recorded user/assistant/tool text on current branch (literal query, offset). For other sessions use native history:// where permitted.",archive:"Find inactive recorded text results (optional literal query, offset).",cache:"Inspect cache position of id or ids; historical cache share, not a prediction.",output:"Find native spill references for exact result id; use native read for raw data.",recall:"Read recorded original for exact id; query searches literal matching lines, offset pages.",shorten:"Replace exact active text result with shorter summary; id and summary required.",drop:"Hide old exact active text results by single id or batch ids (1–100 exact eligible tool-result IDs). A batch applies every applicable id in one reversible entry and reports skipped ids by reason (already edited, not eligible, too small, would not reduce); it fails only when none apply. Original retained.",restore:"Clear saved overlay for id or 1–100 exact ids.",reset:"Clear all saved overlays on current branch."},
   resources:{pulse:"Compact host context, recorded session cost/cache, elapsed time and reclaimable hotspot hints when pressure, cold-cache model switch, or a stale-output cleanup that pays back trips; unknown is not zero.",meter:"Detailed usage, native ledger and separate linked journal tree; offset pages child records. Never add these views.",breakdown:"Native host context categories.",effort:"Inspect effort grant; optional level changes only within user-authorized model ceiling.",models:"Authenticated model catalog; query, offset, or query=@role."},
   capabilities:{skills:"Search verified skill catalog (query, offset); read skill natively before use.",tools:"Inspect user-granted tools; id or ids activates only exact authorized native names.",prompt:"Show prompt preparation report.",help:"List topics or query a topic/action for details."},
@@ -27,7 +27,7 @@ export function operationHelp(queryRaw:unknown) {
 
 // Discover the existing native usage command rather than spawning a second
 // quota poller. No command, network access or credential lookup occurs here.
-export const quotaDiscovery = {
+const quotaDiscovery = {
   command: "omp usage --json --redact",
   providerExample: "omp usage --json --redact --provider anthropic",
   note: "Optional when quota affects a task. Use native usage reports only if permitted; inspect relevant provider windows and reset times, not account identifiers. Missing quota is unknown, not unlimited. Avoid repeated polling, raw credential access and reset/redeem operations. Native routing, user budgets and permissions still apply."

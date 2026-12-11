@@ -63,7 +63,7 @@ export function resourceLedger(ctx:any) {
 // On-demand alternative ledger: count call records, NEVER copied task aggregates.
 // Only link task child journals whose persisted parentToolCallId belongs to a
 // task call in the root or an already linked child. No global session scan.
-export const TREE_FILE_LIMIT=128, TREE_FILE_BYTES=8*1024*1024, TREE_TOTAL_BYTES=32*1024*1024;
+const TREE_FILE_LIMIT=128, TREE_FILE_BYTES=8*1024*1024, TREE_TOTAL_BYTES=32*1024*1024;
 export function treeResources(ctx:any, signal?:AbortSignal, childOffset=0) {
   const unavailable=(reason:string)=>({status:"unavailable",coverage:"unknown",reason,note:"Separate call-record view; do not add to resources or usage."});
   try {

@@ -48,7 +48,7 @@ export function searchRecordedText(full:string, queryRaw:string, offset:number) 
 export function textOnly(m: Result): boolean {
   return m.content.length > 0 && m.content.every(b => !!b && (b as {type?:string}).type === "text");
 }
-export function applyRecordedEdit(edits:Map<string,string>,e:any){
+function applyRecordedEdit(edits:Map<string,string>,e:any){
   if(e.type!=="custom")return;
   // A transaction envelope contributes its forward (commit) or inverse (rollback) records.
   const parts=transcriptTransactionParts(e);
@@ -78,7 +78,7 @@ export const markerFor = (id:string) => `[FH ${id}; recall]`;
 // All API names are eligible to opt in; unknown provider-owned payloads fail closed.
 export const ASSISTANT_ID = /^assistant:[A-Za-z0-9_-]{1,128}:[a-f0-9]{64}$/;
 export const assistantIdentity = (ctx:any):string|null => modelKey(ctx)&&typeof ctx.model?.api==="string"&&ctx.model.api.trim()?JSON.stringify([modelKey(ctx),ctx.model.api]):null;
-export const plainAssistantText = (b:any):boolean => !!b&&b.type==="text"&&typeof b.text==="string"&&!!b.text.trim()&&b.text.length<=262144&&Reflect.ownKeys(b).every(k=>k==="type"||k==="text"||b[k]===undefined);
+const plainAssistantText = (b:any):boolean => !!b&&b.type==="text"&&typeof b.text==="string"&&!!b.text.trim()&&b.text.length<=262144&&Reflect.ownKeys(b).every(k=>k==="type"||k==="text"||b[k]===undefined);
 export function assistantBlocks(m:any):{fingerprint:string;text:string;blockIndex:number}[] {
   if(!m||m.role!=="assistant"||!(m.stopReason==="stop"||m.stopReason==="toolUse")||
     typeof m.api!=="string"||!m.api.trim()||typeof m.provider!=="string"||typeof m.model!=="string"||!Number.isFinite(m.timestamp)||
@@ -101,17 +101,17 @@ export function assistantBlocks(m:any):{fingerprint:string;text:string;blockInde
 }
 // Compare structured JSON without depending on insertion order. Do not strip
 // tool argument values, signatures or any target text from the match.
-export function canonicalAssistantJSON(value:any):string {
+function canonicalAssistantJSON(value:any):string {
   return JSON.stringify(value, (_key,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 }
-export function assistantMessageIdentity(m:any):string|null {
+function assistantMessageIdentity(m:any):string|null {
   return m?.role==="assistant"&&typeof m.api==="string"&&typeof m.provider==="string"&&typeof m.model==="string"&&Number.isFinite(m.timestamp)?JSON.stringify([m.api,m.provider,m.model,m.timestamp]):null;
 }
 // Secondary identity only: both recorded and live targets must independently
 // pass assistantBlocks. Bind exact target text/index, complete block type layout,
 // stop reason and complete tool calls. Other text/reasoning/checkpoint metadata
 // can be normalized by OMP; never copy those fields from the recorded message.
-export function assistantBlockMatch(m:any,row:{text:string;blockIndex:number}):string|null {
+function assistantBlockMatch(m:any,row:{text:string;blockIndex:number}):string|null {
   const identity=assistantMessageIdentity(m);if(!identity)return null;
   try{return digest(canonicalAssistantJSON([identity,m.stopReason,m.content.map((b:any)=>b.type),m.content.filter((b:any)=>b.type==="toolCall"),row.blockIndex,row.text]));}catch{return null;}
 }
@@ -119,7 +119,7 @@ export function assistantBlockMatch(m:any,row:{text:string;blockIndex:number}):s
 // blocks are omitted. Compare the entire remaining ordered visible layout,
 // including every text block and complete tool call. No fuzzy text matching,
 // no synthesis of missing blocks, no copying metadata from journal to request.
-export function assistantVisibleLayout(m:any):string|null {
+function assistantVisibleLayout(m:any):string|null {
   if(!Array.isArray(m?.content))return null;
   try{return canonicalAssistantJSON([m.stopReason,m.content.filter((b:any)=>b?.type!=="thinking"&&b?.type!=="redactedThinking").map((b:any)=>b?.type==="text"?{type:"text",text:b.text}:b)]);}catch{return null;}
 }

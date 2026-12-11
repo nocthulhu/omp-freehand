@@ -15,7 +15,7 @@
 // Horizon. Copernican median: the remaining requests are about as many as the
 // requests already made, but never fewer than ten.
 
-export type CachePriceSource = "model" | "default";
+type CachePriceSource = "model" | "default";
 export type CachePrices = {
   input: number;
   cacheRead: number;
@@ -24,10 +24,10 @@ export type CachePrices = {
   // cacheRead / input: what a cached token costs relative to a fresh one.
   ratio: number;
 };
-export type CostLike = { input?: unknown; cacheRead?: unknown; cacheWrite?: unknown } | null | undefined;
+type CostLike = { input?: unknown; cacheRead?: unknown; cacheWrite?: unknown } | null | undefined;
 
 export const CACHE_WARM_MS = 5 * 60 * 1000;
-export const CACHE_TAIL_TOKENS = 8192;
+const CACHE_TAIL_TOKENS = 8192;
 // Smallest stale-token count that is worth an interruption, before the window share applies.
 export const CLEANUP_MIN_TOKENS = 8000;
 const MIN_HORIZON_REQUESTS = 10;

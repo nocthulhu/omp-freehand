@@ -18,13 +18,13 @@ export type RulePreset = typeof RULE_PRESETS[number];
 // base and overrides are applied; settings that store a full definition (the
 // global preset's sibling fields, custom presets, model/role configs) carry
 // the overrides explicitly.
-export const LEGACY_PRESET_MIGRATIONS = {
+const LEGACY_PRESET_MIGRATIONS = {
   hybrid:{base:"freehand-core",overrides:{memoryMode:"native"}},
   economy:{base:"freehand-omp",overrides:{}},
 } as const;
-export type LegacyPreset = keyof typeof LEGACY_PRESET_MIGRATIONS;
+type LegacyPreset = keyof typeof LEGACY_PRESET_MIGRATIONS;
 export const isLegacyPreset=(v:string):v is LegacyPreset=>Object.prototype.hasOwnProperty.call(LEGACY_PRESET_MIGRATIONS,v);
-export function migratedPresetName(name:string):string {
+function migratedPresetName(name:string):string {
   return isLegacyPreset(name)?LEGACY_PRESET_MIGRATIONS[name].base:name;
 }
 function presetBundle(name:unknown):Record<string,unknown>|null {
@@ -227,12 +227,12 @@ export function customPresetNameError(name:string,existing:Iterable<string>=[]):
   return null;
 }
 // A config document is one custom preset's body without its name: base+setting:value.
-export function parseConfigSpec(text:unknown):CustomPresetDefinition|undefined {
+function parseConfigSpec(text:unknown):CustomPresetDefinition|undefined {
   if(typeof text!=="string"||!text||text.includes(";"))return undefined;
   const parsed=parseCustomPresets(`config=${text}`);
   return "error" in parsed?undefined:parsed.get("config");
 }
-export function formatConfigSpec(definition:CustomPresetDefinition):string {
+function formatConfigSpec(definition:CustomPresetDefinition):string {
   return formatCustomPresets(new Map([["config",definition]])).slice("config=".length);
 }
 // The starting draft for a new exact config: the global preset when it is an active built-in,

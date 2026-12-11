@@ -9,7 +9,7 @@ import { BATCH_ENTRY, ENTRY } from "./common.ts";
 import type { TranscriptJournalEntry } from "./transcript.ts";
 
 export const TRANSCRIPT_TRANSACTION_ENTRY = "local.omp-freehand.transcript-transaction.v1";
-export const TRANSCRIPT_TRANSACTION_VERSION = 1;
+const TRANSCRIPT_TRANSACTION_VERSION = 1;
 
 // Equal to transcript.ts TRANSCRIPT_ENTRY. Kept as a literal because transcript.ts
 // imports context.ts, which imports this module; a runtime import would form a cycle.

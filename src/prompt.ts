@@ -90,7 +90,7 @@ export function prepareSelectedTactics(base:string[], mode:PromptMode):{blocks:s
 // Optional, deliberately selective prompt simplification. Only the exact native
 // General section of the host prompt is replaced; never replace whole system blocks.
 // Keep tool I/O, permissions, verification, delegation gates, and project rules.
-export function prepareTactics(base:string[], mode:PromptMode):{blocks:string[];report:TacticsReport} {
+function prepareTactics(base:string[], mode:PromptMode):{blocks:string[];report:TacticsReport} {
   const unchanged=(status:string)=>({blocks:base,report:{mode,status,sections:[],savedChars:0}});
   if(mode==="normal") return unchanged("native");
   const parts=base.map(b=>b.split(/(\r?\n)/));
@@ -130,7 +130,7 @@ export function prepareTactics(base:string[], mode:PromptMode):{blocks:string[];
 // native runtime metadata, custom instructions, approval and project blocks stay.
 // Only recognized stock tactics in a uniquely anchored native policy block are
 // replaced. Unknown lines are kept. Never rewrite rules embedded in XML/footer.
-export function prepareFreehandCore(base:string[], mode:"freehand"|"raw"="freehand"):{blocks:string[];report:TacticsReport} {
+function prepareFreehandCore(base:string[], mode:"freehand"|"raw"="freehand"):{blocks:string[];report:TacticsReport} {
   const unchanged=(status:string)=>({blocks:base,report:{mode,status,sections:[],savedChars:0}});
   const minimal=prepareTactics(base,"minimal");
   if(minimal.report.status!=="prepared") return unchanged(minimal.report.status);
@@ -289,7 +289,7 @@ export function prepareFreehandCore(base:string[], mode:"freehand"|"raw"="freeha
 // The native project-prompt footer is separate from project content. Match the
 // entire stock main-agent footer, immediately after the unique project wrapper.
 // Never search/replace inside project rules or arbitrary extension instructions.
-export function prepareFreehand(base:string[], mode:"freehand"|"raw"="freehand"):{blocks:string[];report:TacticsReport} {
+function prepareFreehand(base:string[], mode:"freehand"|"raw"="freehand"):{blocks:string[];report:TacticsReport} {
   const result=prepareFreehandCore(base,mode);
   const d=result.report.diagnostics;
   if(result.report.status!=="prepared"||!d)return result;

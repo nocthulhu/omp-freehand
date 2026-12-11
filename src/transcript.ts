@@ -449,9 +449,6 @@ function docHash(doc: Pick<TranscriptDoc, "version" | "scope" | "instructions" |
   return digest(JSON.stringify({ version: doc.version, scope: doc.scope, instructions: doc.instructions, entries: doc.entries }));
 }
 
-export function transcriptHash(doc: Pick<TranscriptDoc, "version" | "scope" | "instructions" | "entries">): string {
-  return docHash(doc);
-}
 
 function docPrefix(scope: TranscriptScope, instructions: string): string {
   return `{"version":1,"scope":${JSON.stringify(scope)},"instructions":${JSON.stringify(instructions)},"entries":[`;

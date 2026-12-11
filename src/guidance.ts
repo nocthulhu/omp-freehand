@@ -6,7 +6,7 @@ import type {DocumentedSetting, SettingDoc} from "./setting-docs.ts";
 // /freehand explain: why a session is stock, or which preset is active, what it
 // effectively runs, and where that differs from the preset it resolved to. Pure:
 // it reads its input and never writes settings or calls a model.
-export type GuidanceInput = {
+type GuidanceInput = {
   target: PresetTarget;
   preferences: NativePreferences;
   active?: {profile:string;promptMode:string;contextAccess:string;compactionMode:string;telemetry:string;editTiming:string;editsPaused:boolean;promptRouting:string};
