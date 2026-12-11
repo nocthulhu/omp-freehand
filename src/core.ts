@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { lstatSync, unlinkSync, rmSync } from "node:fs";
 import { join, isAbsolute, dirname, basename } from "node:path";
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION } from "./settings.ts";
+import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, isLegacyPreset } from "./settings.ts";
 import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "./settings.ts";
 import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "./reminders.ts";
 import type { FreehandReminderState, FreehandContextReminderDetails } from "./reminders.ts";
@@ -110,7 +110,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   function targetPreset(ctx:any,prefs?:NativePreferences):PresetTarget {
     const forced=sessionPresets.get(ctx?.sessionManager?.getSessionId?.());
     const custom=customPresets(prefs);
-    if(forced&&((RULE_PRESETS as readonly string[]).includes(forced)||custom.has(forced)))return {preset:forced,source:"session"};
+    if(forced&&(isLegacyPreset(forced)||(RULE_PRESETS as readonly string[]).includes(forced)||custom.has(forced)))return {preset:forced,source:"session"};
     // Model config beats role config when both match; the host lists matched roles agent-first.
     const matchedRoles=options.host?.matchedRoles?.(ctx,configuredTargetIds(prefs??{},"role"))??[];
     const exact=exactConfigTarget(prefs??{},modelKey(ctx),matchedRoles);
@@ -582,7 +582,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
             if(!isEffort(requested)||!before.allowed.includes(requested)) return reply(JSON.stringify({changed:false,reason:"Level is not supported or exceeds the user ceiling",...before},null,2));
             if(!isEffort(before.current)) return reply(JSON.stringify({changed:false,reason:"Current concrete effort unavailable; leave OMP in control",...before},null,2));
             if(requested===before.current) return reply(JSON.stringify({changed:false,reason:"Already at requested level",...before},null,2));
-            // The v19.4.9 host uses session.setThinkingLevel(level), persist=false by default.
+            // The host applies effort via session.setThinkingLevel(level), with persist=false by default.
             pi.setThinkingLevel(requested);
             const after=effortStatus(s,ctx);
             if(after.current!==requested) {

@@ -33,7 +33,7 @@ import type { ModelRule } from "./settings.ts";
 import freehand, { type FreehandHost } from "./core.ts";
 import { createNativeAdapter, type HostHandles } from "./native.ts";
 
-// Structural handles verified against OMP 19.4.10; the host's generic handle
+// Structural handles matched to the host's handles; the host's generic handle
 // types do not unify with the adapter's minimal structural view.
 const handles = {
   findScopedSettings,

@@ -9,7 +9,7 @@ import type { OrchestrationMode, SettingsSnapshot, UiPreferences, CueMode, Conte
 import { DEFAULT_PROFILE_PATH } from "./compat.ts";
 import type { PromptCache } from "./perf.ts";
 
-// Freehand V40: derived from the verified V36 source. OMP retains native authority.
+// The plugin layers over OMP; OMP retains native authority.
 // No global settings, provider permissions, or compaction policy are changed.
 export const TOOL = "freehand_context";
 // Explicit startup opt-in only. Native OMP controls how discoverable tools are
@@ -107,7 +107,7 @@ export function saveProfile(p:SavedProfile,profilePath:string|null=DEFAULT_PROFI
   const payload=JSON.stringify(checked,null,2)+"\n";
   if(Buffer.byteLength(payload,"utf8")>65536) throw new Error("Freehand profile too large");
   const dir=dirname(profilePath);
-  mkdirSync(dir,{recursive:true});
+  mkdirSync(dir,{recursive:true,mode:0o700});
   const temp=join(dir,`.freehand-profile-${randomUUID()}.tmp`);
   try {writeFileSync(temp,payload,{encoding:"utf8",mode:0o600,flag:"wx"});renameSync(temp,profilePath);}
   finally {try{unlinkSync(temp);}catch(e:any){if(e?.code!=="ENOENT")throw e;}}

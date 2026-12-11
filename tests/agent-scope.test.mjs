@@ -79,7 +79,7 @@ test('parseAgentScope normalizes, dedupes, validates, and handles all/main',()=>
   const all={main:false,all:true,names:[]};
   assert.equal(agentInScope(all,{kind:'sub',name:'task'}),true);
   assert.equal(agentInScope(all,{kind:'sub',name:'advisor'}),false);
-  assert.equal(agentInScope(parseAgentScope('main,all,advisor=hybrid'),{kind:'sub',name:'advisor'}),true);
+  assert.equal(agentInScope(parseAgentScope('main,all,advisor=freehand-core'),{kind:'sub',name:'advisor'}),true);
   assert.equal(agentInScope({main:true,all:false,names:[]},{kind:'main'}),true);
   assert.equal(agentInScope({main:false,all:false,names:['scout']},{kind:'sub',name:'task'}),false);
 });
@@ -247,13 +247,13 @@ test('agents command overrides the process scope for later sessions',async t=>{
 });
 
 test('agent presets and model rules parse, validate and resolve in precedence order',()=>{
-  const scope=parseAgentScope('Main=Freehand, task=hybrid, all=stock, scout');
-  assert.deepEqual(scope,{main:true,all:true,names:['task','scout'],presets:{main:'freehand',task:'hybrid',all:'stock'}});
-  assert.equal(formatAgentScope(scope),'main=freehand,all=stock,task=hybrid,scout');
+  const scope=parseAgentScope('Main=Freehand, task=freehand-core, all=stock, scout');
+  assert.deepEqual(scope,{main:true,all:true,names:['task','scout'],presets:{main:'freehand',task:'freehand-core',all:'stock'}});
+  assert.equal(formatAgentScope(scope),'main=freehand,all=stock,task=freehand-core,scout');
   assert.match(parseAgentScope('main=turbo').error,/Unknown preset "turbo"/);
   assert.match(parseAgentScope('main=raw,main=off').error,/two presets/);
   assert.ok(parseAgentScope('main=raw=off').error);
-  const rules=parseModelRules('*DeepSeek-V4.1-Flash*=stock, anthropic/claude-opus-5.5=freehand, gpt-*=hybrid');
+  const rules=parseModelRules('*DeepSeek-V4.1-Flash*=stock, anthropic/claude-opus-5.5=freehand, gpt-*=freehand-core');
   assert.deepEqual(rules.map(r=>r.pattern),['*deepseek-v4.1-flash*','anthropic/claude-opus-5.5','gpt-*']);
   assert.deepEqual(parseModelRules(''),[]);
   assert.ok(parseModelRules('opus').error);
@@ -263,11 +263,11 @@ test('agent presets and model rules parse, validate and resolve in precedence or
   assert.equal(matchModelRule(rules,'commandcode/deepseek/deepseek-v4.1-flash')?.preset,'stock');
   assert.equal(matchModelRule(rules,'commandcode/deepseek/deepseek-v4x1-flash'),undefined);
   assert.equal(matchModelRule(rules,'Anthropic/Claude-Opus-5.5')?.preset,'freehand');
-  assert.equal(matchModelRule(rules,'openai-codex/gpt-6.2-sol')?.preset,'hybrid');
+  assert.equal(matchModelRule(rules,'openai-codex/gpt-6.2-sol')?.preset,'freehand-core');
   assert.equal(matchModelRule(rules,null),undefined);
   const main={kind:'main'},task={kind:'sub',name:'task'},scout={kind:'sub',name:'scout'},reviewer={kind:'sub',name:'reviewer'};
   assert.deepEqual(sessionPreset(scope,[],main,'x/y','raw'),{preset:'freehand',source:'agent',rule:'main'});
-  assert.deepEqual(sessionPreset(scope,[],task,'x/y','raw'),{preset:'hybrid',source:'agent',rule:'task'});
+  assert.deepEqual(sessionPreset(scope,[],task,'x/y','raw'),{preset:'freehand-core',source:'agent',rule:'task'});
   // A named subagent without its own preset falls back to all=.
   assert.deepEqual(sessionPreset(scope,[],scout,'x/y','raw'),{preset:'stock',source:'agent',rule:'all'});
   assert.deepEqual(sessionPreset(parseAgentScope('main,scout'),[],scout,'x/y','raw'),{preset:'raw',source:'global'});
@@ -314,13 +314,13 @@ test('a model rule switches a running session between stock and Freehand at the 
 });
 
 test('agent presets give main and a subagent different presets',async t=>{
-  const config={agents:'main=freehand,task=hybrid,scout=stock'};
+  const config={agents:'main=freehand,task=freehand-core,scout=stock'};
   const main=makeHarness(t,{agent:{kind:'main'},sessionId:'p-main',config});
   await main.start();
   assert.match(await main.run('status'),/^Freehand 0\.40\.1: bash; preset=freehand;/);
   const task=makeHarness(t,{agent:{kind:'sub',name:'task'},sessionId:'p-task',config});
   await task.start();
-  assert.match(await task.run('status'),/^Freehand 0\.40\.1: hybrid; preset=hybrid;/);
+  assert.match(await task.run('status'),/^Freehand 0\.40\.1: hybrid; preset=freehand-core;/);
   const scout=makeHarness(t,{agent:{kind:'sub',name:'scout'},sessionId:'p-scout',config});
   await scout.start();
   assert.equal(scout.tools.freehand_context,undefined);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runFreehand } from '../scripts/freehand.mjs';
+import { runFreehand, runOmpWith, entryPointMatches } from '../scripts/freehand.mjs';
+import { entryPointMatches as checkEntryPointMatches } from '../scripts/check-omp-result.mjs';
 
 function host({ installed = true, enabled = true, preset, projectPreset, projectDisabled = false, brokenSettings = false } = {}) {
   let calls = 0;
@@ -94,4 +95,39 @@ test('native failure leaves no success message and prints an independent bypass'
   assert.equal(result, 1);
   assert.deepEqual(messages, []);
   assert.match(errors.join('\n'), /native manager failed[\s\S]*omp --no-extensions/i);
+});
+test('a Windows .cmd shim refusal (EINVAL) retries through the shell; other failures do not', async () => {
+  const calls = [];
+  const shimFailingExec = async (command, args, opts) => {
+    calls.push(opts);
+    if (!opts.shell) throw Object.assign(new Error('spawn EINVAL'), { code: 'EINVAL' });
+    return { stdout: 'ok' };
+  };
+  assert.equal(await runOmpWith(shimFailingExec, ['plugin', 'list'], 'win32'), 'ok');
+  assert.equal(calls[0].shell, undefined);
+  assert.equal(calls[1].shell, true);
+  await assert.rejects(() => runOmpWith(shimFailingExec, ['plugin', 'list'], 'darwin'), /EINVAL/);
+  const missingExec = async () => { throw Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }); };
+  await assert.rejects(() => runOmpWith(missingExec, ['plugin', 'list'], 'win32'), /ENOENT/);
+});
+
+test('entry-point matching resolves symlinks on both sides', async (t) => {
+  const { fileURLToPath } = await import('node:url');
+  const self = new URL('../scripts/freehand.mjs', import.meta.url);
+  assert.equal(entryPointMatches(fileURLToPath(new URL('.', import.meta.url)), self), false);
+  assert.equal(entryPointMatches(fileURLToPath(self), self), true);
+  const checkSelf = new URL('../scripts/check-omp-result.mjs', import.meta.url);
+  assert.equal(checkEntryPointMatches(fileURLToPath(checkSelf), checkSelf), true);
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-entry-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const link = path.join(dir, 'freehand.mjs');
+  try {
+    fs.symlinkSync(fileURLToPath(self), link);
+  } catch {
+    return; // Symlink creation can need privilege (Windows); the direct checks above still ran.
+  }
+  assert.equal(entryPointMatches(link, self), true);
 });

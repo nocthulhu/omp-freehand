@@ -59,8 +59,8 @@ test('cancelled or headless settings and goal pickers return nothing',async()=>{
   assert.equal(await choosePresetByGoal(headless,'stock'),undefined);
 });
 
-test('the goal picker covers all 15 built-ins, including unchained, through Full OMP',async()=>{
-  assert.equal(GOALS.length,15);
+test('the goal picker covers all 13 built-ins, including unchained, through Full OMP',async()=>{
+  assert.equal(GOALS.length,13);
   assert.equal(GOALS[0][1],'unchained');
   assert.equal(GOALS.at(-1)[1],'stock');
   assert.deepEqual(GOALS.map(([,preset])=>preset),[...PRESET_SPECTRUM]);
@@ -259,8 +259,8 @@ test('the native Reminders form shows only the six Freehand fields and distingui
 });
 
 test('the preset confirmation states the reminder policy and cadence for every built-in',async()=>{
-  const progressOn=new Set(['freehand','freehand-core','hybrid','freehand-omp','economy','balanced','guided']);
-  const contextAdaptive=new Set(['freehand','freehand-core','hybrid','freehand-omp','economy','headless','guided','balanced']);
+  const progressOn=new Set(['freehand','freehand-core','freehand-omp','balanced','guided']);
+  const contextAdaptive=new Set(['freehand','freehand-core','freehand-omp','headless','guided','balanced']);
   for(const preset of PRESET_SPECTRUM){
     const {ctx,calls}=scriptedUI({pick:pickMatching(new RegExp(`\\(${preset}\\) —`)),confirm:()=>true});
     await choosePresetByGoal(ctx,'stock');

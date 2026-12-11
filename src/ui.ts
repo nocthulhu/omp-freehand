@@ -114,7 +114,7 @@ export function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingV
       return `<fieldset><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
     }
     if(field.type==="string"){
-      const placeholder=key==="customPresets"?' placeholder="name=freehand+compaction:native;other=hybrid+meterStyle:percent"':"";
+      const placeholder=key==="customPresets"?' placeholder="name=freehand+compaction:native;other=freehand-core+meterStyle:percent"':"";
       return `<fieldset><p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${placeholder}${key==="agents"?" required":""}></p>${help}</fieldset>`;
     }
     return `<fieldset><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;

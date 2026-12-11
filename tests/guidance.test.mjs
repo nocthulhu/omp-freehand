@@ -187,8 +187,8 @@ test('explain shows the progress cadence and adaptive context reminders for a fr
   assert.match(text,/^- Reminders \(context\): Context reminders Adaptive\b/m);
 });
 
-test('explain shows adaptive context reminders for guided, balanced, freehand, economy and headless presets', ()=>{
-  for(const preset of ['guided','balanced','freehand','economy','headless']){
+test('explain shows adaptive context reminders for guided, balanced, freehand, freehand-omp and headless presets', ()=>{
+  for(const preset of ['guided','balanced','freehand','freehand-omp','headless']){
     const base=preset==='guided'
       ?{profile:'context',promptMode:'normal',contextAccess:'tool',compactionMode:'native',telemetry:'manual',editTiming:'immediate',editsPaused:false,promptRouting:'per-turn replacement (promptMode=normal)'}
       :{profile:'context',promptMode:'minimal',contextAccess:'tool',compactionMode:'native',telemetry:'auto',editTiming:'cache-aware',editsPaused:false,promptRouting:'per-turn replacement (promptMode=minimal)'};

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { basename, join, isAbsolute, dirname, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
+import { join, isAbsolute, dirname, resolve, basename } from "node:path";
 import { createHash, randomUUID, Hash } from "node:crypto";
 import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync, chmodSync, rmSync } from "node:fs";
 
@@ -21,39 +21,37 @@ const inherit = (fallback:string):ChoiceDoc => ({
 const SETTING_DOCS = {
   preset:{
     label:"Preset",
-    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. Reminder defaults: Progress updates On for Pure Freehand, Freehand + Basic Tools, Freehand + Core & Memory, Freehand + OMP Tools, Cost Saver, Balanced and Guided, and Off for Unchained, Raw, Autonomous, Headless / Automation, Lite / Small Model, Subagent Worker, Native, Inherit, Off and Full OMP. Context reminders are Adaptive (cost-gated: they fire only when cleanup pays for itself) for Pure Freehand, Freehand + Basic Tools, Freehand + Core & Memory, Freehand + OMP Tools, Cost Saver, Headless / Automation, Balanced and Guided, and Off for every other preset; Periodic is opt-in only.",
+    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. Reminder defaults: Progress updates On for Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Balanced and Guided, and Off for Unchained, Raw, Autonomous, Headless / Automation, Lite / Small Model, Subagent Worker, Native, Inherit, Off and Full OMP. Context reminders are Adaptive (cost-gated: they fire only when cleanup pays for itself) for Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Headless / Automation, Balanced and Guided, and Off for every other preset; Periodic is opt-in only.",
     choices:{
       inherit:{name:"Inherit",description:"Unassigned: OMP's own rules, changed only by a saved profile or setting",detail:"A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only a saved profile or the settings you save explicitly change it."},
-      unchained:{name:"Unchained",description:"Pure Freehand with no skill list and full transcript edits",detail:"Pure Freehand plus skillMode=off (OMP's skillful=false, so no skill list in the prompt), transcriptScope=full (the transcript file may also shorten and move your and the model's text) and autoPrune=off (no automatic removal of stale tool output). The rest is Pure Freehand: toolProfile=bash, promptMode=descriptive, memoryMode=lean, meter telemetry with meterStyle=freehand, cues off, contextAccess=file, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, editTiming=immediate.",practical:"The most hands-off Freehand setting. The model works in a bare harness with Bash, a short runtime description and a meter line on each tool result, with no skill list and no workflow rules in the prompt. OMP no longer prunes old tool output on its own, so the model's transcript edits and compaction do all the tidying, and the model may also shorten your messages there. Watch the meter on long runs and review what it trims, because this setting trusts the model with more of the history."},
-      freehand:{name:"Pure Freehand",description:"Shell-first: Bash for files, editable transcript, neutral meter",detail:"toolProfile=bash: Bash for file and shell work, with OMP-native task, wait, yield and checkpoint/rewind kept when OMP enabled them. promptMode=descriptive: a ~200-word runtime description with no workflow rules. skillMode=catalog. memoryMode=lean. contextAccess=file: the transcript file only, no freehand_context tool. transcriptScope=safe. telemetry=meter with meterStyle=freehand, a meter line on tool results every Pulse interval turns. cues off. compaction=freehand. reminders, ttsr and intentTracing off. bashOutput=raw. autoPrune native. editTiming=immediate. contextReminders=adaptive: cost-gated cleanup reminders that fire only when trimming stale output pays for itself.",practical:"It feels like working in a terminal with a careful collaborator. The model reads, searches and edits through Bash, and the short prompt leaves more of the window for your work. Every tool result carries a quiet meter line with the turn number and the context size, so the window stays in view. When it nears the limit, OMP compacts just before it would overflow. Old tool results can be trimmed in the transcript file, while your messages and the model's own text stay exactly as written."},
-      "freehand-core":{name:"Freehand + Basic Tools",description:"Core file tools plus both context editors",detail:"toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=lean: OMP memory tools removed. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders).",practical:"The model gets a small, familiar toolbox. Read, grep and write sit beside Bash, so simple file work rarely needs improvised shell commands. It can trim its own context with freehand_context and also edit the transcript file, so there are two ways to make changes. OMP memory tools stay off, which keeps the tool list lean, while the meter and near-limit compaction work as in Pure Freehand."},
-      hybrid:{name:"Freehand + Core & Memory",description:"Basic tools with OMP memory kept",detail:"toolProfile=hybrid (the core tool list above, plus freehand_context), contextAccess=both and memoryMode=native, so OMP's memory tools stay. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders). The hybrid command name is retained for existing configurations.",practical:"It is Basic Tools with a memory. The model keeps the same small core toolbox, the freehand_context tool and the transcript file, and it can also reach OMP's memory tools to recall, retain and reflect on earlier work. Those few extra tools make the tool list a little longer than in the core variant. The meter and near-limit compaction behave as in Pure Freehand."},
-      "freehand-omp":{name:"Freehand + OMP Tools",description:"Freehand prompt and meter with every OMP tool",detail:"toolProfile=native: every OMP tool plus freehand_context. contextAccess=both. memoryMode=native. compaction=native, reminders=native, ttsr=native, intentTracing=native and bashOutput=native, so OMP's own settings apply. Freehand's descriptive prompt, skillMode=catalog, transcriptScope=safe, meter telemetry with meterStyle=freehand, cues off, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders quoting the cleanup cost and payback) and autoPrune=native stay in place.",practical:"This is OMP with Freehand's eyes. Every native tool stays, and so do OMP's own compaction, todo reminders, stream rules, intent labels and shell output handling. The prompt is Freehand's short descriptive runtime description, and a meter line rides on tool results so the window stays in view. The model can trim context both ways, with freehand_context and the transcript file, while OMP does the heavy lifting when the window fills."},
-      economy:{name:"Cost Saver",description:"Long expensive sessions: cache-aware edits, cost-gated cleanup reminders",detail:"toolProfile=native: every OMP tool plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=native. compaction=native, reminders=native, ttsr=native, intentTracing=native and bashOutput=native, so OMP's own settings apply. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, transcriptScope=safe, meter telemetry with meterStyle=freehand, cues off, autoPrune=native. editTiming=cache-aware: while the cache is warm, an edit is held unless it touches only the last ~8k tokens or pays back the cache rebuild within 10 requests. contextReminders=adaptive: cleanup reminders fire only when trimming pays for itself and quote the estimated cleanup cost and payback. progressUpdates=on.",practical:"Built for long sessions on expensive models. Every OMP tool stays, edits wait while the prompt cache is warm unless they pay for themselves, and the cleanup reminder stays silent until dropping stale output saves more than the cache rebuild would cost — then it says so in numbers. The shortest path is a session that runs for hundreds of turns without paying twice for the same context."},
-      raw:{name:"Raw",description:"Fewest stock rules, quiet pulses (experimental)",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=raw: the Freehand prompt with more stock policy lines shortened (experimental). skillMode=catalog. memoryMode=native. telemetry=auto: a pulse every Pulse interval (8) turns, as plain numbers because cues are off. cues=off. reminders=off: todo.reminders=false and todo.midRunNudges=off. compaction=last-resort: thresholdPercent set to the Last-resort reserve (95% by default), with idle compaction and per-model thresholds off and cache warming pinned to keepalive.",practical:"Choose Raw when you want the model to receive the least instruction. Several stock policy lines are shortened, the guidance paragraph and todo reminders are off, and compaction waits until the window is nearly full. Pulses report plain numbers every few turns. Raw is experimental, so check that the model still follows your project rules on tasks that leaned on the stock wording."},
-      autonomous:{name:"Autonomous",description:"Neutral workflow rules with a periodic pulse",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=freehand: recognized stock workflow rules (exploration, delegation, verification, delivery) replaced with short neutral versions, project rules kept. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. Other settings stay at OMP defaults: cues on, compaction native, reminders native.",practical:"The model is asked to decide and act on its own judgement rather than follow a checklist. The stock workflow rules become short neutral ones, and skills appear as a compact list. It keeps every OMP tool, so delegation, verification and delivery work the way the model normally does. A short pulse arrives every few turns, so you can follow the window's growth without reading each tool result. A good default when you want the model to drive."},
-      headless:{name:"Headless / Automation",description:"Unattended print/RPC/CI runs: no progress nudges, cost-gated cleanup, OMP compaction",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=freehand: short neutral workflow rules, project rules kept. skillMode=catalog. memoryMode=native. autoTelemetry=false (manual telemetry: no pulse or meter line unless requested). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native, so OMP compaction is the safety net when the window fills. editTiming=cache-aware: while the cache is warm, an edit is held unless it pays back the cache rebuild. progressUpdates=off: nobody is watching, so no progress nudges. contextReminders=adaptive: cost-gated cleanup reminders that fire only when trimming pays for itself. reminders, ttsr, intentTracing, bashOutput and autoPrune stay native.",practical:"For print-mode, RPC and CI runs nobody watches live. There are no progress nudges and no periodic pulses, but a cleanup reminder still appears when dropping stale output clearly saves more than it costs, and OMP compaction catches anything that fills the window anyway."},
-      lite:{name:"Lite / Small Model",description:"Small or local models: fewest tool schemas, shortest prompt, OMP compaction",detail:"toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=off: no skill list in the prompt. memoryMode=lean: OMP memory tools removed. autoTelemetry=false (manual telemetry). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native: OMP compaction handles context. reminders=native and ttsr=native stay on. progressUpdates=off and contextReminders=off.",practical:"The smallest working surface for a small or local model: few tool schemas, no skill list, a near-minimal prompt and no memory tools. Nobody nags it about progress or cleanup; OMP compaction takes over when the window fills."},
-      worker:{name:"Subagent Worker",description:"For Agents rules like main,task=worker,scout=worker: OMP tools, short prompt, no nudges",detail:"toolProfile=native: every OMP tool plus freehand_context, so OMP keeps its own tool selection. promptMode=minimal: one stock tactics paragraph replaced. skillMode=catalog. memoryMode=lean: no memory tools. autoTelemetry=false (manual telemetry). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native. progressUpdates=off and contextReminders=off: no nudges in a delegated run. reminders, ttsr, intentTracing, bashOutput and autoPrune stay native.",practical:"Point task and scout agents at Worker in an Agents rule (for example main,task=worker,scout=worker) and they keep OMP's full tool selection with a short prompt, no memory tools and no progress or cleanup nudges — they just do the delegated work and report back."},
-      balanced:{name:"Balanced",description:"Minimal prompt edit, compact skills, cache-aware edits",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. editTiming=cache-aware: while the cache is warm, an edit is held unless it touches only the last ~8k tokens or pays back the cache rebuild within 10 requests. Other settings stay at OMP defaults.",practical:"Balanced is the everyday choice. The prompt is almost stock, so the model still sounds like OMP, and the skill list is compact. Every few turns a small pulse shows the context size and cache share. Context edits are gentle: while the cache is warm, an edit that costs more than it saves waits until the cache cools or the edit pays for itself, so a small trim never forces a large cache rebuild."},
-      guided:{name:"Guided OMP",description:"Stock prompt with context tools and adaptive pulses",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full. memoryMode=native. contextAccess=tool: freehand_context only, no transcript file. cues=on: a guidance paragraph each request. telemetry=adaptive: a pulse only when context passes the Pressure threshold (60% by default), when large tool outputs accumulate, or when the cache goes cold after a model switch.",practical:"It looks and feels like stock OMP: the prompt, the full skill list and every tool stay as they are. What changes is that freehand_context is available to trim old results, and a short guidance paragraph explains how to use it. Pulses stay quiet until something matters, such as a full window, a build-up of large tool outputs or a cold cache after a model switch. A good starting point when you want OMP's guidance with a safety net."},
-      native:{name:"Native",description:"Stock prompt and skills plus the context tool",detail:"toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full (OMP's skill section). memoryMode=native. telemetry=manual: pulses only on /freehand pulse or freehand_context action=pulse. Other settings stay at OMP defaults: cues on, contextAccess=tool, compaction native.",practical:"It feels like stock OMP. The prompt, skills and tools are what you would normally see, and the context tool is there when you want to trim or inspect the window. Nothing is printed unless you ask: type /freehand pulse to see the numbers. It is the gentlest way to try Freehand without changing the prompt."},
-      stock:{name:"Full OMP",description:"Freehand stays out completely",detail:"Freehand does nothing in the session: no freehand_context tool, no prompt changes, no meter or pulses, and no OMP setting overrides. The same as running without the plugin.",practical:"Nothing Freehand adds runs in this session: no context tool, no meter, no prompt edits and no setting overrides. Pick it for an agent or model that must behave exactly like stock OMP, such as a reviewer that should see the untouched prompt and tools."},
+      unchained:{name:"Unchained",description:"Shell only, nothing steering the model: no skills, full transcript, no reminders",detail:"Shell only, nothing steering the model (no skills, full transcript, no reminders). Pure Freehand plus skillMode=off (OMP's skillful=false, so no skill list in the prompt), transcriptScope=full (the transcript file may also shorten and move your and the model's text) and autoPrune=off (no automatic removal of stale tool output). The rest is Pure Freehand: toolProfile=bash, promptMode=descriptive, memoryMode=lean, meter telemetry with meterStyle=freehand, cues off, contextAccess=file, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, editTiming=immediate.",practical:"The most hands-off Freehand setting. The model works in a bare harness with Bash, a short runtime description and a meter line on each tool result, with no skill list and no workflow rules in the prompt. OMP no longer prunes old tool output on its own, so the model's transcript edits and compaction do all the tidying, and the model may also shorten your messages there. Watch the meter on long runs and review what it trims, because this setting trusts the model with more of the history."},
+      freehand:{name:"Pure Freehand",description:"Descriptive prompt with shell, subagents and wait; the model keeps its own context",detail:"Freehand's descriptive prompt with shell, subagents and wait; the model keeps its own context. toolProfile=bash: Bash for file and shell work, with OMP-native task, wait, yield and checkpoint/rewind kept when OMP enabled them. promptMode=descriptive: a ~200-word runtime description with no workflow rules. skillMode=catalog. memoryMode=lean. contextAccess=file: the transcript file only, no freehand_context tool. transcriptScope=safe. telemetry=meter with meterStyle=freehand, a meter line on tool results every Pulse interval turns. cues off. compaction=freehand. reminders, ttsr and intentTracing off. bashOutput=raw. autoPrune native. editTiming=immediate. contextReminders=adaptive: cost-gated cleanup reminders that fire only when trimming stale output pays for itself.",practical:"It feels like working in a terminal with a careful collaborator. The model reads, searches and edits through Bash, and the short prompt leaves more of the window for your work. Every tool result carries a quiet meter line with the turn number and the context size, so the window stays in view. When it nears the limit, OMP compacts just before it would overflow. Old tool results can be trimmed in the transcript file, while your messages and the model's own text stay exactly as written."},
+      "freehand-core":{name:"Freehand + Basic Tools",description:"Freehand plus OMP's read, grep and write",detail:"Freehand plus OMP's read, grep and write. toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=lean: OMP memory tools removed. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues off, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders).",practical:"The model gets a small, familiar toolbox. Read, grep and write sit beside Bash, so simple file work rarely needs improvised shell commands. It can trim its own context with freehand_context and also edit the transcript file, so there are two ways to make changes. OMP memory tools stay off, which keeps the tool list lean, while the meter and near-limit compaction work as in Pure Freehand."},
+      "freehand-omp":{name:"Freehand + OMP Tools",description:"Freehand prompt over all OMP tools; cleanup only when it repays the cache rebuild",detail:"Freehand prompt over all OMP tools; context cleanup only when it repays the cache rebuild. toolProfile=native: every OMP tool plus freehand_context. contextAccess=both. memoryMode=native. compaction=native, reminders=native, ttsr=native, intentTracing=native and bashOutput=native, so OMP's own settings apply. Freehand's descriptive prompt, skillMode=catalog, transcriptScope=safe, meter telemetry with meterStyle=freehand, cues off, contextReminders=adaptive (cost-gated cleanup reminders quoting the cleanup cost and payback) and autoPrune=native stay in place. editTiming=cache-aware: while the cache is warm, an edit is held unless it touches only the last ~8k tokens or pays back the cache rebuild within 10 requests.",practical:"This is OMP with Freehand's eyes. Every native tool stays, and so do OMP's own compaction, todo reminders, stream rules, intent labels and shell output handling. The prompt is Freehand's short descriptive runtime description, and a meter line rides on tool results so the window stays in view. The model can trim context both ways, with freehand_context and the transcript file, while OMP does the heavy lifting when the window fills. Edits wait while the prompt cache is warm unless they pay for themselves, and the cleanup reminder stays silent until dropping stale output saves more than the cache rebuild would cost."},
+      raw:{name:"Raw",description:"Raw prompt, OMP tools, last-resort compaction, no cues",detail:"Raw prompt, OMP tools, last-resort compaction, no cues. toolProfile=native: every OMP tool plus freehand_context. promptMode=raw: the Freehand prompt with more stock policy lines shortened (experimental). skillMode=catalog. memoryMode=native. telemetry=auto: a pulse every Pulse interval (8) turns, as plain numbers because cues are off. cues=off. reminders=off: todo.reminders=false and todo.midRunNudges=off. compaction=last-resort: thresholdPercent set to the Last-resort reserve (95% by default), with idle compaction and per-model thresholds off and cache warming pinned to keepalive.",practical:"Choose Raw when you want the model to receive the least instruction. Several stock policy lines are shortened, the guidance paragraph and todo reminders are off, and compaction waits until the window is nearly full. Pulses report plain numbers every few turns. Raw is experimental, so check that the model still follows your project rules on tasks that leaned on the stock wording."},
+      autonomous:{name:"Autonomous",description:"OMP tools with the Freehand prompt and telemetry, for long unattended work",detail:"OMP tools with the Freehand prompt and telemetry, for long unattended work with a person checking in. toolProfile=native: every OMP tool plus freehand_context. promptMode=freehand: recognized stock workflow rules (exploration, delegation, verification, delivery) replaced with short neutral versions, project rules kept. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. Other settings stay at OMP defaults: cues on, compaction native, reminders native.",practical:"The model is asked to decide and act on its own judgement rather than follow a checklist. The stock workflow rules become short neutral ones, and skills appear as a compact list. It keeps every OMP tool, so delegation, verification and delivery work the way the model normally does. A short pulse arrives every few turns, so you can follow the window's growth without reading each tool result. A good default when you want the model to drive."},
+      headless:{name:"Headless / Automation",description:"Non-interactive runs (CI, scripts): no UI telemetry, cost-gated context reminders",detail:"Non-interactive runs (CI, scripts): no UI telemetry, cost-gated context reminders. toolProfile=native: every OMP tool plus freehand_context. promptMode=freehand: short neutral workflow rules, project rules kept. skillMode=catalog. memoryMode=native. autoTelemetry=false (manual telemetry: no pulse or meter line unless requested). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native, so OMP compaction is the safety net when the window fills. editTiming=cache-aware: while the cache is warm, an edit is held unless it pays back the cache rebuild. progressUpdates=off: nobody is watching, so no progress nudges. contextReminders=adaptive: cost-gated cleanup reminders that fire only when trimming pays for itself. reminders, ttsr, intentTracing, bashOutput and autoPrune stay native.",practical:"For print-mode, RPC and CI runs nobody watches live. There are no progress nudges and no periodic pulses, but a cleanup reminder still appears when dropping stale output clearly saves more than it costs, and OMP compaction catches anything that fills the window anyway."},
+      lite:{name:"Lite / Small Model",description:"Small or cheap models: minimal prompt, core tools, no skills",detail:"Small or cheap models: minimal prompt, core tools, no skills. toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=off: no skill list in the prompt. memoryMode=lean: OMP memory tools removed. autoTelemetry=false (manual telemetry). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native: OMP compaction handles context. reminders=native and ttsr=native stay on. progressUpdates=off and contextReminders=off.",practical:"The smallest working surface for a small or local model: few tool schemas, no skill list, a near-minimal prompt and no memory tools. Nobody nags it about progress or cleanup; OMP compaction takes over when the window fills."},
+      worker:{name:"Subagent Worker",description:"Subagents: minimal prompt, OMP tools, quiet",detail:"Subagents: minimal prompt, OMP tools, quiet. toolProfile=native: every OMP tool plus freehand_context, so OMP keeps its own tool selection. promptMode=minimal: one stock tactics paragraph replaced. skillMode=catalog. memoryMode=lean: no memory tools. autoTelemetry=false (manual telemetry). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native. progressUpdates=off and contextReminders=off: no nudges in a delegated run. reminders, ttsr, intentTracing, bashOutput and autoPrune stay native.",practical:"Point task and scout agents at Worker in an Agents rule (for example main,task=worker,scout=worker) and they keep OMP's full tool selection with a short prompt, no memory tools and no progress or cleanup nudges — they just do the delegated work and report back."},
+      balanced:{name:"Balanced",description:"Everyday interactive default: minimal prompt, telemetry, progress and context reminders",detail:"Everyday interactive default: minimal prompt, telemetry, progress and context reminders. toolProfile=native: every OMP tool plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=catalog. memoryMode=native. telemetry=auto: a [FH pulse] line every Pulse interval (8) turns. editTiming=cache-aware: while the cache is warm, an edit is held unless it touches only the last ~8k tokens or pays back the cache rebuild within 10 requests. progressUpdates=on and contextReminders=adaptive. Other settings stay at OMP defaults.",practical:"Balanced is the everyday choice. The prompt is almost stock, so the model still sounds like OMP, and the skill list is compact. Every few turns a small pulse shows the context size and cache share. Context edits are gentle: while the cache is warm, an edit that costs more than it saves waits until the cache cools or the edit pays for itself, so a small trim never forces a large cache rebuild."},
+      guided:{name:"Guided OMP",description:"OMP's normal prompt plus Freehand cues, progress updates and reminders",detail:"OMP's normal prompt plus Freehand cues, progress updates and reminders. toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full. memoryMode=native. contextAccess=tool: freehand_context only, no transcript file. cues=on: a guidance paragraph each request. telemetry=adaptive: a pulse only when context passes the Pressure threshold (60% by default), when large tool outputs accumulate, or when the cache goes cold after a model switch. progressUpdates=on and contextReminders=adaptive.",practical:"It looks and feels like stock OMP: the prompt, the full skill list and every tool stay as they are. What changes is that freehand_context is available to trim old results, and a short guidance paragraph explains how to use it. Pulses stay quiet until something matters, such as a full window, a build-up of large tool outputs or a cold cache after a model switch. A good starting point when you want OMP's guidance with a safety net."},
+      native:{name:"Native",description:"OMP's normal prompt; Freehand tools available, no reminders",detail:"OMP's normal prompt; Freehand tools available, no reminders. toolProfile=native: every OMP tool plus freehand_context. promptMode=normal (stock prompt). skillMode=full (OMP's skill section). memoryMode=native. telemetry=manual: pulses only on /freehand pulse or freehand_context action=pulse. progressUpdates=off and contextReminders=off. Other settings stay at OMP defaults: cues on, contextAccess=tool, compaction native.",practical:"It feels like stock OMP. The prompt, skills and tools are what you would normally see, and the context tool is there when you want to trim or inspect the window. Nothing is printed unless you ask: type /freehand pulse to see the numbers. It is the gentlest way to try Freehand without changing the prompt."},
+      stock:{name:"Full OMP",description:"OMP untouched",detail:"OMP untouched. Freehand does nothing in the session: no freehand_context tool, no prompt changes, no meter or pulses, and no OMP setting overrides. The same as running without the plugin.",practical:"Nothing Freehand adds runs in this session: no context tool, no meter, no prompt edits and no setting overrides. Pick it for an agent or model that must behave exactly like stock OMP, such as a reviewer that should see the untouched prompt and tools."},
       off:{name:"Off",description:"Loaded but inactive this session",detail:"Freehand stays loaded but inactive: native tools, stock prompt, no overrides. Unlike Full OMP, /freehand commands in the session still work, so you can switch it back on."},
     },
   },
   targetConfigs:{label:"Model and role config storage",help:"Exact OMP model and role configurations stored by Freehand. Model configs take precedence over role configs; unassigned targets inherit OMP rules."},
   customPresets:{
     label:"Custom presets",
-    help:"Define named variants with name=base+setting:value;other=base+setting:value, e.g. name=freehand+compaction:native;other=hybrid+meterStyle:percent. Bases are active built-ins, not Full OMP or Off; overrides are concrete setting values, not routing or discovery settings, and never grant permissions. Select names in Agents or Models, or with /freehand preset. Manage presets can delete saved entries individually. Type none here to clear the list when nothing refers to it.",
+    help:"Define named variants with name=base+setting:value;other=base+setting:value, e.g. name=freehand+compaction:native;other=freehand-core+meterStyle:percent. Bases are active built-ins, not Full OMP or Off; overrides are concrete setting values, not routing or discovery settings, and never grant permissions. Select names in Agents or Models, or with /freehand preset. Manage presets can delete saved entries individually. Type none here to clear the list when nothing refers to it.",
   },
   agents:{
     label:"Agents",
-    help:"Which agents Freehand runs in, comma-separated: main (your session), all (every subagent except advisor unless explicitly named), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own built-in or customPresets name, e.g. main=freehand,task=hybrid,scout=stock; a subagent without its own preset uses all=…, then the global Preset. /freehand agents overrides this until OMP restarts.",
+    help:"Which agents Freehand runs in, comma-separated: main (your session), all (every subagent except advisor unless explicitly named), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own built-in or customPresets name, e.g. main=freehand,task=freehand-core,scout=stock; a subagent without its own preset uses all=…, then the global Preset. /freehand agents overrides this until OMP restarts.",
   },
   models:{
     label:"Models",
-    help:"Presets by model, comma-separated pattern=preset, e.g. @default=balanced,@task=hybrid,*opus-5.5*=freehand. A pattern matches the whole provider/model or model id alone, case-insensitive; * matches anything. Or use native OMP role selectors, including @default, @task, @smol, @slow and @plan (and any other valid @role name), to match the model assigned to that role, not how the session was selected. The first matching rule wins over the agent preset and may use a customPresets name, but never brings in an agent that Agents leaves out. Switching models re-applies rules at the next prompt. Type none in the settings form to remove all model rules.",
+    help:"Presets by model, comma-separated pattern=preset, e.g. @default=balanced,@task=freehand-core,*opus-5.5*=freehand. A pattern matches the whole provider/model or model id alone, case-insensitive; * matches anything. Or use native OMP role selectors, including @default, @task, @smol, @slow and @plan (and any other valid @role name), to match the model assigned to that role, not how the session was selected. The first matching rule wins over the agent preset and may use a customPresets name, but never brings in an agent that Agents leaves out. Switching models re-applies rules at the next prompt. Type none in the settings form to remove all model rules.",
   },
   promptMode:{
     label:"Prompt style",
@@ -324,7 +322,7 @@ function schemaDescription(key:DocumentedSetting):string {
 }
 
 // ---- settings.ts ----
-// V40: Native plugin configuration. OMP owns reading/merging/writing its settings.
+// Native plugin configuration. OMP owns reading/merging/writing its settings.
 // This adapter only consumes allowlisted preference fields. Neither project settings
 // nor a preset can create an effort grant, an assistant grant, or a dynamic tool grant.
 const PLUGIN_NAME = "omp-freehand";
@@ -332,11 +330,31 @@ const VERSION = "0.40.1";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
 // Stable command IDs, in order from fewer harness instructions to full OMP.
-const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","hybrid","freehand-omp","economy","raw","autonomous","headless","lite","worker","balanced","guided","native"] as const;
+const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","freehand-omp","raw","autonomous","headless","lite","worker","balanced","guided","native"] as const;
 type PresetBase = typeof ACTIVE_PRESET_BASES[number];
 const PRESET_SPECTRUM = [...ACTIVE_PRESET_BASES,"stock"] as const;
 const RULE_PRESETS = [...PRESET_SPECTRUM,"off"] as const;
 type RulePreset = typeof RULE_PRESETS[number];
+// Preset names saved by older configurations, migrated when read. Routing and
+// session references keep the legacy name until resolution, where the migrated
+// base and overrides are applied; settings that store a full definition (the
+// global preset's sibling fields, custom presets, model/role configs) carry
+// the overrides explicitly.
+const LEGACY_PRESET_MIGRATIONS = {
+  hybrid:{base:"freehand-core",overrides:{memoryMode:"native"}},
+  economy:{base:"freehand-omp",overrides:{}},
+} as const;
+type LegacyPreset = keyof typeof LEGACY_PRESET_MIGRATIONS;
+const isLegacyPreset=(v:string):v is LegacyPreset=>Object.prototype.hasOwnProperty.call(LEGACY_PRESET_MIGRATIONS,v);
+function migratedPresetName(name:string):string {
+  return isLegacyPreset(name)?LEGACY_PRESET_MIGRATIONS[name].base:name;
+}
+function presetBundle(name:unknown):Record<string,unknown>|null {
+  if(typeof name!=="string")return null;
+  if(Object.prototype.hasOwnProperty.call(PRESETS,name))return PRESETS[name as keyof typeof PRESETS] as Record<string,unknown>;
+  if(isLegacyPreset(name)){const migration=LEGACY_PRESET_MIGRATIONS[name];return {...PRESETS[migration.base],...migration.overrides};}
+  return null;
+}
 const SETTINGS_SCHEMA = {
   preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:schemaDescription("preset")},
   promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:schemaDescription("promptMode")},
@@ -398,7 +416,7 @@ type ResolvedModeSettings = {cues:CueMode;meter:boolean;meterStyle:MeterStyle;ed
 // Structural base for per-model/profile defaults. Missing or "inherit" native
 type ModeSettingsBase = Partial<ResolvedModeSettings>&{telemetry?:string;compaction?:"native"|"last-resort"|"freehand"};
 function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|null):ResolvedModeSettings {
-  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS]:null;
+  const preset=presetBundle(p.preset);
   const b:ModeSettingsBase={...(base??{}),...(preset??{})};
   const cues:CueMode=p.cues==="on"||p.cues==="off"?p.cues:b.cues==="on"||b.cues==="off"?b.cues:"on";
   const telemetry=typeof p.telemetry==="string"&&p.telemetry!=="inherit"?p.telemetry:null;
@@ -427,7 +445,7 @@ function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|null):Re
 // schema default (numbers, bounded by the schema). Full OMP (stock) and
 // Off presets stay silent even when a value is saved.
 function resolveReminderSettings(p:NativePreferences):ResolvedReminderSettings {
-  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS] as unknown as Partial<ResolvedReminderSettings>:null;
+  const preset=presetBundle(p.preset) as Partial<ResolvedReminderSettings>|null;
   const silent=p.preset==="stock"||p.preset==="off";
   const progressUpdates:ProgressUpdatesMode=silent||p.progressUpdates==="off"||(p.progressUpdates!=="on"&&preset?.progressUpdates!=="on")?"off":"on";
   const contextReminders:ContextRemindersMode=silent?"off":p.contextReminders==="adaptive"||p.contextReminders==="periodic"||p.contextReminders==="off"?p.contextReminders:preset?.contextReminders==="adaptive"||preset?.contextReminders==="periodic"||preset?.contextReminders==="off"?preset.contextReminders:"off";
@@ -451,9 +469,7 @@ const PRESETS = {
   unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off",contextReminders:"off"},
   freehand:PURE_FREEHAND,
   "freehand-core":{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both"},
-  hybrid:{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both",memoryMode:"native"},
-  "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native"},
-  economy:{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native",editTiming:"cache-aware",contextReminders:"adaptive"},
+  "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native",editTiming:"cache-aware"},
   headless:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",editTiming:"cache-aware",progressUpdates:"off",contextReminders:"adaptive"},
   lite:{profile:"hybrid",promptMode:"minimal",skillMode:"off",memoryMode:"lean",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",progressUpdates:"off",contextReminders:"off"},
   worker:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"lean",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",progressUpdates:"off",contextReminders:"off"},
@@ -465,11 +481,11 @@ type CustomPresetMap = ReadonlyMap<string,CustomPresetDefinition>;
 type AgentScope = {main:boolean;all:boolean;names:string[];presets:Record<string,string>};
 const isRulePreset=(v:string):v is RulePreset=>(RULE_PRESETS as readonly string[]).includes(v);
 const CUSTOM_PRESET_NAME=/^(?=.*[a-z0-9])[a-z0-9_-]{1,64}$/;
-const RESERVED_CUSTOM_PRESET_NAMES=[...RULE_PRESETS,"inherit","auto"];
+const RESERVED_CUSTOM_PRESET_NAMES=[...RULE_PRESETS,...Object.keys(LEGACY_PRESET_MIGRATIONS),"inherit","auto"];
 const CUSTOM_PRESET_FORBIDDEN_KEYS=new Set(["preset","agents","models","custompresets","myconfig","targetconfigs","discovery"]);
 const hasOwn=(value:object,key:string)=>Object.prototype.hasOwnProperty.call(value,key);
 function knownPreset(value:string,custom?:CustomPresetMap):boolean {
-  return isRulePreset(value)||!!custom?.has(value);
+  return isRulePreset(value)||isLegacyPreset(value)||!!custom?.has(value);
 }
 function presetNames(custom?:CustomPresetMap):string[] {
   return [...RULE_PRESETS,...[...(custom?.keys()??[])].filter(name=>!isRulePreset(name))];
@@ -488,7 +504,9 @@ function parseCustomPresets(text:unknown):Map<string,CustomPresetDefinition>|{er
     if(presets.has(name))return {error:`Custom preset "${name}" is defined more than once.`};
     const pieces=entry.slice(equals+1).split("+").map(part=>part.trim());
     if(!pieces.length||pieces.some(part=>!part))return {error:`Invalid custom preset "${name}"; use a built-in base followed by setting:value overrides.`};
-    const base=pieces.shift()!.toLowerCase();
+    let base=pieces.shift()!.toLowerCase();
+    const migration=isLegacyPreset(base)?LEGACY_PRESET_MIGRATIONS[base]:undefined;
+    if(migration)base=migration.base;
     if(!(ACTIVE_PRESET_BASES as readonly string[]).includes(base))return {error:`Invalid base preset "${base}" for ${name}; use an active built-in preset (${ACTIVE_PRESET_BASES.join(", ")}). Custom presets cannot be nested.`};
     const overrides:NativePreferences={};
     const seen=new Set<string>();
@@ -516,6 +534,7 @@ function parseCustomPresets(text:unknown):Map<string,CustomPresetDefinition>|{er
       if(!nativeSettingValueValid(key,field,value))return {error:`Invalid value "${rawValue}" for custom preset setting ${key}.`};
       overrides[key]=value;
     }
+    if(migration)for(const [key,value] of Object.entries(migration.overrides))if(!(key in overrides))overrides[key as NativeSettingKey]=value;
     presets.set(name,{base:base as RulePreset,overrides});
   }
   return presets;
@@ -542,7 +561,8 @@ function formatConfigSpec(definition:CustomPresetDefinition):string {
 // otherwise native. Global explicit fields are not copied in, because an exact config is a
 // complete definition.
 function targetDefaultDraft(prefs:NativePreferences):CustomPresetDefinition {
-  const base=(ACTIVE_PRESET_BASES as readonly unknown[]).includes(prefs.preset)?prefs.preset as PresetBase:"native";
+  const migrated=typeof prefs.preset==="string"?migratedPresetName(prefs.preset):undefined;
+  const base=migrated!==undefined&&(ACTIVE_PRESET_BASES as readonly unknown[]).includes(migrated)?migrated as PresetBase:"native";
   return {base,overrides:{}};
 }
 // True when a global feature field is saved explicitly; it applies unless an exact config replaces it.
@@ -864,16 +884,17 @@ function sessionPreset(scope:AgentScope,rules:readonly ModelRule[],agent:{kind?:
   const name=agent?.kind==="main"?"main":typeof agent?.name==="string"?agent.name.trim().toLowerCase():"";
   if(hasOwn(scope.presets,name))return {preset:scope.presets[name],source:"agent",rule:name};
   if(agent?.kind==="sub"&&hasOwn(scope.presets,"all"))return {preset:scope.presets.all,source:"agent",rule:"all"};
-  return {preset:typeof global==="string"&&isRulePreset(global)?global:"inherit",source:"global"};
+  return {preset:typeof global==="string"&&(isRulePreset(global)||isLegacyPreset(global))?global:"inherit",source:"global"};
 }
 function presetDefinition(name:string,prefs:NativePreferences):CustomPresetDefinition|undefined {
   if(isRulePreset(name))return {base:name,overrides:{}};
+  if(isLegacyPreset(name)){const migration=LEGACY_PRESET_MIGRATIONS[name];return {base:migration.base,overrides:{...migration.overrides}};}
   const parsed=parseCustomPresets(typeof prefs.customPresets==="string"?prefs.customPresets:"");
   return "error" in parsed?undefined:parsed.get(name);
 }
 function presetPreferenceKeys(base:RulePreset,overrides:NativePreferences):Set<NativeSettingKey> {
   const specified=new Set<NativeSettingKey>();
-  const bundle=PRESETS[base as keyof typeof PRESETS] as Record<string,unknown>|undefined;
+  const bundle=presetBundle(base)??undefined;
   for(const key of Object.keys(bundle??{})){
     const mapped=key==="profile"?"toolProfile":key==="compactionMode"?"compaction":key==="autoTelemetry"?"telemetry":key;
     if(hasOwn(SETTINGS_SCHEMA,mapped))specified.add(mapped as NativeSettingKey);
@@ -899,7 +920,10 @@ function resolvedPresetPreferences(prefs:NativePreferences,target:PresetTarget):
     }
   }
   if(target.source==="global"){
-    if(target.preset!=="inherit"&&isRulePreset(target.preset))out.preset=target.preset;
+    if(target.preset!=="inherit"&&(isRulePreset(target.preset)||isLegacyPreset(target.preset))){
+      out.preset=migratedPresetName(target.preset);
+      if(isLegacyPreset(target.preset))for(const [key,value] of Object.entries(LEGACY_PRESET_MIGRATIONS[target.preset].overrides)){const settingKey=key as NativeSettingKey;if(out[settingKey]===undefined||out[settingKey]==="inherit")out[settingKey]=value;}
+    }
     return out;
   }
   const definition=presetDefinition(target.preset,prefs);
@@ -1034,34 +1058,54 @@ function validateNativePreferences(value:unknown):SettingsSnapshot {
   }
   for(const key of Object.keys(SETTINGS_SCHEMA) as (keyof typeof SETTINGS_SCHEMA)[]) {
     if(key==="customPresets"||!hasOwn(source,key))continue;
+    if(key==="preset"&&typeof source[key]==="string"&&isLegacyPreset(source[key] as string)){
+      preferences.preset=migratedPresetName(source[key] as string);
+      continue;
+    }
     const field=SETTINGS_SCHEMA[key],v=source[key];
     const ok=nativeSettingValueValid(key,field,v,custom);
     if(ok)Object.assign(preferences,{[key]:v as NativeSettingValue}); else ignored.push(key);
   }
+  if(typeof source.preset==="string"&&isLegacyPreset(source.preset))for(const [key,value] of Object.entries(LEGACY_PRESET_MIGRATIONS[source.preset].overrides)){const settingKey=key as NativeSettingKey;if(preferences[settingKey]===undefined||preferences[settingKey]==="inherit")preferences[settingKey]=value;}
   // Unknown keys, including grants, deliberately never enter the projection.
   return {status:"native",preferences,ignored};
+}
+// The executable to run for the CLI fallback, or null when this process is not
+// verifiably OMP: either OMP itself, or node/bun running OMP's entry point.
+// Entry paths are taken as given so tests can exercise every shape.
+function nativeOmpCommand(execPath:string=process.execPath,entryPoint?:string):{executable:string;leadArgs:string[]}|null {
+  const fileName=(path:string):string=>path.split(/[\\/]/).pop()??"";
+  const executableName=fileName(execPath);
+  if(/^omp(?:\.exe)?$/i.test(executableName))return {executable:execPath,leadArgs:[]};
+  const entry=entryPoint??process.argv[1];
+  if(entry&&/^(?:node|bun)(?:\.exe)?$/i.test(executableName)&&/^omp(?:\.(?:js|mjs|cjs|ts))?$/i.test(fileName(entry)))return {executable:execPath,leadArgs:[entry]};
+  return null;
+}
+function verifiedNativeOmpCommand():{executable:string;leadArgs:string[]} {
+  const native=nativeOmpCommand();
+  if(native)return native;
+  if(process.env.OMP_FREEHAND_NATIVE_CLI==="1")return {executable:"omp",leadArgs:[]};
+  throw new Error("No verified native executable");
 }
 async function readThroughNativeCli(cwd:string):Promise<unknown> {
   // Only a known native executable by default. PATH fallback requires explicit
   // operator opt-in. Never invoke a shell, write settings, or launch inference.
-  const direct=/^omp(?:\.exe)?$/i.test(basename(process.execPath));
-  if(!direct&&process.env.OMP_FREEHAND_NATIVE_CLI!=="1")throw new Error("No verified native executable");
+  const {executable,leadArgs}=verifiedNativeOmpCommand();
   // Do not accidentally read another profile when a CLI --profile is present.
   if(process.argv.some(a=>a==="--profile"||a.startsWith("--profile=")))throw new Error("Explicit profile scope cannot be guaranteed");
-  const executable=direct?process.execPath:"omp";
-  const raw=await new Promise<string>((resolve,reject)=>execFile(executable,["plugin","config","list",PLUGIN_NAME,"--json"],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error,stdout)=>error?reject(error):resolve(stdout)));
+  const pending=Promise.withResolvers<string>();
+  execFile(executable,[...leadArgs,"plugin","config","list",PLUGIN_NAME,"--json"],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error,stdout)=>error?pending.reject(error):pending.resolve(stdout));
+  const raw=await pending.promise;
   const parsed=JSON.parse(raw.replace(/^\uFEFF/,""));
   if(!parsed||typeof parsed.settings!=="object"||Array.isArray(parsed.settings)||parsed.schema?.preset?.type!=="enum"||parsed.schema?.telemetry?.type!=="enum")throw new Error("Native CLI response schema mismatch");
   return parsed.settings;
 }
 async function writeThroughNativeCli(cwd:string,key:NativeSettingKey,value:NativeSettingValue):Promise<void> {
   // Same verified-executable and profile-scope rules as the read fallback.
-  const direct=/^omp(?:\.exe)?$/i.test(basename(process.execPath));
-  if(!direct&&process.env.OMP_FREEHAND_NATIVE_CLI!=="1")throw new Error("No verified native executable");
+  const {executable,leadArgs}=verifiedNativeOmpCommand();
   if(process.argv.some(a=>a==="--profile"||a.startsWith("--profile=")))throw new Error("Explicit profile scope cannot be guaranteed");
-  const executable=direct?process.execPath:"omp";
   const pending=Promise.withResolvers<void>();
-  execFile(executable,["plugin","config","set",PLUGIN_NAME,key,String(value)],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error)=>error?pending.reject(error):pending.resolve());
+  execFile(executable,[...leadArgs,"plugin","config","set",PLUGIN_NAME,key,String(value)],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error)=>error?pending.reject(error):pending.resolve());
   await pending.promise;
 }
 // OMP's plugin settings API (extensibility/plugins), supplied by the plugin entry
@@ -1104,12 +1148,12 @@ async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:NativeSe
 }
 type UiPreferences = {telemetryInterval:number;statusIndicator:boolean;quietStartup:boolean;promptCache:boolean;uiTelemetry:boolean;adaptiveTelemetry:boolean;pressureThreshold:number}&ResolvedModeSettings;
 function effectiveUi(p:NativePreferences):UiPreferences{
-  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS] as unknown as {telemetry?:string}:null;
+  const preset=presetBundle(p.preset) as {telemetry?:string}|null;
   const telemetry=typeof p.telemetry==="string"&&p.telemetry!=="inherit"?p.telemetry:preset?.telemetry;
   return {telemetryInterval:typeof p.telemetryInterval==="number"?p.telemetryInterval:8,statusIndicator:p.statusIndicator!==false,quietStartup:p.quietStartup!==false,promptCache:p.promptCache!==false,uiTelemetry:telemetry==="ui",adaptiveTelemetry:telemetry==="adaptive",pressureThreshold:typeof p.pressureThreshold==="number"?p.pressureThreshold:60,...resolveModeSettings(p)};
 }
 function loadMode(p:NativePreferences,env=process.env.OMP_FREEHAND_DISCOVERABLE):"essential"|"discoverable" {return env==="1"?"discoverable":env==="0"?"essential":p.discovery==="discoverable"?"discoverable":"essential";}
-// The selected legacy row is already exact-model matched by the original V36 runtime.
+// The selected legacy row is already exact-model matched by the caller.
 // Native preferences cannot resurrect an unmatched model or create authorization.
 function mergePreferences<T extends {version:1;profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;customTools?:string[];promptProjectContext?:boolean;cues?:CueMode;meter?:boolean;contextAccess?:ContextAccess;transcriptScope?:TranscriptScope;compactionMode?:CompactionMode;compactionReserve?:number;reminders?:RemindersMode;ttsr?:TtsrMode;intentTracing?:IntentTracingMode;bashOutput?:BashOutputMode;autoPrune?:AutoPruneMode;meterStyle?:MeterStyle;editTiming?:EditTiming}>(base:T|null|undefined,unmatched:boolean,p:NativePreferences):T|null|undefined {
   if(unmatched)return undefined;
@@ -1117,7 +1161,7 @@ function mergePreferences<T extends {version:1;profile:string;promptMode:string;
   const hasOverride=overrideKeys.some(k=>{const v=p[k];return v!==undefined&&v!=="inherit";});
   if(!hasOverride)return base;
   const original=base??({version:1,profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,effortGrant:null} as T);
-  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS]:null;
+  const preset=presetBundle(p.preset);
   const out:{profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;[key:string]:unknown}={...original,...preset};
   if(p.promptMode&&p.promptMode!=="inherit")out.promptMode=String(p.promptMode);
   if(p.toolProfile&&p.toolProfile!=="inherit")out.profile=p.toolProfile==="native"?"context":String(p.toolProfile);
@@ -2783,7 +2827,7 @@ function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingValue>,s
       return `<fieldset><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p>${help}</fieldset>`;
     }
     if(field.type==="string"){
-      const placeholder=key==="customPresets"?' placeholder="name=freehand+compaction:native;other=hybrid+meterStyle:percent"':"";
+      const placeholder=key==="customPresets"?' placeholder="name=freehand+compaction:native;other=freehand-core+meterStyle:percent"':"";
       return `<fieldset><p>${label}<input type="text" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" spellcheck="false"${placeholder}${key==="agents"?" required":""}></p>${help}</fieldset>`;
     }
     return `<fieldset><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;
@@ -4621,7 +4665,7 @@ async function openSettingsWorkspace(
 }
 
 // ---- common.ts ----
-// Freehand V40: derived from the verified V36 source. OMP retains native authority.
+// The plugin layers over OMP; OMP retains native authority.
 // No global settings, provider permissions, or compaction policy are changed.
 const TOOL = "freehand_context";
 // Explicit startup opt-in only. Native OMP controls how discoverable tools are
@@ -4719,7 +4763,7 @@ function saveProfile(p:SavedProfile,profilePath:string|null=DEFAULT_PROFILE_PATH
   const payload=JSON.stringify(checked,null,2)+"\n";
   if(Buffer.byteLength(payload,"utf8")>65536) throw new Error("Freehand profile too large");
   const dir=dirname(profilePath);
-  mkdirSync(dir,{recursive:true});
+  mkdirSync(dir,{recursive:true,mode:0o700});
   const temp=join(dir,`.freehand-profile-${randomUUID()}.tmp`);
   try {writeFileSync(temp,payload,{encoding:"utf8",mode:0o600,flag:"wx"});renameSync(temp,profilePath);}
   finally {try{unlinkSync(temp);}catch(e:any){if(e?.code!=="ENOENT")throw e;}}
@@ -5150,7 +5194,7 @@ function assistantCandidates(messages:readonly any[], branch:readonly any[],ctx:
   const rows:AssistantRow[]=[];
   for(const active of activeMatches){
     let row=recorded.get(active.fingerprint), exact=!!row, normalized=false;
-    // Exact fingerprints retain V24/V25 compatibility; duplicates never get
+    // Exact fingerprints are matched first; duplicates never get
     // rescued by the structural fallback. Fallback requires unique identities
     // in the full branch and full request, even for structurally ineligible rows.
     if(counts.get(active.fingerprint)!==1){diagnostics.duplicateIdentity++;continue;}
@@ -5256,7 +5300,7 @@ function archivedResults(s:State, branch:readonly any[], queryRaw:unknown, offse
   return {status:"available",scope:"Recorded text-only tool results (including Freehand) on current branch, absent from last observed request context. Not proof of compaction; excludes other branches, sessions and child journals.",query,totalMatches:total,eligibleCount,offset,pageSize,returned:rows.length,nextOffset:offset+rows.length<total?offset+rows.length:null,results:rows,
     diagnostics:{ambiguousRowsExcluded:ambiguous,scannedChars,partialResults,searchCoverage:partialResults?"partial":"complete-for-eligible-records",maxSearchChars,maxPerResult},note:"Newest first. Use recall with an ID to read original text. Discovery does not reinsert or edit history; archived results are not active edit targets."};
 }
-// V33: read-only search of native indexed branch entries (not an independent
+// Read-only search of native indexed branch entries (not an independent
 // history database). No reasoning, tool arguments, custom records or provider payload.
 function historySearch(branch:readonly any[],queryRaw:unknown,offset:number,signal?:AbortSignal) {
   const q=typeof queryRaw==="string"?queryRaw.trim():"";
@@ -5295,7 +5339,7 @@ function historySearch(branch:readonly any[],queryRaw:unknown,offset:number,sign
 
 // Native output recovery discovery only. OMP owns spill creation, retention,
 // permission checks and reads. No filesystem access or tool execution here.
-// v19.4.x uses numeric spill IDs (local://N.log); do not construct other paths.
+// The host uses numeric spill IDs (local://N.log); do not construct other paths.
 function outputDiscovery(s:State, branch:readonly any[], id:unknown, ids:unknown, signal?:AbortSignal) {
   if(typeof id!=="string"||!id.trim()||id.length>256||ASSISTANT_ID.test(id)||(Array.isArray(ids)&&ids.length))return {status:"invalid-selection",note:"Supply one exact recorded tool result id from inspect or archive."};
   const recorded:Result[]=[];
@@ -5396,7 +5440,7 @@ function cacheAwareness(s:State, branch:readonly any[], ctx:any, edits:Map<strin
     recentRecordedCache:{samples:samples.length,maxSamples:8,cachedInputShare,input:samples.length?sums.input:null,cacheRead:samples.length?sums.cacheRead:null,cacheWrite:samples.length?sums.cacheWrite:null,scope:"Up to eight latest recorded same-model calls on current branch with known input/cache fields; unknown calls skipped. Historical, not a prediction."},
     note:"Zero-based position in last observed context hook array, not wire order or token count. Earlier edits may disturb a larger reusable prefix; provider cache policies vary. Suffix count is structural only, not expected cache misses, cost, or savings. No edits applied; batch only when useful."};
 }
-// V35: a read-only hierarchy over active, uniquely identifiable text results.
+// A read-only hierarchy over active, uniquely identifiable text results.
 // Group identifiers never authorize edits. Export/restore still require exact IDs.
 function contextGroups(s:State,branch:readonly any[],edits:Map<string,string>,queryRaw:unknown,idRaw:unknown,offset:number,signal?:AbortSignal) {
   if(!s.layout)return {status:"context-not-observed"};
@@ -5521,7 +5565,7 @@ function prepareTranscriptEdits(s:State, edits:Map<string,string>):Edit[] {
 const MAX_TRANSCRIPT_FILE_BYTES = 32 * 1024 * 1024;
 // A separate, replayable structural journal. Tool-result text remains in the
 // existing BATCH_ENTRY journal so every saved change stays independently
-// reversible and compatible with V40 overlays.
+// reversible and compatible with existing overlays.
 const TRANSCRIPT_ENTRY = "omp-freehand-transcript";
 const TRANSCRIPT_ENTRY_TYPE = TRANSCRIPT_ENTRY;
 const TRANSCRIPT_VERSION = 1;
@@ -7207,7 +7251,7 @@ function treeResources(ctx:any, signal?:AbortSignal, childOffset=0) {
               const rows:any[]=[];let bad=false;
               for(const line of lines){try{const parsed=JSON.parse(line);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("non-object record");rows.push(parsed);}catch{bad=true;break;}}
               if(bad){stats.skippedFiles++;continue;}
-              // OMP v19.4.9 stores an optional physical title slot BEFORE the
+              // The host stores an optional physical title slot BEFORE the
               // logical session header. Validate its shape like the native loader.
               if(rows[0]?.type==="title"){
                 const t=rows.shift();
@@ -7266,7 +7310,7 @@ function treeResources(ctx:any, signal?:AbortSignal, childOffset=0) {
   }catch{return unavailable("Journal accounting failed");}
 }
 
-// V32: inexpensive, cumulative native session snapshot; no journal traversal.
+// Inexpensive, cumulative native session snapshot; no journal traversal.
 // A zero native ledger is not proof of free inference. No wire/cache guarantees.
 
 type ReclaimableSummary = {
@@ -7717,7 +7761,7 @@ async function meterDetails(ctx: unknown, measurement?: ContextEditMeasurement, 
 }
 
 // ---- capabilities.ts ----
-// V31: one compact entry point; exact action names and authorization unchanged.
+// One compact entry point; exact action names and authorization unchanged.
 const HELP_TOPICS:Record<string,Record<string,string>> = {
   context:{inspect:"List active result IDs (offset pages 25).",groups:"Group active editable results by user turn or tool-call batch; query=turn|batch, optional id selects exact group; offset pages.",history:"Search recorded user/assistant/tool text on current branch (literal query, offset). For other sessions use native history:// where permitted.",archive:"Find inactive recorded text results (optional literal query, offset).",cache:"Inspect cache position of id or ids; historical cache share, not a prediction.",output:"Find native spill references for exact result id; use native read for raw data.",recall:"Read recorded original for exact id; query searches literal matching lines, offset pages.",shorten:"Replace exact active text result with shorter summary; id and summary required.",drop:"Hide old exact active text results by single id or batch ids (1–100 exact eligible tool-result IDs). A batch applies every applicable id in one reversible entry and reports skipped ids by reason (already edited, not eligible, too small, would not reduce); it fails only when none apply. Original retained.",restore:"Clear saved overlay for id or 1–100 exact ids.",reset:"Clear all saved overlays on current branch."},
   resources:{pulse:"Compact host context, recorded session cost/cache, elapsed time and reclaimable hotspot hints when pressure, cold-cache model switch, or a stale-output cleanup that pays back trips; unknown is not zero.",meter:"Detailed usage, native ledger and separate linked journal tree; offset pages child records. Never add these views.",breakdown:"Native host context categories.",effort:"Inspect effort grant; optional level changes only within user-authorized model ceiling.",models:"Authenticated model catalog; query, offset, or query=@role."},
@@ -7869,7 +7913,7 @@ function prepareSelectedTactics(base:string[], mode:PromptMode):{blocks:string[]
 }
 
 // Optional, deliberately selective prompt simplification. Only the exact native
-// General section of OMP 19.4.x is replaced; never replace whole system blocks.
+// General section of the host prompt is replaced; never replace whole system blocks.
 // Keep tool I/O, permissions, verification, delegation gates, and project rules.
 function prepareTactics(base:string[], mode:PromptMode):{blocks:string[];report:TacticsReport} {
   const unchanged=(status:string)=>({blocks:base,report:{mode,status,sections:[],savedChars:0}});
@@ -9721,7 +9765,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   function targetPreset(ctx:any,prefs?:NativePreferences):PresetTarget {
     const forced=sessionPresets.get(ctx?.sessionManager?.getSessionId?.());
     const custom=customPresets(prefs);
-    if(forced&&((RULE_PRESETS as readonly string[]).includes(forced)||custom.has(forced)))return {preset:forced,source:"session"};
+    if(forced&&(isLegacyPreset(forced)||(RULE_PRESETS as readonly string[]).includes(forced)||custom.has(forced)))return {preset:forced,source:"session"};
     // Model config beats role config when both match; the host lists matched roles agent-first.
     const matchedRoles=options.host?.matchedRoles?.(ctx,configuredTargetIds(prefs??{},"role"))??[];
     const exact=exactConfigTarget(prefs??{},modelKey(ctx),matchedRoles);
@@ -10193,7 +10237,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
             if(!isEffort(requested)||!before.allowed.includes(requested)) return reply(JSON.stringify({changed:false,reason:"Level is not supported or exceeds the user ceiling",...before},null,2));
             if(!isEffort(before.current)) return reply(JSON.stringify({changed:false,reason:"Current concrete effort unavailable; leave OMP in control",...before},null,2));
             if(requested===before.current) return reply(JSON.stringify({changed:false,reason:"Already at requested level",...before},null,2));
-            // The v19.4.9 host uses session.setThinkingLevel(level), persist=false by default.
+            // The host applies effort via session.setThinkingLevel(level), with persist=false by default.
             pi.setThinkingLevel(requested);
             const after=effortStatus(s,ctx);
             if(after.current!==requested) {
@@ -12235,7 +12279,7 @@ import {
 import { cfgTtsrEnabled } from "@oh-my-pi/pi-coding-agent/export/ttsr-settings";
 import { cfgShellMinimizerEnabled } from "@oh-my-pi/pi-coding-agent/exec/settings";
 import { resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls/local-root";
-// Structural handles verified against OMP 19.4.10; the host's generic handle
+// Structural handles matched to the host's handles; the host's generic handle
 // types do not unify with the adapter's minimal structural view.
 const handles = {
   findScopedSettings,

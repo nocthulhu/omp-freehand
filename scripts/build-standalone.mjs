@@ -21,7 +21,7 @@ for(const {source} of sources){
   }
 }
 const preamble=[...builtins].map(([specifier,names])=>`import { ${[...names].join(', ')} } from ${JSON.stringify(specifier)};`).join('\n')+'\n';
-const out=process.argv[2]?path.resolve(process.argv[2]):path.join(root,'dist','omp-freehand-v40.ts');
+const out=process.argv[2]?path.resolve(process.argv[2]):path.join(root,'dist','omp-freehand.ts');
 const body=sources.map(({name,source})=>`// ---- ${name}.ts ----\n`+source
   .replace(/^import\s+(?:type\s+)?(?:\{[^}]*\}|\*\s+as\s+\w+|\w+)\s+from\s+["'][^"']+["'];?\s*\n/gm,'')
   .replace(/^export\s+(?:type\s+)?\{[^}]*\};?\s*\n/gm,'')

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -11,8 +11,28 @@ const restart = 'Restart OMP to apply this change. This does not change running 
 const bypass = 'For a one-off launch without discovered extensions: omp --no-extensions (omit explicit -e paths).';
 const manifest = new URL('../package.json', import.meta.url);
 
+export async function runOmpWith(execFn, args, platform = process.platform) {
+  const opts = { windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024 };
+  try {
+    return (await execFn('omp', args, opts)).stdout;
+  } catch (error) {
+    // Node refuses to launch a Windows .cmd/.bat shim without a shell (EINVAL).
+    // Args here are internally built and validated, so the shell retry is safe.
+    if (platform !== 'win32' || error?.code !== 'EINVAL') throw error;
+    return (await execFn('omp', args, { ...opts, shell: true })).stdout;
+  }
+}
+
 async function runOmp(args) {
-  return (await exec('omp', args, { windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+  return runOmpWith(exec, args);
+}
+
+export function entryPointMatches(argvPath, moduleUrl) {
+  try {
+    return realpathSync(argvPath) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return false;
+  }
 }
 
 function parseArgs(argv) {
@@ -121,6 +141,6 @@ function nativeError(error) {
   return error.stderr?.trim() || error.message;
 }
 
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && entryPointMatches(process.argv[1], import.meta.url)) {
   process.exitCode = await runFreehand(process.argv.slice(2));
 }

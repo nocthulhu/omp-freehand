@@ -43,7 +43,7 @@ const msg=(id,role,content,more={})=>({id,type:'message',message:{role,content,.
 const usage=(cost=1)=>({input:10,output:5,cacheRead:90,cacheWrite:10,cost:{total:cost}});
 const legacy={version:1,profile:'context',memoryMode:'native',promptMode:'minimal',skillMode:'catalog',autoTelemetry:false,effortGrant:null};
 const model={provider:'test',id:'model',api:'anthropic-messages',thinking:{efforts:['low','medium','high','max']}};
-const temp=t=>{const d=fs.mkdtempSync(path.join(os.tmpdir(),'fh40-test-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));return d;};
+const temp=t=>{const d=fs.mkdtempSync(path.join(os.tmpdir(),'fh-test-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));return d;};
 const sample=()=>{const a=result('a','read','Case [ABC] '+'A'.repeat(500)),b=result('b','bash','Case [ABC] '+'B'.repeat(600)),c=result('c','grep','next evidence '+'C'.repeat(400));return [msg('u1','user','Case [ABC] requirement'),msg('a1','assistant',[text('Case [ABC] design'),{type:'thinking',thinking:'REASON_SECRET'},call('a','read'),call('b','bash')]),{id:'r1',type:'message',message:a},{id:'r2',type:'message',message:b},msg('u2','user',[text('next request')]),msg('a2','assistant',[call('c','grep')]),{id:'r3',type:'message',message:c}];};
 const zNode={optional(){return this}},z=new Proxy({}, {get:()=>()=>zNode});
 async function host(t,opt={}){
@@ -140,8 +140,8 @@ const j=JSON.parse;
 const transactionEntries=h=>h.branch.filter(e=>e.customType===TRANSCRIPT_TRANSACTION_ENTRY);
 const transactionCommits=h=>transactionEntries(h).filter(e=>e.data?.kind==='commit');
 const transactionRollbacks=h=>transactionEntries(h).filter(e=>e.data?.kind==='rollback');
-// Original source hash, plus pure-function parity against the exact V36 source.
-test('source is exact prior V36 benchmark hash',()=>assert.equal(createHash('sha256').update(fs.readFileSync(new URL('./fixtures/v36.ts',import.meta.url))).digest('hex'),'1cd025b70f31d3e065ea8c19943db90c65560d89eceacd19ad00991a88015726'));
+// Legacy standalone fixture hash, plus pure-function parity against it.
+test('legacy standalone fixture is unchanged',()=>assert.equal(createHash('sha256').update(fs.readFileSync(new URL('./fixtures/legacy-standalone.ts',import.meta.url))).digest('hex'),'1cd025b70f31d3e065ea8c19943db90c65560d89eceacd19ad00991a88015726'));
 test('manifest matches native preference schema',()=>{const m=j(fs.readFileSync(new URL('../package.json',import.meta.url)));assert.deepEqual(Object.keys(m.omp.settings).sort(),Object.keys(SETTINGS_SCHEMA).sort());for(const [k,s] of Object.entries(SETTINGS_SCHEMA)){const x=m.omp.settings[k];assert.equal(x.type,s.type);assert.equal(x.default,s.default);if(s.type==='enum')assert.deepEqual(x.values,s.values);if(s.type==='number'){assert.equal(x.min,s.min);assert.equal(x.max,s.max);}}});
 test('preferences reject malformed and ignore grants',()=>{const r=validateNativePreferences({preset:'balanced',telemetryInterval:2.5,contextEditing:'pause',statusIndicator:'true',effortGrant:{modelKey:'test/model',ceiling:'max'},dynamicGrant:['bash'],unknown:123});assert.deepEqual(r.preferences,{preset:'balanced'});assert.deepEqual(r.ignored.sort(),['contextEditing','statusIndicator','telemetryInterval']);});
 test('native inheritance preserves exact profile and grants',()=>{const base={...legacy,effortGrant:{modelKey:'test/model',ceiling:'max'}};assert.deepEqual(mergePreferences(base,false,{}),base);assert.deepEqual(mergePreferences(base,false,{preset:'balanced'}).effortGrant,base.effortGrant);assert.equal(mergePreferences(base,true,{preset:'raw'}),undefined);});
@@ -155,7 +155,7 @@ test('history search excludes reasoning/tool arguments and is literal',()=>{cons
 test('history bounds and cancellation',()=>{const r=historySearch([msg('h','user','x'.repeat(100000)+'tail')],'tail',0);assert.equal(r.coverage,'partial');assert.equal(r.totalMatches,0);assert.equal(historySearch(sample(),'abc',0,AbortSignal.abort()).status,'cancelled');});
 test('exact prompt cache hit, detects text or registry mutation',()=>{let n=0;const s={promptMode:'minimal',skillMode:'catalog'},b=['<skills>\nfoo: a detailed description here\n</skills>'],skills=[{name:'foo',description:'a detailed description here'}];const go=()=>prepareCached(s,b,skills,()=>{n++;const prepared=prepareCatalog(b,skills);return {prepared,tactics:prepareSelectedTactics(prepared.blocks,s.promptMode),report:{}}});assert.deepEqual(go(),go());assert.equal(n,1);skills[0].description='changed';go();assert.equal(n,2);b[0]+='!';go();assert.equal(n,3);s.promptMode='raw';go();assert.equal(n,4);});
 test('cache bounded and switchable, copies aliased host arrays',()=>{const s={promptMode:'normal',skillMode:'full'},b=['original'];const a=prepareCached(s,b,null,()=>({prepared:{blocks:b},tactics:{blocks:b}}));b[0]='modified';assert.equal(a.tactics.blocks[0],'original');assert.equal(promptCacheKey(['x'.repeat(524289)],[], 'normal','full'),null);s.uiPrefs={promptCache:false};prepareCached(s,b,[],()=>({prepared:{blocks:b},tactics:{blocks:b}}));assert.equal(s.promptCache,undefined);});
-test('pure V36 parity: profiles, help, history, groups, output, prompts, usage',async t=>{const d=temp(t),p=path.join(d,'baseline.ts');fs.writeFileSync(p,fs.readFileSync(new URL('./fixtures/v36.ts',import.meta.url),'utf8')+'\nexport {validateProfile,normalizeUsage,prepareCatalog,prepareSelectedTactics,operationHelp,historySearch,contextGroups,outputDiscovery,usageFrom,resourceLedger};\n');const old=await import(pathToFileURL(p));assert.deepEqual(validateProfile(legacy),old.validateProfile(legacy));for(const u of [undefined,{},usage(),{input:1},{input:0,output:0,cacheRead:0,cacheWrite:0,cost:{total:0}}])assert.deepEqual(normalizeUsage(u),old.normalizeUsage(u));const b=sample();assert.deepEqual(historySearch(b,'[abc]',0),old.historySearch(b,'[abc]',0));const active=b.filter(x=>x.message?.role==='toolResult').map(x=>x.message);const s={active,layout:{messageCount:b.length,positions:new Map(active.map((x,i)=>[x.toolCallId,[i]]))}};assert.deepEqual(contextGroups(s,b,new Map(),'turn',undefined,0),old.contextGroups(s,b,new Map(),'turn',undefined,0));assert.deepEqual(outputDiscovery(s,b,'a',undefined),old.outputDiscovery(s,b,'a',undefined));const ctxHelp=operationHelp('context'),oldCtxHelp=old.operationHelp('context');assert.equal(ctxHelp.topic,oldCtxHelp.topic);assert.deepEqual({...ctxHelp.actions,drop:oldCtxHelp.actions.drop,restore:oldCtxHelp.actions.restore},oldCtxHelp.actions);assert.match(ctxHelp.actions.drop,/ids/);assert.match(ctxHelp.actions.drop,/1–100 exact eligible/);assert.match(ctxHelp.actions.restore,/1–100/);assert.deepEqual(usageFrom(b),old.usageFrom(b));for(const m of ['normal','minimal','freehand','raw']){for(const p of [['base'],['You are a coding agent working in OMP.\nFreehand native-minimal template v30.']])assert.deepEqual(prepareSelectedTactics(p,m),old.prepareSelectedTactics(p,m));}const skills=[{name:'foo',description:'detailed explanation that is long enough to compress '.repeat(12)}];const base=[`<skills>\nfoo: ${skills[0].description.trim()}\n</skills>`];assert.deepEqual(prepareCatalog(base,skills),old.prepareCatalog(base,skills));});
+test('parity with the legacy standalone: profiles, help, history, groups, output, prompts, usage',async t=>{const d=temp(t),p=path.join(d,'baseline.ts');fs.writeFileSync(p,fs.readFileSync(new URL('./fixtures/legacy-standalone.ts',import.meta.url),'utf8')+'\nexport {validateProfile,normalizeUsage,prepareCatalog,prepareSelectedTactics,operationHelp,historySearch,contextGroups,outputDiscovery,usageFrom,resourceLedger};\n');const old=await import(pathToFileURL(p));assert.deepEqual(validateProfile(legacy),old.validateProfile(legacy));for(const u of [undefined,{},usage(),{input:1},{input:0,output:0,cacheRead:0,cacheWrite:0,cost:{total:0}}])assert.deepEqual(normalizeUsage(u),old.normalizeUsage(u));const b=sample();assert.deepEqual(historySearch(b,'[abc]',0),old.historySearch(b,'[abc]',0));const active=b.filter(x=>x.message?.role==='toolResult').map(x=>x.message);const s={active,layout:{messageCount:b.length,positions:new Map(active.map((x,i)=>[x.toolCallId,[i]]))}};assert.deepEqual(contextGroups(s,b,new Map(),'turn',undefined,0),old.contextGroups(s,b,new Map(),'turn',undefined,0));assert.deepEqual(outputDiscovery(s,b,'a',undefined),old.outputDiscovery(s,b,'a',undefined));const ctxHelp=operationHelp('context'),oldCtxHelp=old.operationHelp('context');assert.equal(ctxHelp.topic,oldCtxHelp.topic);assert.deepEqual({...ctxHelp.actions,drop:oldCtxHelp.actions.drop,restore:oldCtxHelp.actions.restore},oldCtxHelp.actions);assert.match(ctxHelp.actions.drop,/ids/);assert.match(ctxHelp.actions.drop,/1–100 exact eligible/);assert.match(ctxHelp.actions.restore,/1–100/);assert.deepEqual(usageFrom(b),old.usageFrom(b));for(const m of ['normal','minimal','freehand','raw']){for(const p of [['base'],['You are a coding agent working in OMP.\nFreehand native-minimal template v30.']])assert.deepEqual(prepareSelectedTactics(p,m),old.prepareSelectedTactics(p,m));}const skills=[{name:'foo',description:'detailed explanation that is long enough to compress '.repeat(12)}];const base=[`<skills>\nfoo: ${skills[0].description.trim()}\n</skills>`];assert.deepEqual(prepareCatalog(base,skills),old.prepareCatalog(base,skills));});
 test('headless startup: native selection, no dialogs/widgets, no precompact hook',async t=>{const h=await host(t,{saved:legacy});assert(h.selection.includes('freehand_context'));assert(h.selection.includes('task'));assert.equal(h.events.session_before_compact,undefined);assert.equal(h.status.length,0);await h.run('');assert.equal(h.dialogs.length,0);assert.equal(h.widgets.length,0);assert.match(h.notifications.at(-1).x,/^Freehand 0\.40\.1:/);});
 test('duplicate tool fails closed with selection unchanged',async t=>{const h=await host(t,{duplicate:true});assert.equal(h.sets,0);assert(!h.tools.freehand_context);assert.match(h.notifications.at(-1).x,/Duplicate/);});
 test('subagent cannot initialize or invoke Freehand',async t=>{const h=await host(t,{defer:true});await h.events.session_start({}, {...h.ctx,agent:{kind:'sub'}});assert(!h.tools.freehand_context);await h.events.session_start({},h.ctx);assert.match(await h.execute({action:'help'},{...h.ctx,agent:{kind:'sub'}}),/disabled/);});
@@ -185,7 +185,7 @@ test('statusbar sanitizes control characters and user-specific model grant',()=>
 test('native settings status is read-only and avoids unverified deep-link methods',async t=>{const h=await host(t,{ui:true,native:true,config:{preset:'balanced'}});let called=0;h.ctx.ui.openPluginSettings=async()=>{called++;throw Error('unverified API')};const st=j(await h.run('settings status'));assert.equal(st.settings.preferences.preset,'balanced');assert.equal(st.live.prompt,'minimal');assert.match(await h.run('status'),/prompt=minimal/);assert.equal(called,0);assert.equal(h.dialogs.length,0);assert.equal(h.writes.length,0);assert.equal(h.settingsReads,1);});
 test('profile save refuses unavailable scope instead of global fallback',async t=>{const h=await host(t,{noScope:true});assert.match(await h.run('profile save'),/refusing to write/);assert(!fs.existsSync(h.profilePath));});
 test('native ledger unknown and recursive missing usage not treated as zero',()=>{assert.equal(resourceLedger({sessionManager:{}}).status,'unavailable');assert.equal(usageFrom([msg('a','assistant',[],{usage:{input:0,output:0}})]).reportedCostUSD,null);assert.equal(treeResources({agent:{kind:'main'},sessionManager:{}}).status,'unavailable');});
-test('standalone bundle and core both leave an unassigned native inherit session on stock OMP',async t=>{const standalone=(await import('../dist/omp-freehand-v40.ts')).default;for(const factory of [standalone,freehand]){const h=await host(t,{factory,native:true,config:{preset:'inherit'}});assert.equal(h.tools.freehand_context,undefined);assert.equal(h.sets,0);assert.deepEqual(await h.prep(['base']),undefined);assert.match(await h.run('status'),/stock OMP for this session/);}});
+test('standalone bundle and core both leave an unassigned native inherit session on stock OMP',async t=>{const standalone=(await import('../dist/omp-freehand.ts')).default;for(const factory of [standalone,freehand]){const h=await host(t,{factory,native:true,config:{preset:'inherit'}});assert.equal(h.tools.freehand_context,undefined);assert.equal(h.sets,0);assert.deepEqual(await h.prep(['base']),undefined);assert.match(await h.run('status'),/stock OMP for this session/);}});
 test('plugin entrypoint src/index.ts wires native settings mode',async t=>{const events={},tools={},commands={};let active=['read','bash'];const pi={zod:z,on:(n,f)=>events[n]=f,registerTool:d=>tools[d.name]=d,registerCommand:(n,d)=>commands[n]=d,getActiveTools:()=>active.slice(),getAllTools:()=>active.map(name=>({name})),setActiveTools:async a=>{active=a.slice()},getThinkingLevel:()=>'high',setThinkingLevel:()=>{},appendEntry:async()=>{}};plugin(pi);assert.equal(typeof events.session_start,'function');assert.equal(typeof commands.freehand?.handler,'function');});
 test('adaptive telemetry and pressureThreshold validation and effectiveUi',()=>{const ok=validateNativePreferences({telemetry:'adaptive',pressureThreshold:75});assert.equal(ok.status,'native');assert.deepEqual(ok.ignored,[]);assert.equal(effectiveUi(ok.preferences).adaptiveTelemetry,true);assert.equal(effectiveUi(ok.preferences).uiTelemetry,false);assert.equal(effectiveUi(ok.preferences).pressureThreshold,75);assert.equal(mergePreferences(legacy,false,ok.preferences).autoTelemetry,false);assert.equal(validateNativePreferences({pressureThreshold:0}).ignored.length,0);assert.equal(validateNativePreferences({pressureThreshold:95}).ignored.length,0);assert.deepEqual(validateNativePreferences({pressureThreshold:-1}).ignored,['pressureThreshold']);assert.deepEqual(validateNativePreferences({pressureThreshold:96}).ignored,['pressureThreshold']);});
 test('headless RPC safety without ctx.ui or waitForIdle and Tern agent_view_changed',async t=>{const h=await host(t,{ui:true});const cap=compatibility(h.pi,h.ctx);assert.equal(cap.notify,true);assert.equal(cap.waitForIdle,true);assert.equal(cap.agentViewEvents,true);h.events.agent_view_changed({agentId:'sub-1'},h.ctx);assert.equal(h.status.at(-1).v,undefined);h.events.agent_view_changed({},h.ctx);assert.match(h.status.at(-1).v,/^FH:/);const bareCtx={...h.ctx,hasUI:false,ui:undefined,waitForIdle:undefined};assert.doesNotThrow(()=>notifyUI(bareCtx,'ok','info'));await assert.doesNotReject(async()=>{await h.commands.freehand.handler('status',bareCtx);await h.commands.freehand.handler('telemetry adaptive',bareCtx);await h.commands.freehand.handler('perf',bareCtx);await h.events.turn_end({message:{role:'assistant',usage:usage()}},bareCtx);});});
@@ -746,9 +746,9 @@ test('native settings form reports a project override after saving and reloading
 test('freehand preset: exact-model binding gives shell-first file access; other models stay stock',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'},saved:{...legacy,onlyModel:'test/model'}});assert.deepEqual(h.selection,['bash','task']);const prompt=await h.prep();assert(!prompt.systemPrompt.some(b=>/Freehand is optional/.test(b)));h.ctx.model={...model,id:'other'};assert.equal(await h.prep(),undefined);assert(h.selection.includes('read'));assert(!h.selection.includes('freehand_context'));});
 test('transcript file: shorten and group omission are adopted, journaled and projected',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'}});await h.prep();const status=JSON.parse(await h.run('transcript'));assert(status.path&&fs.existsSync(status.path));const doc=JSON.parse(fs.readFileSync(status.path,'utf8'));const a=doc.entries.find(e=>e.id==='a');a.text='summary of A';const cGroup=doc.entries.find(e=>e.id==='c').group;doc.entries=doc.entries.filter(e=>e.group!==cGroup);fs.writeFileSync(status.path,JSON.stringify(doc));await h.turn();const msgs=h.observe().messages;const ra=msgs.find(m=>m.toolCallId==='a');assert.match(ra.content[0].text,/summary of A/);assert(!msgs.some(m=>m.toolCallId==='c'));assert(!msgs.some(m=>m.role==='assistant'&&m.content.some(b=>b.type==='toolCall'&&b.id==='c')));assert(msgs.some(m=>m.toolCallId==='b'));const again=JSON.parse(fs.readFileSync(status.path,'utf8'));assert(!again.entries.some(e=>e.id==='c'));});
 test('transcript file: invalid edit is rejected whole and reported by the meter',async t=>{const h=await host(t,{native:true,config:{preset:'freehand'}});await h.prep();const {path:p}=JSON.parse(await h.run('transcript'));const doc=JSON.parse(fs.readFileSync(p,'utf8'));doc.entries.find(e=>e.id==='a').id='fabricated';fs.writeFileSync(p,JSON.stringify(doc));const before=h.branch.length;h.events.turn_start({turnIndex:9},h.ctx);const r=await h.toolResult({toolName:'write'});assert.ok(r&&/^\[harness\] .*transcript edit rejected/.test(r.additionalContext));assert.equal(h.branch.length,before);await h.events.turn_end({turnIndex:9,message:{role:'assistant',usage:usage()},toolResults:[h.branch.find(e=>e.id==='r3').message]},h.ctx);assert.equal(h.branch.length,before);assert.equal(JSON.parse(fs.readFileSync(p,'utf8')).entries.find(e=>e.id==='fabricated'),undefined);});
-test('meter: one neutral line per turn via tool_result additionalContext; cues off removes policy',async t=>{const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:3}});assert(h.selection.includes('freehand_context'));const p=await h.prep();assert(!p.systemPrompt.some(b=>/Freehand is optional/.test(b)));const end=i=>h.events.turn_end({turnIndex:i,message:{role:'assistant',content:[{type:'toolCall',id:'c'+i,name:'bash',arguments:{}}],usage:usage()},toolResults:[]},h.ctx);h.events.turn_start({turnIndex:1},h.ctx);const r1=await h.toolResult();const r2=await h.toolResult({toolName:'bash'});assert.ok(r1&&r1.additionalContext);assert.match(r1.additionalContext,/^\[harness\] turn 1 \| context /);assert.doesNotMatch(r1.additionalContext,/freehand_context|drop|shorten|no action/);assert.equal(r2.additionalContext,r1.additionalContext);await end(1);h.events.turn_start({turnIndex:2},h.ctx);assert.equal(await h.toolResult(),undefined);await end(2);h.events.turn_start({turnIndex:3},h.ctx);assert.equal(await h.toolResult(),undefined);await end(3);h.events.turn_start({turnIndex:4},h.ctx);const r4=await h.toolResult();assert.match(r4.additionalContext,/^\[harness\] turn 4 \| context /);});
+test('meter: one neutral line per turn via tool_result additionalContext; cues off removes policy',async t=>{const h=await host(t,{native:true,config:{preset:'freehand-core',memoryMode:'native',telemetryInterval:3}});assert(h.selection.includes('freehand_context'));const p=await h.prep();assert(!p.systemPrompt.some(b=>/Freehand is optional/.test(b)));const end=i=>h.events.turn_end({turnIndex:i,message:{role:'assistant',content:[{type:'toolCall',id:'c'+i,name:'bash',arguments:{}}],usage:usage()},toolResults:[]},h.ctx);h.events.turn_start({turnIndex:1},h.ctx);const r1=await h.toolResult();const r2=await h.toolResult({toolName:'bash'});assert.ok(r1&&r1.additionalContext);assert.match(r1.additionalContext,/^\[harness\] turn 1 \| context /);assert.doesNotMatch(r1.additionalContext,/freehand_context|drop|shorten|no action/);assert.equal(r2.additionalContext,r1.additionalContext);await end(1);h.events.turn_start({turnIndex:2},h.ctx);assert.equal(await h.toolResult(),undefined);await end(2);h.events.turn_start({turnIndex:3},h.ctx);assert.equal(await h.toolResult(),undefined);await end(3);h.events.turn_start({turnIndex:4},h.ctx);const r4=await h.toolResult();assert.match(r4.additionalContext,/^\[harness\] turn 4 \| context /);});
 test('meter: a final reply without tools delivers one meter at the next prompt',async t=>{
-  const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:1}});
+  const h=await host(t,{native:true,config:{preset:'freehand-core',memoryMode:'native',telemetryInterval:1}});
   const first=await h.prep(['base']);
   assert.equal(first.message,undefined);
   h.events.turn_start({turnIndex:0},h.ctx);
@@ -762,7 +762,7 @@ test('meter: a final reply without tools delivers one meter at the next prompt',
   assert.equal(again.message,undefined);
 });
 test('meter: a tool turn that already carried the meter is not repeated',async t=>{
-  const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:1}});
+  const h=await host(t,{native:true,config:{preset:'freehand-core',memoryMode:'native',telemetryInterval:1}});
   await h.prep(['base']);
   h.events.turn_start({turnIndex:0},h.ctx);
   const r=await h.toolResult();
@@ -772,7 +772,7 @@ test('meter: a tool turn that already carried the meter is not repeated',async t
   assert.equal(next.message,undefined);
 });
 test('meter: a prompt-delivered meter does not mask the next run first tool meter',async t=>{
-  const h=await host(t,{native:true,config:{preset:'hybrid',telemetryInterval:1}});
+  const h=await host(t,{native:true,config:{preset:'freehand-core',memoryMode:'native',telemetryInterval:1}});
   await h.prep(['base']);
   h.events.turn_start({turnIndex:0},h.ctx);
   await h.events.turn_end({turnIndex:0,message:{role:'assistant',content:[text('done')],usage:usage()},toolResults:[]},h.ctx);
@@ -790,7 +790,7 @@ test('descriptive prompt accepts host Skill objects in ctx.skills and still stri
     async clear(){return [];},
     async resolveTranscript(ctx){const file=path.join(ctx.cwd,'native-local','freehand-transcript.json');return {path:file,location:'native',address:'local://freehand-transcript.json',root:path.dirname(file)};},
   });
-  const h=await host(t,{native:true,config:{preset:'hybrid'},nativeAdapter:adapter});
+  const h=await host(t,{native:true,config:{preset:'freehand-core',memoryMode:'native'},nativeAdapter:adapter});
   h.ctx.skills=[{name:'alpha',description:'Alpha\nskill',filePath:'/s/alpha/SKILL.md',source:'user'}];
   // What OMP renders from the native template: the baked body, then the skills loop.
   const body=fs.readFileSync(path.join(h.dir,'native-local','freehand-system-prompt.md'),'utf8').split('{%')[0].trim();
@@ -810,7 +810,7 @@ test('descriptive template registers one exact pattern, follows model changes, a
       return {path:file,location:'native',address:'local://freehand-transcript.json',root:path.dirname(file)};
     },
   });
-  const h=await host(t,{native:true,config:{preset:'hybrid'},nativeAdapter:adapter});
+  const h=await host(t,{native:true,config:{preset:'freehand-core',memoryMode:'native'},nativeAdapter:adapter});
   assert.equal(syncs.at(-1).promptTemplate.pattern,'test/model');
   const file=path.join(h.dir,'native-local','freehand-system-prompt.md');
   assert.ok(fs.existsSync(file),'template written before the profile applies');
@@ -840,7 +840,7 @@ test('transcript location: a native adapter root is named as local:// and persis
       return {path:file,location:'native',address:'local://freehand-transcript.json',root:path.dirname(file)};
     },
   });
-  const h=await host(t,{native:true,config:{preset:'hybrid'},nativeAdapter:adapter});
+  const h=await host(t,{native:true,config:{preset:'freehand-core',memoryMode:'native'},nativeAdapter:adapter});
   const stock="You are omp's trusted coding assistant.\n\n\u2042 Runtime\nruntime\n\n\u2042 Tool Policy\npolicy";
   const prompt=await h.prep([stock]);
   const status=JSON.parse(await h.run('transcript'));
@@ -961,24 +961,24 @@ test('transcript file: immediate timing applies the same warm-cache edit',async 
 const pickStart = prefix => options => options.find(option => option.startsWith(prefix));
 
 test('preset manager rename retargets every rule that names the preset, in a valid order', async t => {
-  const h = await host(t, {ui:true, native:true, config:{customPresets:'fh=freehand+compaction:native;x=hybrid', agents:'main=fh,task', models:'*opus*=fh,*gpt*=x'}});
+  const h = await host(t, {ui:true, native:true, config:{customPresets:'fh=freehand+compaction:native;x=freehand-core+memoryMode:native', agents:'main=fh,task', models:'*opus*=fh,*gpt*=x'}});
   h.queue.push(pickStart('fh · yours'), 'Rename', 'shell');
   h.confirmQueue.push(true);
   await h.run('presets');
   assert.deepEqual(h.writes.map(({key,value}) => [key, value]), [
-    ['customPresets', 'fh=freehand+compaction:native;shell=freehand+compaction:native;x=hybrid'],
+    ['customPresets', 'fh=freehand+compaction:native;shell=freehand+compaction:native;x=freehand-core+memoryMode:native'],
     ['agents', 'main=shell,task'],
     ['models', '*opus*=shell,*gpt*=x'],
-    ['customPresets', 'shell=freehand+compaction:native;x=hybrid'],
+    ['customPresets', 'shell=freehand+compaction:native;x=freehand-core+memoryMode:native'],
   ]);
   for (let i = 1; i <= h.writes.length; i++) {
     const state = Object.fromEntries(h.writes.slice(0, i).map(({key,value}) => [key, value]));
-    assert.equal(validateNativePreferences({customPresets:'fh=freehand+compaction:native;x=hybrid', agents:'main=fh,task', models:'*opus*=fh,*gpt*=x', ...state}).ignored.length, 0, `step ${i} leaves valid settings`);
+    assert.equal(validateNativePreferences({customPresets:'fh=freehand+compaction:native;x=freehand-core+memoryMode:native', agents:'main=fh,task', models:'*opus*=fh,*gpt*=x', ...state}).ignored.length, 0, `step ${i} leaves valid settings`);
   }
 });
 
 test('preset manager refuses to delete a preset that rules still use, and deletes an unused one', async t => {
-  const h = await host(t, {ui:true, native:true, config:{customPresets:'fh=freehand+compaction:native;spare=hybrid', models:'*opus*=fh'}});
+  const h = await host(t, {ui:true, native:true, config:{customPresets:'fh=freehand+compaction:native;spare=freehand-core+memoryMode:native', models:'*opus*=fh'}});
   h.queue.push(pickStart('fh · yours'), 'Delete');
   await h.run('presets');
   assert.equal(h.writes.length, 0);
@@ -1490,7 +1490,7 @@ test('reminders: a stock session chosen by session override reports reminders fo
 });
 
 test('reminders: meter and progress combine into one identical string across concurrent results',async t=>{
-  const h=await host(t,{ui:true,native:true,config:{preset:'hybrid',telemetryInterval:3,progressUpdates:'on',progressSilentTurns:1,contextReminders:'off'}});
+  const h=await host(t,{ui:true,native:true,config:{preset:'freehand-core',memoryMode:'native',telemetryInterval:3,progressUpdates:'on',progressSilentTurns:1,contextReminders:'off'}});
   await h.prep();h.events.turn_start({turnIndex:0},h.ctx);
   silentReply(h,'m1');
   const [first,second,third]=await Promise.all([h.toolResult({toolName:'read'}),h.toolResult({toolName:'bash'}),h.toolResult({toolName:'grep'})]);

@@ -12,7 +12,7 @@ const KILL_GRACE_MS = 1000;
 const USAGE = [
   'Usage: node scripts/check-omp-result.mjs -- <command> [args...]',
   '',
-  `Runs <command> with [args...] directly, with no shell, bounded to ${COMPLETION_CHECK_TIMEOUT_MS / 1000} s.`,
+  `Runs <command> with [args...] directly, with no shell, bounded to ${COMPLETION_CHECK_TIMEOUT_MS / 1000} s. On Windows the command must be a native executable, not a .cmd/.bat shim.`,
   'Prints one JSON receipt on stdout. Exit status: 0 passed, 1 failed, 124 timed out,',
   '126 unsupported or not executable, 127 not found, 2 usage error.',
 ].join('\n');
@@ -105,6 +105,14 @@ export async function runCompletionCli(argv, io = {}) {
   return exitCodeFor(outcome);
 }
 
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export function entryPointMatches(argvPath, moduleUrl) {
+  try {
+    return realpathSync(argvPath) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return false;
+  }
+}
+
+if (process.argv[1] && entryPointMatches(process.argv[1], import.meta.url)) {
   process.exitCode = await runCompletionCli(process.argv.slice(2));
 }

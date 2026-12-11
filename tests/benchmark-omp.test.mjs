@@ -321,7 +321,7 @@ test('child environment is an allowlist rooted in the disposable HOME', () => {
     OMP_PROFILE: 'work', PI_CODING_AGENT_DIR: '/real/agent', XDG_CONFIG_HOME: '/real/xdg', TERN_PANE: '7', TERM_PROGRAM: 'Tern',
     ANTHROPIC_API_KEY: 'sk-test-value-1234567890', UNRELATED: 'x',
   };
-  const env = buildChildEnv({ home, tmp, source });
+  const env = buildChildEnv({ home, tmp, source, platform: 'win32' });
   assert.equal(env.HOME, home);
   assert.equal(env.USERPROFILE, home);
   assert.equal(env.APPDATA, path.join(home, 'AppData', 'Roaming'));
@@ -333,6 +333,28 @@ test('child environment is an allowlist rooted in the disposable HOME', () => {
     assert.equal(Object.hasOwn(env, name), false, name);
   }
   assert.equal(buildChildEnv({ home, tmp, passEnv: ['ANTHROPIC_API_KEY'], source }).ANTHROPIC_API_KEY, 'sk-test-value-1234567890');
+});
+
+test('child env and HOME guard follow the injected platform', () => {
+  const home = path.join(os.tmpdir(), 'bench-run', 'home');
+  const tmp = path.join(os.tmpdir(), 'bench-run', 'tmp');
+  for (const platform of ['linux', 'darwin']) {
+    const env = buildChildEnv({ home, tmp, source: {}, platform });
+    assert.equal(env.HOME, home, platform);
+    assert.equal(env.TMPDIR, tmp, platform);
+    assert.equal(env.TEMP, tmp, platform);
+    assert.equal(Object.hasOwn(env, 'APPDATA'), false, platform);
+    assert.equal(Object.hasOwn(env, 'LOCALAPPDATA'), false, platform);
+  }
+  const realHome = path.join(os.tmpdir(), 'real-home-case');
+  const caseVariant = path.join(os.tmpdir(), 'REAL-HOME-CASE');
+  assert.throws(() => assertIsolatedHome(caseVariant, realHome, 'darwin'), /real user configuration/);
+  assert.equal(assertIsolatedHome(caseVariant, realHome, 'linux'), path.resolve(caseVariant));
+});
+
+test('redaction scrubs a path written with either separator', () => {
+  assert.equal(redact('at C:/repo/x.ts and C:\\repo\\x.ts', { paths: [['C:/repo', '[repo]']] }), 'at [repo]/x.ts and [repo]\\x.ts');
+  assert.equal(redact('at C:/repo/x.ts and C:\\repo\\x.ts', { paths: [['C:\\repo', '[repo]']] }), 'at [repo]/x.ts and [repo]\\x.ts');
 });
 
 test('the benchmark HOME may not be the real home or reach into the real .omp', () => {

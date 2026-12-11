@@ -139,7 +139,7 @@ export function treeResources(ctx:any, signal?:AbortSignal, childOffset=0) {
               const rows:any[]=[];let bad=false;
               for(const line of lines){try{const parsed=JSON.parse(line);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("non-object record");rows.push(parsed);}catch{bad=true;break;}}
               if(bad){stats.skippedFiles++;continue;}
-              // OMP v19.4.9 stores an optional physical title slot BEFORE the
+              // The host stores an optional physical title slot BEFORE the
               // logical session header. Validate its shape like the native loader.
               if(rows[0]?.type==="title"){
                 const t=rows.shift();
@@ -198,7 +198,7 @@ export function treeResources(ctx:any, signal?:AbortSignal, childOffset=0) {
   }catch{return unavailable("Journal accounting failed");}
 }
 
-// V32: inexpensive, cumulative native session snapshot; no journal traversal.
+// Inexpensive, cumulative native session snapshot; no journal traversal.
 // A zero native ledger is not proof of free inference. No wire/cache guarantees.
 
 export type ReclaimableSummary = {

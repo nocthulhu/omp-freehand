@@ -88,7 +88,7 @@ export function prepareSelectedTactics(base:string[], mode:PromptMode):{blocks:s
 }
 
 // Optional, deliberately selective prompt simplification. Only the exact native
-// General section of OMP 19.4.x is replaced; never replace whole system blocks.
+// General section of the host prompt is replaced; never replace whole system blocks.
 // Keep tool I/O, permissions, verification, delegation gates, and project rules.
 export function prepareTactics(base:string[], mode:PromptMode):{blocks:string[];report:TacticsReport} {
   const unchanged=(status:string)=>({blocks:base,report:{mode,status,sections:[],savedChars:0}});

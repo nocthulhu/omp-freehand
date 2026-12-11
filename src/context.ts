@@ -180,7 +180,7 @@ export function assistantCandidates(messages:readonly any[], branch:readonly any
   const rows:AssistantRow[]=[];
   for(const active of activeMatches){
     let row=recorded.get(active.fingerprint), exact=!!row, normalized=false;
-    // Exact fingerprints retain V24/V25 compatibility; duplicates never get
+    // Exact fingerprints are matched first; duplicates never get
     // rescued by the structural fallback. Fallback requires unique identities
     // in the full branch and full request, even for structurally ineligible rows.
     if(counts.get(active.fingerprint)!==1){diagnostics.duplicateIdentity++;continue;}
@@ -286,7 +286,7 @@ export function archivedResults(s:State, branch:readonly any[], queryRaw:unknown
   return {status:"available",scope:"Recorded text-only tool results (including Freehand) on current branch, absent from last observed request context. Not proof of compaction; excludes other branches, sessions and child journals.",query,totalMatches:total,eligibleCount,offset,pageSize,returned:rows.length,nextOffset:offset+rows.length<total?offset+rows.length:null,results:rows,
     diagnostics:{ambiguousRowsExcluded:ambiguous,scannedChars,partialResults,searchCoverage:partialResults?"partial":"complete-for-eligible-records",maxSearchChars,maxPerResult},note:"Newest first. Use recall with an ID to read original text. Discovery does not reinsert or edit history; archived results are not active edit targets."};
 }
-// V33: read-only search of native indexed branch entries (not an independent
+// Read-only search of native indexed branch entries (not an independent
 // history database). No reasoning, tool arguments, custom records or provider payload.
 export function historySearch(branch:readonly any[],queryRaw:unknown,offset:number,signal?:AbortSignal) {
   const q=typeof queryRaw==="string"?queryRaw.trim():"";
@@ -325,7 +325,7 @@ export function historySearch(branch:readonly any[],queryRaw:unknown,offset:numb
 
 // Native output recovery discovery only. OMP owns spill creation, retention,
 // permission checks and reads. No filesystem access or tool execution here.
-// v19.4.x uses numeric spill IDs (local://N.log); do not construct other paths.
+// The host uses numeric spill IDs (local://N.log); do not construct other paths.
 export function outputDiscovery(s:State, branch:readonly any[], id:unknown, ids:unknown, signal?:AbortSignal) {
   if(typeof id!=="string"||!id.trim()||id.length>256||ASSISTANT_ID.test(id)||(Array.isArray(ids)&&ids.length))return {status:"invalid-selection",note:"Supply one exact recorded tool result id from inspect or archive."};
   const recorded:Result[]=[];
@@ -426,7 +426,7 @@ export function cacheAwareness(s:State, branch:readonly any[], ctx:any, edits:Ma
     recentRecordedCache:{samples:samples.length,maxSamples:8,cachedInputShare,input:samples.length?sums.input:null,cacheRead:samples.length?sums.cacheRead:null,cacheWrite:samples.length?sums.cacheWrite:null,scope:"Up to eight latest recorded same-model calls on current branch with known input/cache fields; unknown calls skipped. Historical, not a prediction."},
     note:"Zero-based position in last observed context hook array, not wire order or token count. Earlier edits may disturb a larger reusable prefix; provider cache policies vary. Suffix count is structural only, not expected cache misses, cost, or savings. No edits applied; batch only when useful."};
 }
-// V35: a read-only hierarchy over active, uniquely identifiable text results.
+// A read-only hierarchy over active, uniquely identifiable text results.
 // Group identifiers never authorize edits. Export/restore still require exact IDs.
 export function contextGroups(s:State,branch:readonly any[],edits:Map<string,string>,queryRaw:unknown,idRaw:unknown,offset:number,signal?:AbortSignal) {
   if(!s.layout)return {status:"context-not-observed"};

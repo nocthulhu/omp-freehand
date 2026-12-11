@@ -158,7 +158,7 @@ test('native template body is prefix-first and template-syntax safe; the stock s
 });
 
 test('native template writes once and rewrites only when its content changes',t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fh40-template-'));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fh-template-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const file=path.join(dir,DESCRIPTIVE_TEMPLATE_FILENAME);
   assert.equal(writeDescriptiveTemplate(file,options({skills:'full'})).status,'written');

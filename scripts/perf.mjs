@@ -8,9 +8,9 @@ import {performance} from 'node:perf_hooks';
 import {prepareCatalog,prepareSelectedTactics} from '../src/prompt.ts';
 import {prepareCached} from '../src/perf.ts';
 import {scanContextBranch,readEdits,isResult} from '../src/context.ts';
-const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fh40-perf-'));
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fh-perf-'));
 try {
- const oldFile=path.join(dir,'v36.ts');fs.writeFileSync(oldFile,fs.readFileSync(new URL('../tests/fixtures/v36.ts',import.meta.url),'utf8')+'\nexport {prepareCatalog,prepareSelectedTactics,readEdits,isResult};\n');
+ const oldFile=path.join(dir,'legacy-standalone.ts');fs.writeFileSync(oldFile,fs.readFileSync(new URL('../tests/fixtures/legacy-standalone.ts',import.meta.url),'utf8')+'\nexport {prepareCatalog,prepareSelectedTactics,readEdits,isResult};\n');
  const old=await import(pathToFileURL(oldFile));
  const skills=Array.from({length:120},(_,i)=>({name:`skill-${i}`,description:`Native skill ${i}: use this documented workflow when applicable. `+'Detailed verified guidance and constraints. '.repeat(7)}));
  const base=['Ordinary native system prompt.\n<skills>\n'+skills.map(s=>`${s.name}: ${s.description}`).join('\n')+'\n</skills>\n<repo-rules>\nPreserve project rules.\n</repo-rules>'];
@@ -26,7 +26,7 @@ try {
  assert.deepEqual(oldScan(),newScan());
  const median=xs=>xs.slice().sort((a,b)=>a-b)[Math.floor(xs.length/2)];
  let sink=0;
- function compare(name,a,b,n){for(let i=0;i<30;i++){a();b();}const timings=[[],[]];for(let r=0;r<9;r++){for(const k of r%2?[1,0]:[0,1]){const f=k?b:a,t=performance.now();for(let i=0;i<n;i++){const v=f();sink+=v?.edits?.size??v?.report?.chars??0;}timings[k].push((performance.now()-t)/n);}}const base=median(timings[0]),newer=median(timings[1]);return {name,iterationsPerRound:n,rounds:9,v36MedianMs:base,v40MedianMs:newer,ratioV40toV36:newer/base,changePercent:(newer/base-1)*100};}
+ function compare(name,a,b,n){for(let i=0;i<30;i++){a();b();}const timings=[[],[]];for(let r=0;r<9;r++){for(const k of r%2?[1,0]:[0,1]){const f=k?b:a,t=performance.now();for(let i=0;i<n;i++){const v=f();sink+=v?.edits?.size??v?.report?.chars??0;}timings[k].push((performance.now()-t)/n);}}const base=median(timings[0]),newer=median(timings[1]);return {name,iterationsPerRound:n,rounds:9,baselineMedianMs:base,currentMedianMs:newer,ratioCurrentToBaseline:newer/base,changePercent:(newer/base-1)*100};}
  const report={node:process.version,platform:process.platform,scope:'Local synthetic CPU only; no inference, provider cache, actual OMP event runtime or billing. Cache-hit workload is deliberately favorable. Cold/miss includes key construction. Timing varies by machine.',cases:[compare('exact repeated prompt/skill projection (warm cache)',oldPrep,newPrep,150),compare('forced cache miss with equal source contents',oldPrep,()=>prepareCached({promptMode:'minimal',skillMode:'catalog'},base,skills,current),100),compare('24,000-entry branch scan with edits and duplicates',oldScan,newScan,100)],fixture:{skills:skills.length,promptChars:base[0].length,branchEntries:branch.length,activePositions:positions.size},cacheStats:state.perf,parity:'assert.deepEqual passed for all compared operations',sink};
  console.log(JSON.stringify(report,null,2));
 } finally {fs.rmSync(dir,{recursive:true,force:true});}

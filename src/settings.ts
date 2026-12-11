@@ -1,7 +1,6 @@
 import {execFile} from "node:child_process";
-import {basename} from "node:path";
 import {SETTING_DOCS, schemaDescription} from "./setting-docs.ts";
-// V40: Native plugin configuration. OMP owns reading/merging/writing its settings.
+// Native plugin configuration. OMP owns reading/merging/writing its settings.
 // This adapter only consumes allowlisted preference fields. Neither project settings
 // nor a preset can create an effort grant, an assistant grant, or a dynamic tool grant.
 export const PLUGIN_NAME = "omp-freehand";
@@ -9,11 +8,31 @@ export const VERSION = "0.40.1";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
 // Stable command IDs, in order from fewer harness instructions to full OMP.
-export const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","hybrid","freehand-omp","economy","raw","autonomous","headless","lite","worker","balanced","guided","native"] as const;
+export const ACTIVE_PRESET_BASES = ["unchained","freehand","freehand-core","freehand-omp","raw","autonomous","headless","lite","worker","balanced","guided","native"] as const;
 export type PresetBase = typeof ACTIVE_PRESET_BASES[number];
 export const PRESET_SPECTRUM = [...ACTIVE_PRESET_BASES,"stock"] as const;
 export const RULE_PRESETS = [...PRESET_SPECTRUM,"off"] as const;
 export type RulePreset = typeof RULE_PRESETS[number];
+// Preset names saved by older configurations, migrated when read. Routing and
+// session references keep the legacy name until resolution, where the migrated
+// base and overrides are applied; settings that store a full definition (the
+// global preset's sibling fields, custom presets, model/role configs) carry
+// the overrides explicitly.
+export const LEGACY_PRESET_MIGRATIONS = {
+  hybrid:{base:"freehand-core",overrides:{memoryMode:"native"}},
+  economy:{base:"freehand-omp",overrides:{}},
+} as const;
+export type LegacyPreset = keyof typeof LEGACY_PRESET_MIGRATIONS;
+export const isLegacyPreset=(v:string):v is LegacyPreset=>Object.prototype.hasOwnProperty.call(LEGACY_PRESET_MIGRATIONS,v);
+export function migratedPresetName(name:string):string {
+  return isLegacyPreset(name)?LEGACY_PRESET_MIGRATIONS[name].base:name;
+}
+function presetBundle(name:unknown):Record<string,unknown>|null {
+  if(typeof name!=="string")return null;
+  if(Object.prototype.hasOwnProperty.call(PRESETS,name))return PRESETS[name as keyof typeof PRESETS] as Record<string,unknown>;
+  if(isLegacyPreset(name)){const migration=LEGACY_PRESET_MIGRATIONS[name];return {...PRESETS[migration.base],...migration.overrides};}
+  return null;
+}
 export const SETTINGS_SCHEMA = {
   preset:{type:"enum",values:["inherit",...RULE_PRESETS],default:"inherit",description:schemaDescription("preset")},
   promptMode:{type:"enum",values:["inherit","normal","minimal","freehand","descriptive","raw"],default:"inherit",description:schemaDescription("promptMode")},
@@ -75,7 +94,7 @@ export type ResolvedModeSettings = {cues:CueMode;meter:boolean;meterStyle:MeterS
 // Structural base for per-model/profile defaults. Missing or "inherit" native
 export type ModeSettingsBase = Partial<ResolvedModeSettings>&{telemetry?:string;compaction?:"native"|"last-resort"|"freehand"};
 export function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|null):ResolvedModeSettings {
-  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS]:null;
+  const preset=presetBundle(p.preset);
   const b:ModeSettingsBase={...(base??{}),...(preset??{})};
   const cues:CueMode=p.cues==="on"||p.cues==="off"?p.cues:b.cues==="on"||b.cues==="off"?b.cues:"on";
   const telemetry=typeof p.telemetry==="string"&&p.telemetry!=="inherit"?p.telemetry:null;
@@ -104,7 +123,7 @@ export function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|n
 // schema default (numbers, bounded by the schema). Full OMP (stock) and
 // Off presets stay silent even when a value is saved.
 export function resolveReminderSettings(p:NativePreferences):ResolvedReminderSettings {
-  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS] as unknown as Partial<ResolvedReminderSettings>:null;
+  const preset=presetBundle(p.preset) as Partial<ResolvedReminderSettings>|null;
   const silent=p.preset==="stock"||p.preset==="off";
   const progressUpdates:ProgressUpdatesMode=silent||p.progressUpdates==="off"||(p.progressUpdates!=="on"&&preset?.progressUpdates!=="on")?"off":"on";
   const contextReminders:ContextRemindersMode=silent?"off":p.contextReminders==="adaptive"||p.contextReminders==="periodic"||p.contextReminders==="off"?p.contextReminders:preset?.contextReminders==="adaptive"||preset?.contextReminders==="periodic"||preset?.contextReminders==="off"?preset.contextReminders:"off";
@@ -128,9 +147,7 @@ export const PRESETS = {
   unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off",contextReminders:"off"},
   freehand:PURE_FREEHAND,
   "freehand-core":{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both"},
-  hybrid:{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both",memoryMode:"native"},
-  "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native"},
-  economy:{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native",editTiming:"cache-aware",contextReminders:"adaptive"},
+  "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native",editTiming:"cache-aware"},
   headless:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",editTiming:"cache-aware",progressUpdates:"off",contextReminders:"adaptive"},
   lite:{profile:"hybrid",promptMode:"minimal",skillMode:"off",memoryMode:"lean",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",progressUpdates:"off",contextReminders:"off"},
   worker:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"lean",autoTelemetry:false,cues:"off",contextAccess:"tool",compaction:"native",compactionMode:"native",progressUpdates:"off",contextReminders:"off"},
@@ -142,11 +159,11 @@ export type CustomPresetMap = ReadonlyMap<string,CustomPresetDefinition>;
 export type AgentScope = {main:boolean;all:boolean;names:string[];presets:Record<string,string>};
 const isRulePreset=(v:string):v is RulePreset=>(RULE_PRESETS as readonly string[]).includes(v);
 const CUSTOM_PRESET_NAME=/^(?=.*[a-z0-9])[a-z0-9_-]{1,64}$/;
-const RESERVED_CUSTOM_PRESET_NAMES=[...RULE_PRESETS,"inherit","auto"];
+const RESERVED_CUSTOM_PRESET_NAMES=[...RULE_PRESETS,...Object.keys(LEGACY_PRESET_MIGRATIONS),"inherit","auto"];
 const CUSTOM_PRESET_FORBIDDEN_KEYS=new Set(["preset","agents","models","custompresets","myconfig","targetconfigs","discovery"]);
 const hasOwn=(value:object,key:string)=>Object.prototype.hasOwnProperty.call(value,key);
 function knownPreset(value:string,custom?:CustomPresetMap):boolean {
-  return isRulePreset(value)||!!custom?.has(value);
+  return isRulePreset(value)||isLegacyPreset(value)||!!custom?.has(value);
 }
 function presetNames(custom?:CustomPresetMap):string[] {
   return [...RULE_PRESETS,...[...(custom?.keys()??[])].filter(name=>!isRulePreset(name))];
@@ -165,7 +182,9 @@ export function parseCustomPresets(text:unknown):Map<string,CustomPresetDefiniti
     if(presets.has(name))return {error:`Custom preset "${name}" is defined more than once.`};
     const pieces=entry.slice(equals+1).split("+").map(part=>part.trim());
     if(!pieces.length||pieces.some(part=>!part))return {error:`Invalid custom preset "${name}"; use a built-in base followed by setting:value overrides.`};
-    const base=pieces.shift()!.toLowerCase();
+    let base=pieces.shift()!.toLowerCase();
+    const migration=isLegacyPreset(base)?LEGACY_PRESET_MIGRATIONS[base]:undefined;
+    if(migration)base=migration.base;
     if(!(ACTIVE_PRESET_BASES as readonly string[]).includes(base))return {error:`Invalid base preset "${base}" for ${name}; use an active built-in preset (${ACTIVE_PRESET_BASES.join(", ")}). Custom presets cannot be nested.`};
     const overrides:NativePreferences={};
     const seen=new Set<string>();
@@ -193,6 +212,7 @@ export function parseCustomPresets(text:unknown):Map<string,CustomPresetDefiniti
       if(!nativeSettingValueValid(key,field,value))return {error:`Invalid value "${rawValue}" for custom preset setting ${key}.`};
       overrides[key]=value;
     }
+    if(migration)for(const [key,value] of Object.entries(migration.overrides))if(!(key in overrides))overrides[key as NativeSettingKey]=value;
     presets.set(name,{base:base as RulePreset,overrides});
   }
   return presets;
@@ -219,7 +239,8 @@ export function formatConfigSpec(definition:CustomPresetDefinition):string {
 // otherwise native. Global explicit fields are not copied in, because an exact config is a
 // complete definition.
 export function targetDefaultDraft(prefs:NativePreferences):CustomPresetDefinition {
-  const base=(ACTIVE_PRESET_BASES as readonly unknown[]).includes(prefs.preset)?prefs.preset as PresetBase:"native";
+  const migrated=typeof prefs.preset==="string"?migratedPresetName(prefs.preset):undefined;
+  const base=migrated!==undefined&&(ACTIVE_PRESET_BASES as readonly unknown[]).includes(migrated)?migrated as PresetBase:"native";
   return {base,overrides:{}};
 }
 // True when a global feature field is saved explicitly; it applies unless an exact config replaces it.
@@ -541,16 +562,17 @@ export function sessionPreset(scope:AgentScope,rules:readonly ModelRule[],agent:
   const name=agent?.kind==="main"?"main":typeof agent?.name==="string"?agent.name.trim().toLowerCase():"";
   if(hasOwn(scope.presets,name))return {preset:scope.presets[name],source:"agent",rule:name};
   if(agent?.kind==="sub"&&hasOwn(scope.presets,"all"))return {preset:scope.presets.all,source:"agent",rule:"all"};
-  return {preset:typeof global==="string"&&isRulePreset(global)?global:"inherit",source:"global"};
+  return {preset:typeof global==="string"&&(isRulePreset(global)||isLegacyPreset(global))?global:"inherit",source:"global"};
 }
 function presetDefinition(name:string,prefs:NativePreferences):CustomPresetDefinition|undefined {
   if(isRulePreset(name))return {base:name,overrides:{}};
+  if(isLegacyPreset(name)){const migration=LEGACY_PRESET_MIGRATIONS[name];return {base:migration.base,overrides:{...migration.overrides}};}
   const parsed=parseCustomPresets(typeof prefs.customPresets==="string"?prefs.customPresets:"");
   return "error" in parsed?undefined:parsed.get(name);
 }
 function presetPreferenceKeys(base:RulePreset,overrides:NativePreferences):Set<NativeSettingKey> {
   const specified=new Set<NativeSettingKey>();
-  const bundle=PRESETS[base as keyof typeof PRESETS] as Record<string,unknown>|undefined;
+  const bundle=presetBundle(base)??undefined;
   for(const key of Object.keys(bundle??{})){
     const mapped=key==="profile"?"toolProfile":key==="compactionMode"?"compaction":key==="autoTelemetry"?"telemetry":key;
     if(hasOwn(SETTINGS_SCHEMA,mapped))specified.add(mapped as NativeSettingKey);
@@ -576,7 +598,10 @@ export function resolvedPresetPreferences(prefs:NativePreferences,target:PresetT
     }
   }
   if(target.source==="global"){
-    if(target.preset!=="inherit"&&isRulePreset(target.preset))out.preset=target.preset;
+    if(target.preset!=="inherit"&&(isRulePreset(target.preset)||isLegacyPreset(target.preset))){
+      out.preset=migratedPresetName(target.preset);
+      if(isLegacyPreset(target.preset))for(const [key,value] of Object.entries(LEGACY_PRESET_MIGRATIONS[target.preset].overrides)){const settingKey=key as NativeSettingKey;if(out[settingKey]===undefined||out[settingKey]==="inherit")out[settingKey]=value;}
+    }
     return out;
   }
   const definition=presetDefinition(target.preset,prefs);
@@ -711,34 +736,54 @@ export function validateNativePreferences(value:unknown):SettingsSnapshot {
   }
   for(const key of Object.keys(SETTINGS_SCHEMA) as (keyof typeof SETTINGS_SCHEMA)[]) {
     if(key==="customPresets"||!hasOwn(source,key))continue;
+    if(key==="preset"&&typeof source[key]==="string"&&isLegacyPreset(source[key] as string)){
+      preferences.preset=migratedPresetName(source[key] as string);
+      continue;
+    }
     const field=SETTINGS_SCHEMA[key],v=source[key];
     const ok=nativeSettingValueValid(key,field,v,custom);
     if(ok)Object.assign(preferences,{[key]:v as NativeSettingValue}); else ignored.push(key);
   }
+  if(typeof source.preset==="string"&&isLegacyPreset(source.preset))for(const [key,value] of Object.entries(LEGACY_PRESET_MIGRATIONS[source.preset].overrides)){const settingKey=key as NativeSettingKey;if(preferences[settingKey]===undefined||preferences[settingKey]==="inherit")preferences[settingKey]=value;}
   // Unknown keys, including grants, deliberately never enter the projection.
   return {status:"native",preferences,ignored};
+}
+// The executable to run for the CLI fallback, or null when this process is not
+// verifiably OMP: either OMP itself, or node/bun running OMP's entry point.
+// Entry paths are taken as given so tests can exercise every shape.
+export function nativeOmpCommand(execPath:string=process.execPath,entryPoint?:string):{executable:string;leadArgs:string[]}|null {
+  const fileName=(path:string):string=>path.split(/[\\/]/).pop()??"";
+  const executableName=fileName(execPath);
+  if(/^omp(?:\.exe)?$/i.test(executableName))return {executable:execPath,leadArgs:[]};
+  const entry=entryPoint??process.argv[1];
+  if(entry&&/^(?:node|bun)(?:\.exe)?$/i.test(executableName)&&/^omp(?:\.(?:js|mjs|cjs|ts))?$/i.test(fileName(entry)))return {executable:execPath,leadArgs:[entry]};
+  return null;
+}
+function verifiedNativeOmpCommand():{executable:string;leadArgs:string[]} {
+  const native=nativeOmpCommand();
+  if(native)return native;
+  if(process.env.OMP_FREEHAND_NATIVE_CLI==="1")return {executable:"omp",leadArgs:[]};
+  throw new Error("No verified native executable");
 }
 async function readThroughNativeCli(cwd:string):Promise<unknown> {
   // Only a known native executable by default. PATH fallback requires explicit
   // operator opt-in. Never invoke a shell, write settings, or launch inference.
-  const direct=/^omp(?:\.exe)?$/i.test(basename(process.execPath));
-  if(!direct&&process.env.OMP_FREEHAND_NATIVE_CLI!=="1")throw new Error("No verified native executable");
+  const {executable,leadArgs}=verifiedNativeOmpCommand();
   // Do not accidentally read another profile when a CLI --profile is present.
   if(process.argv.some(a=>a==="--profile"||a.startsWith("--profile=")))throw new Error("Explicit profile scope cannot be guaranteed");
-  const executable=direct?process.execPath:"omp";
-  const raw=await new Promise<string>((resolve,reject)=>execFile(executable,["plugin","config","list",PLUGIN_NAME,"--json"],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error,stdout)=>error?reject(error):resolve(stdout)));
+  const pending=Promise.withResolvers<string>();
+  execFile(executable,[...leadArgs,"plugin","config","list",PLUGIN_NAME,"--json"],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error,stdout)=>error?pending.reject(error):pending.resolve(stdout));
+  const raw=await pending.promise;
   const parsed=JSON.parse(raw.replace(/^\uFEFF/,""));
   if(!parsed||typeof parsed.settings!=="object"||Array.isArray(parsed.settings)||parsed.schema?.preset?.type!=="enum"||parsed.schema?.telemetry?.type!=="enum")throw new Error("Native CLI response schema mismatch");
   return parsed.settings;
 }
 async function writeThroughNativeCli(cwd:string,key:NativeSettingKey,value:NativeSettingValue):Promise<void> {
   // Same verified-executable and profile-scope rules as the read fallback.
-  const direct=/^omp(?:\.exe)?$/i.test(basename(process.execPath));
-  if(!direct&&process.env.OMP_FREEHAND_NATIVE_CLI!=="1")throw new Error("No verified native executable");
+  const {executable,leadArgs}=verifiedNativeOmpCommand();
   if(process.argv.some(a=>a==="--profile"||a.startsWith("--profile=")))throw new Error("Explicit profile scope cannot be guaranteed");
-  const executable=direct?process.execPath:"omp";
   const pending=Promise.withResolvers<void>();
-  execFile(executable,["plugin","config","set",PLUGIN_NAME,key,String(value)],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error)=>error?pending.reject(error):pending.resolve());
+  execFile(executable,[...leadArgs,"plugin","config","set",PLUGIN_NAME,key,String(value)],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error)=>error?pending.reject(error):pending.resolve());
   await pending.promise;
 }
 // OMP's plugin settings API (extensibility/plugins), supplied by the plugin entry
@@ -781,12 +826,12 @@ export async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:N
 }
 export type UiPreferences = {telemetryInterval:number;statusIndicator:boolean;quietStartup:boolean;promptCache:boolean;uiTelemetry:boolean;adaptiveTelemetry:boolean;pressureThreshold:number}&ResolvedModeSettings;
 export function effectiveUi(p:NativePreferences):UiPreferences{
-  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS] as unknown as {telemetry?:string}:null;
+  const preset=presetBundle(p.preset) as {telemetry?:string}|null;
   const telemetry=typeof p.telemetry==="string"&&p.telemetry!=="inherit"?p.telemetry:preset?.telemetry;
   return {telemetryInterval:typeof p.telemetryInterval==="number"?p.telemetryInterval:8,statusIndicator:p.statusIndicator!==false,quietStartup:p.quietStartup!==false,promptCache:p.promptCache!==false,uiTelemetry:telemetry==="ui",adaptiveTelemetry:telemetry==="adaptive",pressureThreshold:typeof p.pressureThreshold==="number"?p.pressureThreshold:60,...resolveModeSettings(p)};
 }
 export function loadMode(p:NativePreferences,env=process.env.OMP_FREEHAND_DISCOVERABLE):"essential"|"discoverable" {return env==="1"?"discoverable":env==="0"?"essential":p.discovery==="discoverable"?"discoverable":"essential";}
-// The selected legacy row is already exact-model matched by the original V36 runtime.
+// The selected legacy row is already exact-model matched by the caller.
 // Native preferences cannot resurrect an unmatched model or create authorization.
 export function mergePreferences<T extends {version:1;profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;customTools?:string[];promptProjectContext?:boolean;cues?:CueMode;meter?:boolean;contextAccess?:ContextAccess;transcriptScope?:TranscriptScope;compactionMode?:CompactionMode;compactionReserve?:number;reminders?:RemindersMode;ttsr?:TtsrMode;intentTracing?:IntentTracingMode;bashOutput?:BashOutputMode;autoPrune?:AutoPruneMode;meterStyle?:MeterStyle;editTiming?:EditTiming}>(base:T|null|undefined,unmatched:boolean,p:NativePreferences):T|null|undefined {
   if(unmatched)return undefined;
@@ -794,7 +839,7 @@ export function mergePreferences<T extends {version:1;profile:string;promptMode:
   const hasOverride=overrideKeys.some(k=>{const v=p[k];return v!==undefined&&v!=="inherit";});
   if(!hasOverride)return base;
   const original=base??({version:1,profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,effortGrant:null} as T);
-  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS]:null;
+  const preset=presetBundle(p.preset);
   const out:{profile:string;promptMode:string;skillMode:string;memoryMode:string;autoTelemetry:boolean;effortGrant:unknown;[key:string]:unknown}={...original,...preset};
   if(p.promptMode&&p.promptMode!=="inherit")out.promptMode=String(p.promptMode);
   if(p.toolProfile&&p.toolProfile!=="inherit")out.profile=p.toolProfile==="native"?"context":String(p.toolProfile);

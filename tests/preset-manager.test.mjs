@@ -35,14 +35,14 @@ test('base values match what a session resolves for the built-in preset', () => 
 
 test('name rules match the parser', () => {
   assert.equal(customPresetNameError('my-fh'), null);
-  assert.match(customPresetNameError('hybrid'), /built-in/);
+  assert.match(customPresetNameError('freehand-core'), /built-in/);
   assert.match(customPresetNameError('auto'), /built-in/);
   assert.match(customPresetNameError('a b'), /lowercase/);
   assert.match(customPresetNameError('x', ['x']), /already exists/);
 });
 
 test('references and renames cover default, agent and model rules only where they name the preset', () => {
-  const prefs = {customPresets: 'fh=freehand;other=hybrid', agents: 'main=fh,task=other,scout', models: '@task=fh,*gpt*=other'};
+  const prefs = {customPresets: 'fh=freehand;other=freehand-core', agents: 'main=fh,task=other,scout', models: '@task=fh,*gpt*=other'};
   assert.deepEqual(presetReferences(prefs, 'fh'), ['Agents rule main=fh', 'Models rule @task=fh']);
   assert.deepEqual(presetReferences(prefs, 'nothing'), []);
   assert.deepEqual(renamedPresetReferences(prefs, 'fh', 'shell'), {agents: 'main=shell,task=other,scout', models: '@task=shell,*gpt*=other'});
@@ -55,7 +55,7 @@ test('review diff names the base value a removed override falls back to', () => 
   const before = {base: 'freehand', overrides: {compaction: 'native'}};
   assert.deepEqual(presetDiff(before, {base: 'freehand', overrides: {}}), ['Compaction: Native → same as freehand (FreeHand)']);
   assert.deepEqual(presetDiff(before, before), []);
-  assert.deepEqual(presetDiff(before, {base: 'hybrid', overrides: {compaction: 'native'}}), ['Based on: freehand → hybrid']);
+  assert.deepEqual(presetDiff(before, {base: 'freehand-core', overrides: {compaction: 'native'}}), ['Based on: freehand → freehand-core']);
 });
 
 test('an unreadable saved preset list is reported instead of overwritten', async () => {
@@ -78,7 +78,7 @@ const nativeSnapshot = (preferences = {}, ignored = []) => ({
 });
 
 test('presetReferences reports active session pins from Maps, arrays and sets without changing saved output', () => {
-  const prefs = {customPresets: 'fh=freehand;other=hybrid', agents: 'main=fh,task=other,scout', models: '@task=fh,*gpt*=other'};
+  const prefs = {customPresets: 'fh=freehand;other=freehand-core', agents: 'main=fh,task=other,scout', models: '@task=fh,*gpt*=other'};
   const savedOnly = presetReferences(prefs, 'fh');
   assert.deepEqual(savedOnly, ['Agents rule main=fh', 'Models rule @task=fh']);
 
@@ -355,7 +355,7 @@ test('settingsConflictKeys guards all routing and target-config fields bidirecti
     models:'*gpt*=freehand',
   };
   const changedValues={
-    customPresets:'other=hybrid',
+    customPresets:'other=freehand-core',
     targetConfigs:JSON.stringify({model:{'test/model':'balanced'},role:{}}),
     preset:'balanced',
     agents:'main,task',

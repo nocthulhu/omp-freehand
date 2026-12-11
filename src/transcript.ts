@@ -15,7 +15,7 @@ import type { CleanupEconomics } from "./context-economics.ts";
 const MAX_TRANSCRIPT_FILE_BYTES = 32 * 1024 * 1024;
 // A separate, replayable structural journal. Tool-result text remains in the
 // existing BATCH_ENTRY journal so every saved change stays independently
-// reversible and compatible with V40 overlays.
+// reversible and compatible with existing overlays.
 export const TRANSCRIPT_ENTRY = "omp-freehand-transcript";
 export const TRANSCRIPT_ENTRY_TYPE = TRANSCRIPT_ENTRY;
 export const TRANSCRIPT_VERSION = 1;

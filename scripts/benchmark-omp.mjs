@@ -97,7 +97,7 @@ export class UsageError extends Error {
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
-const samePath = (a, b, platform = process.platform) => (platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+const samePath = (a, b, platform = process.platform) => (platform === 'win32' || platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b);
 
 export function isSameOrInside(child, parent) {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
@@ -121,7 +121,7 @@ export function redact(text, { secrets = [], paths = [] } = {}) {
   }
   for (const [from, to] of paths) {
     if (typeof from !== 'string' || from === '') continue;
-    out = out.split(from).join(to).split(from.replace(/\\/g, '/')).join(to);
+    out = out.split(from).join(to).split(from.replace(/\\/g, '/')).join(to).split(from.replace(/\//g, '\\')).join(to);
   }
   for (const [pattern, replacement] of SECRET_PATTERNS) out = out.replace(pattern, replacement);
   return out;
@@ -1016,20 +1016,19 @@ export function rpcProbeSession({
 }
 
 // Child environment: an allowlist only. OMP_*, PI_*, XDG_*, TERN_* and credentials are never inherited.
-export function buildChildEnv({ home, tmp, passEnv = [], source = process.env }) {
+export function buildChildEnv({ home, tmp, passEnv = [], source = process.env, platform = process.platform }) {
   const env = {};
   for (const name of [...BASE_ENV_NAMES, ...passEnv]) {
     if (source[name] !== undefined) env[name] = source[name];
   }
-  return Object.assign(env, {
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: path.join(home, 'AppData', 'Roaming'),
-    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
-    TEMP: tmp,
-    TMP: tmp,
-    OMP_SKIP_SETUP: '1',
-  });
+  const fixed = { HOME: home, USERPROFILE: home, TEMP: tmp, TMP: tmp, OMP_SKIP_SETUP: '1' };
+  if (platform === 'win32') {
+    fixed.APPDATA = path.join(home, 'AppData', 'Roaming');
+    fixed.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
+  } else {
+    fixed.TMPDIR = tmp;
+  }
+  return Object.assign(env, fixed);
 }
 
 export function assertIsolatedHome(home, realHome, platform = process.platform) {

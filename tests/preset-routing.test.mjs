@@ -6,7 +6,7 @@ import {
   nativeTextError, resolvedPresetPreferences, routingWarnings, writeNativeSetting, mergePreferences,
 } from '../src/settings.ts';
 
-const customText='lean=freehand+compaction:native+editTiming:cache-aware;other=hybrid+meterStyle:percent';
+const customText='lean=freehand+compaction:native+editTiming:cache-aware;other=freehand-core+meterStyle:percent';
 const parseCustom=text=>{
   const parsed=parseCustomPresets(text);
   assert(parsed instanceof Map);
@@ -17,7 +17,7 @@ test('custom preset parser accepts active built-in bases and validates override 
   const parsed=parseCustom(customText);
   assert.deepEqual([...parsed], [
     ['lean',{base:'freehand',overrides:{compaction:'native',editTiming:'cache-aware'}}],
-    ['other',{base:'hybrid',overrides:{meterStyle:'percent'}}],
+    ['other',{base:'freehand-core',overrides:{meterStyle:'percent'}}],
   ]);
   assert.deepEqual([...parseCustomPresets('')],[]);
   assert.equal(SETTINGS_SCHEMA.customPresets.type,'string');
@@ -27,14 +27,14 @@ test('custom preset parser accepts active built-in bases and validates override 
     'quiet=freehand+compaction:invalid','quiet=freehand+compactionReserve:49',
     'quiet=freehand+telemetryInterval:1.5','quiet=freehand+promptProjectContext:yes',
     'quiet=freehand+agents:main','quiet=freehand+models:*opus*=raw',
-    'quiet=freehand+preset:hybrid','quiet=freehand+customPresets:other=hybrid',
+    'quiet=freehand+preset:freehand-core','quiet=freehand+customPresets:other=freehand-core',
     'quiet=freehand+discovery:discoverable','quiet=freehand+effortGrant:high',
-    'quiet=freehand;quiet=hybrid','auto=freehand','bad name=freehand',
+    'quiet=freehand;quiet=freehand-core','auto=freehand','bad name=freehand',
     'quiet=freehand++compaction:native','quiet=freehand+compaction',
   ])assert.equal('error' in parseCustomPresets(text),true,text);
-  const prototypeNames=parseCustom('__proto__=freehand;constructor=hybrid;prototype=balanced');
+  const prototypeNames=parseCustom('__proto__=freehand;constructor=freehand-core;prototype=balanced');
   assert.equal(prototypeNames.get('__proto__')?.base,'freehand');
-  assert.equal(prototypeNames.get('constructor')?.base,'hybrid');
+  assert.equal(prototypeNames.get('constructor')?.base,'freehand-core');
   assert.equal(prototypeNames.get('prototype')?.base,'balanced');
 });
 
@@ -43,7 +43,7 @@ test('custom preset names resolve in agent and model rules only with supplied de
   assert.equal('error' in parseAgentScope('main=quiet'),true);
   assert.equal('error' in parseModelRules('@smol=quiet'),true);
   const scope=parseAgentScope('main=quiet',custom);
-  const prototypeRefs=parseAgentScope('main=__proto__,task=constructor',parseCustom('__proto__=freehand;constructor=hybrid;prototype=balanced'));
+  const prototypeRefs=parseAgentScope('main=__proto__,task=constructor',parseCustom('__proto__=freehand;constructor=freehand-core;prototype=balanced'));
   assert.equal(prototypeRefs.presets.main,'__proto__');
   assert.equal(prototypeRefs.presets.task,'constructor');
   const rules=parseModelRules('@smol=quiet,*opus*=quiet',custom);
@@ -51,32 +51,32 @@ test('custom preset names resolve in agent and model rules only with supplied de
   assert.deepEqual(rules.map(rule=>rule.preset),['quiet','quiet']);
   assert.equal('error' in parseAgentScope('main=missing',custom),true);
   assert.equal('error' in parseModelRules('opus=missing',custom),true);
-  const safe= parseAgentScope('__proto__=raw,constructor=hybrid');
+  const safe= parseAgentScope('__proto__=raw,constructor=freehand-core');
   assert.equal(safe.presets.__proto__,'raw');
-  assert.equal(safe.presets.constructor,'hybrid');
+  assert.equal(safe.presets.constructor,'freehand-core');
   assert.equal(Object.getPrototypeOf(safe.presets),Object.prototype);
   assert.equal(Object.prototype.raw,undefined);
-  assert.equal(formatAgentScope(safe),'__proto__=raw,constructor=hybrid');
+  assert.equal(formatAgentScope(safe),'__proto__=raw,constructor=freehand-core');
 });
 
 test('role selectors match assigned native roles in configured rule order',()=>{
   const custom=parseCustom('quiet=freehand');
-  const rules=parseModelRules('@smol=quiet,@task=hybrid,*opus*=stock',custom);
+  const rules=parseModelRules('@smol=quiet,@task=freehand-core,*opus*=stock',custom);
   assert.equal(matchModelRule(rules,'provider/opus-5.5',['task','smol'])?.pattern,'@smol');
   assert.equal(matchModelRule(rules,'provider/opus-5.5',['task'])?.pattern,'@task');
   assert.equal(matchModelRule(rules,null,['smol'])?.preset,'quiet');
   assert.equal(matchModelRule(rules,'provider/opus-5.5')?.pattern,'*opus*');
   assert.equal('error' in parseModelRules('@=raw'),true);
-  const target=sessionPreset(parseAgentScope('main=hybrid',custom),rules,{kind:'main'},'provider/model','raw',['smol']);
+  const target=sessionPreset(parseAgentScope('main=freehand-core',custom),rules,{kind:'main'},'provider/model','raw',['smol']);
   assert.deepEqual(target,{preset:'quiet',source:'model',rule:'@smol'});
 });
 
 test('advisor remains outside all unless explicitly named',()=>{
   const advisor={kind:'sub',name:'advisor'};
   assert.equal(agentInScope(parseAgentScope('all'),advisor),false);
-  const scope=parseAgentScope('all,advisor=hybrid');
+  const scope=parseAgentScope('all,advisor=freehand-core');
   assert.equal(agentInScope(scope,advisor),true);
-  assert.deepEqual(sessionPreset(scope,[],advisor,'provider/model','raw'),{preset:'hybrid',source:'agent',rule:'advisor'});
+  assert.deepEqual(sessionPreset(scope,[],advisor,'provider/model','raw'),{preset:'freehand-core',source:'agent',rule:'advisor'});
   const fallback=parseAgentScope('all=freehand,advisor');
   assert.equal(agentInScope(fallback,advisor),true);
   assert.deepEqual(sessionPreset(fallback,[],advisor,'provider/model','raw'),{preset:'freehand',source:'agent',rule:'all'});
@@ -166,8 +166,8 @@ test('routing warnings say when Agents limits Models or a Models rule replaces a
 test('all active spectrum entries are immutable names usable as bases, plus Full OMP at the end',()=>{
   assert.equal(PRESET_SPECTRUM[0],'unchained');
   assert.equal(PRESET_SPECTRUM.at(-1),'stock');
-  assert.equal(PRESET_SPECTRUM.length,15);
-  assert.deepEqual([...PRESET_SPECTRUM],["unchained","freehand","freehand-core","hybrid","freehand-omp","economy","raw","autonomous","headless","lite","worker","balanced","guided","native","stock"]);
+  assert.equal(PRESET_SPECTRUM.length,13);
+  assert.deepEqual([...PRESET_SPECTRUM],["unchained","freehand","freehand-core","freehand-omp","raw","autonomous","headless","lite","worker","balanced","guided","native","stock"]);
   assert.equal(new Set(PRESET_SPECTRUM).size,PRESET_SPECTRUM.length);
   for(const base of ACTIVE_PRESET_BASES){
     assert.ok(PRESETS[base]);

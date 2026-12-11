@@ -1,4 +1,4 @@
-// Real OMP 19.4.9 prompt shape: the static system prompt plus the trailing
+// Real OMP prompt shape: the static system prompt plus the trailing
 // project-context, memory-context and user-instruction blocks. Harness lines
 // below are copied from the stock template so descriptive-mode tests exercise
 // the same section names and boundaries the host renders.

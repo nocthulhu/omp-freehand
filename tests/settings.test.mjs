@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {SETTINGS_SCHEMA,DEFAULT_UI,PRESETS,validateNativePreferences,effectiveUi,mergePreferences,resolveModeSettings,resolveReminderSettings,effectiveSettingValue,presetBaseValue,inactiveSettings,parseCustomPresets,resolvedPresetPreferences,withTargetConfig} from '../src/settings.ts';
+import {SETTINGS_SCHEMA,DEFAULT_UI,PRESETS,PRESET_SPECTRUM,validateNativePreferences,effectiveUi,mergePreferences,resolveModeSettings,resolveReminderSettings,effectiveSettingValue,presetBaseValue,inactiveSettings,parseCustomPresets,parseAgentScope,parseModelRules,sessionPreset,exactConfigTarget,resolvedPresetPreferences,withTargetConfig,nativeOmpCommand} from '../src/settings.ts';
 import {validateProfile,readProfile,saveProfile} from '../src/common.ts';
 import {nativeSettingsForm,editNativeSettings,controlCenter} from '../src/ui.ts';
 const legacy={version:1,profile:'context',memoryMode:'native',promptMode:'minimal',skillMode:'catalog',autoTelemetry:false,effortGrant:null};
@@ -42,7 +42,7 @@ test('schema accepts every new value and rejects malformed values',()=>{
   assert.deepEqual(validateNativePreferences({progressMaxReminders:'3'}).ignored,['progressMaxReminders']);
   assert.deepEqual(validateNativePreferences({contextReminderInterval:0}).ignored,['contextReminderInterval']);
 });
-test('presets freehand and hybrid map to the documented runtime shape',()=>{
+test('presets freehand and freehand-core map to the documented runtime shape',()=>{
   assert.equal(PRESETS.freehand.profile,'bash');
   assert.equal(PRESETS.freehand.promptMode,'descriptive');
   assert.equal(PRESETS.freehand.skillMode,'catalog');
@@ -61,8 +61,8 @@ test('presets freehand and hybrid map to the documented runtime shape',()=>{
   assert.equal(PRESETS.unchained.autoPrune,'off');
   assert.equal(SETTINGS_SCHEMA.myConfig,undefined);
   assert.equal(PRESETS['my-config'],undefined);
-  assert.equal(PRESETS.hybrid.profile,'hybrid');
-  assert.equal(PRESETS.hybrid.contextAccess,'both');
+  assert.equal(PRESETS['freehand-core'].profile,'hybrid');
+  assert.equal(PRESETS['freehand-core'].contextAccess,'both');
   const freehand=mergePreferences(legacy,false,{preset:'freehand'});
   assert.equal(freehand.compactionMode,'freehand');
   assert.equal(freehand.ttsr,'off');
@@ -77,31 +77,31 @@ test('presets freehand and hybrid map to the documented runtime shape',()=>{
   assert.equal(freehand.contextAccess,'file');
   assert.equal(freehand.transcriptScope,'safe');
   assert.equal(freehand.effortGrant,null);
-  const hybrid=mergePreferences(legacy,false,{preset:'hybrid'});
-  assert.equal(hybrid.profile,'hybrid');
-  assert.equal(hybrid.contextAccess,'both');
-  assert.equal(hybrid.compactionReserve,95);
+  const core=mergePreferences(legacy,false,{preset:'freehand-core'});
+  assert.equal(core.profile,'hybrid');
+  assert.equal(core.contextAccess,'both');
+  assert.equal(core.compactionReserve,95);
   assert.deepEqual(mergePreferences(legacy,false,{}),legacy);
 });
 
-test('economy, headless, lite and worker resolve to their stated settings and work as custom bases',()=>{
+test('freehand-omp, headless, lite and worker resolve to their stated settings and work as custom bases',()=>{
   const resolved=preset=>mergePreferences(legacy,false,{preset});
-  const economy=resolved('economy');
-  assert.equal(economy.profile,'context');
-  assert.equal(economy.promptMode,'descriptive');
-  assert.equal(economy.skillMode,'catalog');
-  assert.equal(economy.memoryMode,'native');
-  assert.equal(economy.telemetry,'meter');
-  assert.equal(economy.cues,'off');
-  assert.equal(economy.contextAccess,'both');
-  assert.equal(economy.transcriptScope,'safe');
-  assert.equal(economy.compactionMode,'native');
-  assert.equal(economy.reminders,'native');
-  assert.equal(economy.ttsr,'native');
-  assert.equal(economy.intentTracing,'native');
-  assert.equal(economy.bashOutput,'native');
-  assert.equal(economy.editTiming,'cache-aware');
-  assert.deepEqual(resolveReminderSettings({preset:'economy'}),{progressUpdates:'on',progressSilentTurns:5,progressSilentSeconds:60,progressMaxReminders:3,contextReminders:'adaptive',contextReminderInterval:16});
+  const freehandOmp=resolved('freehand-omp');
+  assert.equal(freehandOmp.profile,'context');
+  assert.equal(freehandOmp.promptMode,'descriptive');
+  assert.equal(freehandOmp.skillMode,'catalog');
+  assert.equal(freehandOmp.memoryMode,'native');
+  assert.equal(freehandOmp.telemetry,'meter');
+  assert.equal(freehandOmp.cues,'off');
+  assert.equal(freehandOmp.contextAccess,'both');
+  assert.equal(freehandOmp.transcriptScope,'safe');
+  assert.equal(freehandOmp.compactionMode,'native');
+  assert.equal(freehandOmp.reminders,'native');
+  assert.equal(freehandOmp.ttsr,'native');
+  assert.equal(freehandOmp.intentTracing,'native');
+  assert.equal(freehandOmp.bashOutput,'native');
+  assert.equal(freehandOmp.editTiming,'cache-aware');
+  assert.deepEqual(resolveReminderSettings({preset:'freehand-omp'}),{progressUpdates:'on',progressSilentTurns:5,progressSilentSeconds:60,progressMaxReminders:3,contextReminders:'adaptive',contextReminderInterval:16});
   const headless=resolved('headless');
   assert.equal(headless.profile,'context');
   assert.equal(headless.promptMode,'freehand');
@@ -141,7 +141,7 @@ test('economy, headless, lite and worker resolve to their stated settings and wo
   assert.equal(worker.compactionMode,'native');
   assert.equal(resolveReminderSettings({preset:'worker'}).progressUpdates,'off');
   assert.equal(resolveReminderSettings({preset:'worker'}).contextReminders,'off');
-  for(const base of ['economy','headless','lite','worker']){
+  for(const base of ['freehand-omp','headless','lite','worker']){
     assert.equal(parseCustomPresets(`mine=${base}`).get('mine').base,base,base);
     assert.ok('error' in parseCustomPresets(`${base}=freehand`),`${base} is a reserved custom name`);
   }
@@ -160,9 +160,9 @@ test('resolveModeSettings has documented defaults, explicit values and inherited
   assert.equal(resolveModeSettings({preset:'freehand'}).cues,'off');
   assert.equal(resolveModeSettings({preset:'freehand'}).contextAccess,'file');
   assert.equal(resolveModeSettings({preset:'freehand'}).meter,true);
-  assert.equal(resolveModeSettings({preset:'hybrid'}).contextAccess,'both');
+  assert.equal(resolveModeSettings({preset:'freehand-core'}).contextAccess,'both');
   assert.equal(resolveModeSettings({preset:'freehand'},{contextAccess:'both'}).contextAccess,'file');
-  assert.equal(resolveModeSettings({},PRESETS.hybrid).reminders,'off');
+  assert.equal(resolveModeSettings({},PRESETS['freehand-core']).reminders,'off');
   assert.deepEqual(effectiveUi({}),DEFAULT_UI);
   assert.equal(effectiveUi({telemetry:'meter'}).meter,true);
   assert.equal(effectiveUi({telemetry:'ui'}).uiTelemetry,true);
@@ -183,16 +183,16 @@ test('reminder settings follow the preset matrix, explicit overrides, bounds and
   const offDefaults={progressUpdates:'off',progressSilentTurns:5,progressSilentSeconds:60,progressMaxReminders:3,contextReminders:'off',contextReminderInterval:16};
   assert.deepEqual(resolveReminderSettings({}),offDefaults);
   assert.deepEqual(resolveReminderSettings({preset:'inherit'}),offDefaults);
-  for(const preset of ['freehand','freehand-core','hybrid','freehand-omp','economy','balanced','guided'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'on',preset);
+  for(const preset of ['freehand','freehand-core','freehand-omp','balanced','guided'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'on',preset);
   for(const preset of ['unchained','raw','autonomous','headless','lite','worker','native','off','stock'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'off',preset);
-  for(const preset of ['freehand','freehand-core','hybrid','freehand-omp','economy','headless','balanced','guided'])assert.equal(resolveReminderSettings({preset}).contextReminders,'adaptive',preset);
+  for(const preset of ['freehand','freehand-core','freehand-omp','headless','balanced','guided'])assert.equal(resolveReminderSettings({preset}).contextReminders,'adaptive',preset);
   for(const preset of ['unchained','raw','autonomous','lite','worker','native','off','stock','inherit'])assert.equal(resolveReminderSettings({preset}).contextReminders,'off',preset);
   assert.equal(PRESETS.freehand.progressUpdates,'on');
   assert.equal(PRESETS.unchained.progressUpdates,'off');
   assert.equal(PRESETS.guided.contextReminders,'adaptive');
   assert.equal(PRESETS.balanced.contextReminders,'adaptive');
   assert.equal(PRESETS.freehand.contextReminders,'adaptive');
-  assert.equal(PRESETS.economy.contextReminders,'adaptive');
+  assert.equal(PRESETS['freehand-omp'].contextReminders,'adaptive');
   assert.equal(PRESETS.headless.contextReminders,'adaptive');
   assert.equal(PRESETS.unchained.contextReminders,'off');
   assert.equal(PRESETS.lite.contextReminders,'off');
@@ -238,6 +238,47 @@ test('reminder settings parse in custom presets and inherit through routed and e
   const stockTarget=withTargetConfig({progressUpdates:'on'},{kind:'role',id:'task'},'stock');
   const stockPrefs=resolvedPresetPreferences({progressUpdates:'on',targetConfigs:stockTarget},{preset:'stock',source:'role-config',rule:'task'});
   assert.equal(resolveReminderSettings(stockPrefs).progressUpdates,'off');
+});
+
+test('saved preset names migrate when read: hybrid to freehand-core with native memory, economy to freehand-omp',()=>{
+  // (d) The spectrum is the contract order.
+  assert.deepEqual([...PRESET_SPECTRUM],['unchained','freehand','freehand-core','freehand-omp','raw','autonomous','headless','lite','worker','balanced','guided','native','stock']);
+  // (c) Freehand over all OMP tools waits out a warm cache.
+  assert.equal(PRESETS['freehand-omp'].editTiming,'cache-aware');
+  assert.equal(mergePreferences(legacy,false,{preset:'freehand-omp'}).editTiming,'cache-aware');
+  // (a) Global preset: sibling memoryMode carries the migrated override.
+  const globalMigrated=validateNativePreferences({preset:'hybrid'});
+  assert.deepEqual(globalMigrated.preferences,{preset:'freehand-core',memoryMode:'native'});
+  assert.equal(mergePreferences(legacy,false,globalMigrated.preferences).memoryMode,'native');
+  assert.equal(mergePreferences(legacy,false,{preset:'hybrid'}).memoryMode,'native');
+  // (a) Model config: the stored definition migrates base and override.
+  const modelPrefs={targetConfigs:JSON.stringify({model:{'prov/model':'hybrid'}})};
+  const modelTarget=exactConfigTarget(modelPrefs,'prov/model',[]);
+  assert.deepEqual(modelTarget,{preset:'freehand-core',source:'model-config',rule:'prov/model'});
+  const modelResolved=resolvedPresetPreferences(modelPrefs,modelTarget);
+  assert.equal(modelResolved.preset,'freehand-core');
+  assert.equal(modelResolved.memoryMode,'native');
+  // (a) Custom preset base.
+  assert.deepEqual(parseCustomPresets('mine=hybrid').get('mine'),{base:'freehand-core',overrides:{memoryMode:'native'}});
+  const customRouted=resolvedPresetPreferences({customPresets:'mine=hybrid',memoryMode:'lean'},{preset:'mine',source:'agent',rule:'main'});
+  assert.equal(customRouted.preset,'freehand-core');
+  assert.equal(mergePreferences(legacy,false,customRouted).memoryMode,'native');
+  // (a) Routing tokens and a session choice read back under the old name.
+  const agentTarget=sessionPreset(parseAgentScope('main,task=hybrid'),[],{kind:'sub',name:'task'},null,'raw');
+  const agentResolved=resolvedPresetPreferences({memoryMode:'lean'},agentTarget);
+  assert.equal(agentResolved.preset,'freehand-core');
+  assert.equal(mergePreferences(legacy,false,agentResolved).memoryMode,'native');
+  const ruleTarget=sessionPreset(parseAgentScope('main'),parseModelRules('*opus*=hybrid'),{kind:'main'},'prov/opus-1',undefined);
+  assert.equal(mergePreferences(legacy,false,resolvedPresetPreferences({memoryMode:'lean'},ruleTarget)).memoryMode,'native');
+  const sessionResolved=resolvedPresetPreferences({memoryMode:'lean'},{preset:'hybrid',source:'session'});
+  assert.equal(sessionResolved.preset,'freehand-core');
+  assert.equal(mergePreferences(legacy,false,sessionResolved).memoryMode,'native');
+  // (b) Economy is the renamed freehand-omp definition, cache-aware edits included.
+  assert.deepEqual(validateNativePreferences({preset:'economy'}).preferences,{preset:'freehand-omp'});
+  assert.equal(parseCustomPresets('mine=economy').get('mine').base,'freehand-omp');
+  const economyResolved=mergePreferences(legacy,false,{preset:'economy'});
+  assert.equal(economyResolved.editTiming,'cache-aware');
+  assert.equal(economyResolved.profile,'context');
 });
 
 test('old saved profiles still validate and new mode fields round-trip',t=>{
@@ -291,7 +332,7 @@ test('settings form renders documented fields and omits the removed model-bindin
   assert.equal(SETTINGS_SCHEMA.agents.type,'string');
   assert.match(html,/<input type="text"[^>]*name="agents"[^>]*value="main"[^>]*>/);
   assert.equal(SETTINGS_SCHEMA.customPresets.type,'string');
-  assert.match(html,/<input type="text"[^>]*name="customPresets"[^>]*value=""[^>]*placeholder="name=freehand\+compaction:native;other=hybrid\+meterStyle:percent"/);
+  assert.match(html,/<input type="text"[^>]*name="customPresets"[^>]*value=""[^>]*placeholder="name=freehand\+compaction:native;other=freehand-core\+meterStyle:percent"/);
   assert.match(html,/Submit to review changes before saving/);
   assert.match(html,/Inherit follows your preset or saved profile/);
   assert.doesNotMatch(html,/Current model:|Saved exact-model bindings|name="modelBinding"/);
@@ -302,7 +343,7 @@ test('settings form validates merged custom preset references and preserves empt
   const existing={customPresets:'quiet=freehand+compaction:native',agents:'main=quiet',models:'*opus*=quiet'};
   const notifications=[];
   const removeDefinition=await editNativeSettings({ui:{
-    formDialog:async()=>({data:{customPresets:'other=hybrid'}}),
+    formDialog:async()=>({data:{customPresets:'other=freehand-core'}}),
     notify:(message,level)=>notifications.push({message,level}),
   }},existing);
   assert.deepEqual(removeDefinition,[]);
@@ -311,10 +352,10 @@ test('settings form validates merged custom preset references and preserves empt
   assert.match(notifications.at(-1).message,/Invalid Freehand plugin settings submission/);
 
   const renamed=await editNativeSettings({ui:{
-    formDialog:async()=>({data:{customPresets:'other=hybrid',agents:'main=other',models:'*opus*=other'}}),
+    formDialog:async()=>({data:{customPresets:'other=freehand-core',agents:'main=other',models:'*opus*=other'}}),
   }},existing);
   assert.deepEqual(renamed,[
-    {key:'customPresets',value:'other=hybrid'},
+    {key:'customPresets',value:'other=freehand-core'},
     {key:'agents',value:'main=other'},
     {key:'models',value:'*opus*=other'},
   ]);
@@ -331,4 +372,25 @@ test('control center has no legacy exact-model entry and routes Settings to the 
   assert.deepEqual(calls,['settings']);
   assert(menus[0].length>0);
   assert(!menus[0].some(label=>/legacy|exact-model/i.test(label)));
+});
+
+test('nativeOmpCommand verifies the omp binary and node/bun entry-point launchers, nothing else',()=>{
+  // A native omp (or omp.exe) executable runs the CLI directly.
+  assert.deepEqual(nativeOmpCommand('/usr/local/bin/omp'),{executable:'/usr/local/bin/omp',leadArgs:[]});
+  assert.deepEqual(nativeOmpCommand('C:\\Users\\x\\AppData\\Roaming\\npm\\omp.exe'),{executable:'C:\\Users\\x\\AppData\\Roaming\\npm\\omp.exe',leadArgs:[]});
+  assert.deepEqual(nativeOmpCommand('/opt/OMP'),{executable:'/opt/OMP',leadArgs:[]});
+  // node/bun running omp's entry point: the entry path leads the arguments.
+  assert.deepEqual(nativeOmpCommand('/usr/local/bin/node','/usr/local/lib/node_modules/@oh-my-pi/pi/omp.js'),{executable:'/usr/local/bin/node',leadArgs:['/usr/local/lib/node_modules/@oh-my-pi/pi/omp.js']});
+  assert.deepEqual(nativeOmpCommand('C:\\Program Files\\bun\\bun.exe','C:\\Users\\x\\.bun\\install\\global\\node_modules\\omp\\omp.mjs'),{executable:'C:\\Program Files\\bun\\bun.exe',leadArgs:['C:\\Users\\x\\.bun\\install\\global\\node_modules\\omp\\omp.mjs']});
+  assert.deepEqual(nativeOmpCommand('/home/x/.bun/bin/bun','/home/x/.bun/install/global/packages/omp/dist/omp'),{executable:'/home/x/.bun/bin/bun',leadArgs:['/home/x/.bun/install/global/packages/omp/dist/omp']});
+  assert.deepEqual(nativeOmpCommand('node.exe','omp.ts'),{executable:'node.exe',leadArgs:['omp.ts']});
+  assert.deepEqual(nativeOmpCommand('/usr/bin/bun','/x/omp.cjs'),{executable:'/usr/bin/bun',leadArgs:['/x/omp.cjs']});
+  // Anything else is refused: other programs, other entry points, no entry point.
+  assert.equal(nativeOmpCommand('/usr/bin/node','/usr/local/bin/some-other-tool.js'),null);
+  assert.equal(nativeOmpCommand('/usr/bin/node',''),null);
+  assert.equal(nativeOmpCommand('/usr/bin/deno','/x/omp.js'),null);
+  assert.equal(nativeOmpCommand('/usr/bin/bunx','/x/omp.js'),null);
+  assert.equal(nativeOmpCommand('/usr/bin/python3','/x/omp'),null);
+  assert.equal(nativeOmpCommand('/usr/bin/node','/x/omp.jsx'),null);
+  assert.equal(nativeOmpCommand('/usr/bin/node','/x/my-omp.js'),null);
 });
