@@ -50,19 +50,19 @@ Thirteen built-ins, ordered from pure Freehand to stock OMP. `inherit` (the defa
 | `freehand` | Freehand's descriptive prompt with shell, subagents and wait; the model keeps its own context. |
 | `freehand-core` | `freehand` plus OMP's `read`, `grep` and `write`. |
 | `freehand-omp` | Freehand prompt over all OMP tools; context cleanup only when it repays the cache rebuild. |
-| `raw` | Raw prompt, OMP tools, last-resort compaction, no cues. |
+| `raw` | Raw prompt, OMP tools, last-resort compaction, no cues, cost-gated cleanup reminders. |
 | `autonomous` | OMP tools with the Freehand prompt, adaptive telemetry and periodic cleanup reminders, for long unattended work with a person checking in. |
 | `headless` | Non-interactive runs (CI, scripts): no UI telemetry, cost-gated context reminders. |
 | `lite` | Small or cheap models: minimal prompt, core tools, no skills, periodic cleanup reminders. |
 | `worker` | Subagents: minimal prompt, OMP tools, quiet. |
 | `balanced` | Everyday interactive default: minimal prompt, telemetry, progress and context reminders. |
 | `guided` | OMP's normal prompt plus Freehand cues, progress updates and reminders. |
-| `native` | OMP's normal prompt; Freehand tools available, widget telemetry, no model reminders. |
+| `native` | OMP's normal prompt; Freehand tools available, widget telemetry, cost-gated cleanup reminders. |
 | `stock` | OMP untouched: no Freehand hooks, prompt edits or tool overrides. |
 
 Two presets were removed in an earlier release and migrate automatically when settings are read (nothing is rewritten on disk): `hybrid` becomes `freehand-core` with `memoryMode:"native"` added, unless you set `memoryMode` yourself. `economy` becomes `freehand-omp`, which now defaults to cache-aware edit timing, so nothing is lost.
 
-Presets are capability tradeoffs to choose by what you want in a session, not rankings for any particular model. Reminder defaults follow the preset table in `/freehand guide`: progress updates are on for `freehand`, `freehand-core`, `freehand-omp`, `balanced` and `guided`, and off for the rest. Context reminders are adaptive for those five plus `headless`, periodic for `autonomous` and `lite`, and off for the rest.
+Presets are capability tradeoffs to choose by what you want in a session, not rankings for any particular model. Reminder defaults follow the preset table in `/freehand guide`: progress updates are on for `freehand`, `freehand-core`, `freehand-omp`, `balanced` and `guided`, and off for the rest. Context reminders are adaptive for those five plus `headless`, `raw` and `native`, periodic for `autonomous` and `lite`, and off for the rest.
 
 ## Settings workspace and precedence
 

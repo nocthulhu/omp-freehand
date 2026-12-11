@@ -139,10 +139,10 @@ export const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup
 // permission escalation: each tool profile can only retain OMP's selection.
 const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate",progressUpdates:"on",contextReminders:"adaptive"} as const;
 export const PRESETS = {
-  native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"ui",progressUpdates:"off",contextReminders:"off"},
+  native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"ui",progressUpdates:"off",contextReminders:"adaptive"},
   balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware",progressUpdates:"on",contextReminders:"adaptive"},
   autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",editTiming:"cache-aware",progressUpdates:"off",contextReminders:"periodic"},
-  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort",progressUpdates:"off",contextReminders:"off"},
+  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort",progressUpdates:"off",contextReminders:"adaptive"},
   off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
   unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off",contextReminders:"off"},
   freehand:PURE_FREEHAND,

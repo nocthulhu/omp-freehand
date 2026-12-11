@@ -260,7 +260,7 @@ test('the native Reminders form shows only the six Freehand fields and distingui
 
 test('the preset confirmation states the reminder policy and cadence for every built-in',async()=>{
   const progressOn=new Set(['freehand','freehand-core','freehand-omp','balanced','guided']);
-  const contextAdaptive=new Set(['freehand','freehand-core','freehand-omp','headless','guided','balanced']);
+  const contextAdaptive=new Set(['freehand','freehand-core','freehand-omp','raw','headless','guided','balanced','native']);
   const contextPeriodic={autonomous:16,lite:8};
   for(const preset of PRESET_SPECTRUM){
     const {ctx,calls}=scriptedUI({pick:pickMatching(new RegExp(`\\(${preset}\\) —`)),confirm:()=>true});

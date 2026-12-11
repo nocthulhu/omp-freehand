@@ -198,11 +198,11 @@ test('explain shows adaptive context reminders for guided, balanced, freehand, f
   }
 });
 
-test('explain shows both reminder kinds off for native and raw presets', ()=>{
+test('explain shows progress off and adaptive context reminders for native and raw presets', ()=>{
   for(const preset of ['native','raw']){
     const text=explainConfiguration({target:{preset,source:'global'},preferences:{preset},active:nativeContext});
     assert.match(text,/^- Reminders \(progress\): Progress updates Off\b/m);
-    assert.match(text,/^- Reminders \(context\): Context reminders Off\./m);
+    assert.match(text,/^- Reminders \(context\): Context reminders Adaptive\b/m);
   }
 });
 

@@ -186,9 +186,9 @@ test('reminder settings follow the preset matrix, explicit overrides, bounds and
   assert.deepEqual(resolveReminderSettings({preset:'inherit'}),offDefaults);
   for(const preset of ['freehand','freehand-core','freehand-omp','balanced','guided'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'on',preset);
   for(const preset of ['unchained','raw','autonomous','headless','lite','worker','native','off','stock'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'off',preset);
-  for(const preset of ['freehand','freehand-core','freehand-omp','headless','balanced','guided'])assert.equal(resolveReminderSettings({preset}).contextReminders,'adaptive',preset);
+  for(const preset of ['freehand','freehand-core','freehand-omp','raw','headless','balanced','guided','native'])assert.equal(resolveReminderSettings({preset}).contextReminders,'adaptive',preset);
   for(const preset of ['autonomous','lite'])assert.equal(resolveReminderSettings({preset}).contextReminders,'periodic',preset);
-  for(const preset of ['unchained','raw','worker','native','off','stock','inherit'])assert.equal(resolveReminderSettings({preset}).contextReminders,'off',preset);
+  for(const preset of ['unchained','worker','off','stock','inherit'])assert.equal(resolveReminderSettings({preset}).contextReminders,'off',preset);
   assert.equal(PRESETS.freehand.progressUpdates,'on');
   assert.equal(PRESETS.unchained.progressUpdates,'off');
   assert.equal(PRESETS.guided.contextReminders,'adaptive');
@@ -230,14 +230,14 @@ test('built-in presets pin the reminder, telemetry, edit-timing and progress mat
     ['freehand','meter','immediate','on','adaptive',16],
     ['freehand-core','meter','immediate','on','adaptive',16],
     ['freehand-omp','meter','cache-aware','on','adaptive',16],
-    ['raw','auto','immediate','off','off',16],
+    ['raw','auto','immediate','off','adaptive',16],
     ['autonomous','adaptive','cache-aware','off','periodic',16],
     ['headless','manual','cache-aware','off','adaptive',16],
     ['lite','manual','immediate','off','periodic',8],
     ['worker','manual','immediate','off','off',16],
     ['balanced','auto','cache-aware','on','adaptive',16],
     ['guided','adaptive','immediate','on','adaptive',16],
-    ['native','ui','immediate','off','off',16],
+    ['native','ui','immediate','off','adaptive',16],
     ['stock','manual','immediate','off','off',16],
     ['off','manual','immediate','off','off',16],
   ];
