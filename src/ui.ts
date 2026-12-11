@@ -1,8 +1,9 @@
 import {uiAvailable} from "./compat.ts";
-import {VERSION,SETTINGS_SCHEMA,validateNativePreferences,nativeTextError,inactiveSettings,SETTING_PARAMETERS,PRESET_SPECTRUM,effectiveSettingValue,getTargetConfig,validConfigTarget,configuredTargetIds,withTargetConfig,targetShadowingNotes,describeTargetPreset,targetDefaultDraft,classifyModelInventory,PRESET_OVERRIDE_KEYS,parseCustomPresets,formatCustomPresets,customPresetNameError,presetReferences,renamedPresetReferences,presetBaseValue} from "./settings.ts";
+import {VERSION,SETTINGS_SCHEMA,validateNativePreferences,nativeTextError,inactiveSettings,SETTING_PARAMETERS,PRESET_SPECTRUM,effectiveSettingValue,getTargetConfig,validConfigTarget,configuredTargetIds,withTargetConfig,targetShadowingNotes,describeTargetPreset,targetDefaultDraft,classifyModelInventory,PRESET_OVERRIDE_KEYS,parseCustomPresets,formatCustomPresets,customPresetNameError,presetReferences,renamedPresetReferences,presetBaseValue,resolveReminderSettings} from "./settings.ts";
 import type {NativePreferences,NativeSettingKey,NativeSettingValue,RulePreset,CustomPresetDefinition,PresetBase,ConfigTarget,TargetConfig,PresetTarget,RoutingInventory} from "./settings.ts";
 import {SETTING_DOCS} from "./setting-docs.ts";
 import {openConfigEditor} from "./config-editor.ts";
+import {reminderPolicyText} from "./guidance.ts";
 import type {ConfigEditorField,ConfigEditorPreset,ConfigEditorResult} from "./config-editor.ts";
 export const UI_KEY="omp-freehand";
 export function modelIdentity(ctx:any):string|null{const provider=ctx?.model?.provider,id=ctx?.model?.id;return typeof provider==="string"&&provider&&typeof id==="string"&&id?`${provider}/${id}`:null;}
@@ -40,12 +41,14 @@ const ALL_SETTING_SECTION={name:"All settings",summary:"review changes across se
 const SETTING_SECTIONS=[
   {name:"Presets & routing",summary:"default preset, agents, models and custom presets",keys:["preset","customPresets","agents","models"]},
   {name:"Tools & prompt",summary:"tool access, prompt, project context, skills, memory tools and shell output",keys:["toolProfile","promptMode","promptProjectContext","skillMode","memoryMode","bashOutput"]},
-  {name:"Context editing",summary:"context access, transcript scope, tool discovery, timing and cues",keys:["contextAccess","transcriptScope","discovery","contextEditing","editTiming","cues"]},
+  {name:"Context editing",summary:"context access, transcript scope, tool discovery, timing and policy cues",keys:["contextAccess","transcriptScope","discovery","contextEditing","editTiming","cues"]},
   {name:"Compaction",summary:"when OMP compacts and prunes history",keys:["compaction","compactionReserve","autoPrune"]},
   {name:"Telemetry & display",summary:"pulses, meter, status bar and startup notices",keys:["telemetry","meterStyle","telemetryInterval","pressureThreshold","statusIndicator","quietStartup"]},
-  {name:"OMP behavior",summary:"reminders, TTSR, intent tracing and prompt cache",keys:["reminders","ttsr","intentTracing","promptCache"]},
+  {name:"Reminders",summary:"passive progress and context nudges (not OMP todo reminders or cues)",keys:["progressUpdates","progressSilentTurns","progressSilentSeconds","progressMaxReminders","contextReminders","contextReminderInterval"]},
+  {name:"OMP behavior",summary:"OMP todo reminders, TTSR, intent tracing and prompt cache",keys:["reminders","ttsr","intentTracing","promptCache"]},
   ALL_SETTING_SECTION,
 ] as const satisfies readonly {name:string;summary:string;keys:readonly NativeSettingKey[]}[];
+const FREEHAND_REMINDER_SECTION_INTRO=`<p>Freehand's progress and context reminders are added to a model request that is already being sent, such as the one after tool results. They never start an extra inference. Separate from OMP todo reminders (OMP behavior) and policy cues (Context editing).</p>`;
 type SettingSection={readonly name:string;readonly summary:string;readonly keys:readonly NativeSettingKey[]};
 const settingSectionLabel=(section:SettingSection)=>`${section.name} — ${section.summary}`;
 const escapeHtml=(value:unknown)=>String(value??"").replace(/[&<>"']/g,ch=>ch==="&"?"&amp;":ch==="<"?"&lt;":ch===">"?"&gt;":ch==='"'?"&quot;":"&#39;");
@@ -68,6 +71,7 @@ function nativeChoiceLabel(key:NativeSettingKey,value:NativeSettingValue,withDes
   if(!choice)return typeof value==="boolean"?(value?"On":"Off"):String(value)||"(empty)";
   return withDescription&&choice.description?`${choice.name} — ${choice.description}`:choice.name;
 }
+export const presetValueLabel=(key:NativeSettingKey,value:NativeSettingValue)=>nativeChoiceLabel(key,value,false);
 // What a new value changes: the choice's detail, or the setting's help for text and numbers.
 function nativeChangeDetail(key:NativeSettingKey,value:NativeSettingValue):string{
   const display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay;
@@ -115,15 +119,14 @@ export function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingV
     }
     return `<fieldset><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;
   });
-  return `<form><h2>Freehand · ${escapeHtml(section.name)}</h2><p>Submit to review changes before saving. Inherit follows your preset or saved profile. Empty fields keep their saved values.</p>${rows.join("")}</form>`;
+  return `<form><h2>Freehand · ${escapeHtml(section.name)}</h2><p>Submit to review changes before saving. Inherit follows your preset or saved profile. Empty fields keep their saved values.</p>${section.name==="Reminders"||section.name==="All settings"?FREEHAND_REMINDER_SECTION_INTRO:""}${rows.join("")}</form>`;
 }
 export type NativeSettingChange={key:NativeSettingKey;value:NativeSettingValue};
 /** Review lines for saved parameters that would do nothing with these preferences. */
 export function inactiveSettingNotes(prefs:NativePreferences,changed:readonly NativeSettingKey[]):string[]{
   const relevant=(Object.keys(SETTING_PARAMETERS) as NativeSettingKey[]).filter(key=>changed.includes(key)||changed.includes(SETTING_PARAMETERS[key]!.owner));
-  return inactiveSettings(prefs,relevant).map(({key,needs})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label} = ${presetValueText(key,prefs[key]!)} is saved, but applies only when ${needs}.`);
+  return inactiveSettings(prefs,relevant).map(({key,needs})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label} = ${presetValueLabel(key,prefs[key]!)} is saved, but applies only when ${needs}.`);
 }
-const presetValueText=(key:NativeSettingKey,value:NativeSettingValue)=>nativeChoiceLabel(key,value,false);
 export function formatNativeSettingsReview(preferences:NativePreferences,changes:readonly NativeSettingChange[]):string{
   const current=effectiveNativeSettings(preferences);
   return changes.map(({key,value})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label}: ${nativeChoiceLabel(key,current[key],false)} → ${nativeChoiceLabel(key,value,false)}\n  ${nativeChangeDetail(key,value)}`).join("\n");
@@ -261,7 +264,8 @@ export async function choosePresetByGoal(ctx:any,current:string):Promise<RulePre
   if(!preset)return undefined;
   const doc=SETTING_DOCS.preset.choices[preset];
   const savedNote=preset==="stock"?"":" Saved fields this preset does not set still apply; /freehand explain shows what took effect.";
-  const message=[`Now: ${now}`,`${doc.name}: ${doc.detail}`,
+  const reminders=preset==="stock"?"Reminders: none (Full OMP).":`Reminders: ${reminderPolicyText(resolveReminderSettings({preset}))} Separate from OMP todo reminders and policy cues.`;
+  const message=[`Now: ${now}`,`${doc.name}: ${doc.detail}`,reminders,
     `This session only: nothing is saved, and presets never grant reasoning-effort, assistant-editing or extra-tool permissions.${savedNote} /freehand preset auto returns this session to the Agents and Models rules.`].join("\n\n");
   return await confirmUI(ctx,`Apply ${doc.name} for this session?`,message)?preset:undefined;
 }
@@ -317,13 +321,12 @@ export function targetEditorPresets(prefs:NativePreferences,allowStock:boolean):
     ...PRESET_SPECTRUM.filter(base=>allowStock||base!=="stock").map((base)=>{
       const doc=SETTING_DOCS.preset.choices[base];
       const config:TargetConfig=base==="stock"?base:{base,overrides:{}};
-      return {label:`${doc.name} (${base}) · built-in`,detail:`${doc.description}. ${doc.detail}`,config};
+      return {label:`${doc.name} (${base}) · built-in`,detail:`${doc.description}. ${doc.detail}. ${base==="stock"?"Reminders: none in Full OMP.":`Reminders: ${reminderPolicyText(resolveReminderSettings({preset:base}))}`}`,config};
     }),
-    ...("error" in saved?[]:[...saved].map(([name,config])=>({label:name,detail:`Saved preset · based on ${config.base} · ${plural(changeCount(config.overrides),"override")}`,config}))),
+    ...("error" in saved?[]:[...saved].map(([name,config])=>({label:name,detail:`Saved preset · based on ${config.base} · ${plural(changeCount(config.overrides),"override")}. Reminders: ${reminderPolicyText(resolveReminderSettings({preset:config.base,...config.overrides}))}`,config}))),
   ];
 }
 const BASE_SENTINEL="base";
-const presetValueLabel=(key:NativeSettingKey,value:NativeSettingValue)=>nativeChoiceLabel(key,value,false);
 const baseLabel=(base:PresetBase,key:NativeSettingKey)=>`same as ${base} (${presetValueLabel(key,presetBaseValue(base,key))})`;
 const changeCount=(overrides:NativePreferences,keys:readonly NativeSettingKey[]=PRESET_OVERRIDE_KEYS)=>keys.filter(key=>overrides[key]!==undefined).length;
 const plural=(n:number,word:string)=>`${n} ${word}${n===1?"":"s"}`;
@@ -376,7 +379,7 @@ function targetSectionForm(heading:string,draft:PresetDraft,section:SettingSecti
       ...values.map(value=>`<option value="${escapeHtml(value)}"${value===selected?" selected":""}>${escapeHtml(nativeChoiceLabel(key,field.type==="boolean"?value==="true":value))}</option>`)].join("");
     return `<fieldset><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p><p>${help}</p></fieldset>`;
   });
-  return `<form><h2>Freehand · ${escapeHtml(heading)} · ${escapeHtml(section.name)}</h2><p>Based on ${escapeHtml(draft.base)}. "Same as ${escapeHtml(draft.base)}" keeps the base value. Nothing is saved until you review.</p>${rows.join("")}</form>`;
+  return `<form><h2>Freehand · ${escapeHtml(heading)} · ${escapeHtml(section.name)}</h2><p>Based on ${escapeHtml(draft.base)}. "Same as ${escapeHtml(draft.base)}" keeps the base value. Nothing is saved until you review.</p>${section.name==="Reminders"?FREEHAND_REMINDER_SECTION_INTRO:""}${rows.join("")}</form>`;
 }
 // One submitted value: undefined removes the override, null rejects the submission.
 function targetFieldValue(key:NativeSettingKey,raw:unknown):NativeSettingValue|undefined|null{
@@ -501,6 +504,7 @@ export function buildSnapshotSave(prefs:NativePreferences,draft:PresetDraft,name
     ...presetSave(`Save preset ${name}`,[
       `Save ${label} as ${name} (based on ${draft.base}).`,
       "All inherited rows are frozen at today's effective base values (by-value copy; future edits to this target or base will not change the saved preset).",
+      `Reminders frozen with this preset: ${reminderPolicyText(resolveReminderSettings({preset:draft.base,...draft.overrides}))}`,
       "Working configurations, existing presets, and routing stay unchanged.",
       "Apply this preset to any model or role from that configuration's editor.",
     ],[{key:"customPresets",value:formatCustomPresets(presets)}]),
@@ -526,6 +530,7 @@ export function buildTargetReviewLines(prefs:NativePreferences,target:ConfigTarg
       :[
         ...(!before?["Create an exact config for this target (no longer inherit routing)."]:before==="stock"?["Replace Full OMP with an active configuration."]:[]),
         ...presetDiff(before==="stock"?undefined:before??defaults,definition,true),
+        `Reminders: ${reminderPolicyText(resolveReminderSettings({preset:definition.base,...definition.overrides}))}`,
         ...inactiveSettingNotes({preset:definition.base,...definition.overrides},PRESET_OVERRIDE_KEYS),
         ...(Object.keys(definition.overrides).length===0?[`Even with every field same as ${definition.base}, this exact config document still shadows routing rules. Reset this target to inherit to remove it.`]:[]),
       ];
@@ -659,7 +664,7 @@ export async function manageTargetConfigs(
     const entry=options.find(option=>option.label===chosen);
     if(!entry)return undefined;
     const {label:name,config:definition}=entry;
-    return saveTargetConfig(ctx,prefs,target,label,definition,`Apply preset to ${label}`,[`Replace its feature configuration with ${name}.`,...(definition==="stock"?[]:presetDiff(before==="stock"?undefined:before as PresetDraft|undefined,definition as PresetDraft))]);
+    return saveTargetConfig(ctx,prefs,target,label,definition,`Apply preset to ${label}`,[`Replace its feature configuration with ${name}.`,...(definition==="stock"?["Reminders: none in Full OMP."]:[`Reminders: ${reminderPolicyText(resolveReminderSettings({preset:(definition as PresetDraft).base,...(definition as PresetDraft).overrides}))}`,...presetDiff(before==="stock"?undefined:before as PresetDraft|undefined,definition as PresetDraft)])]);
   }
   if(action!=="Edit features"&&action!=="Save as a preset")return undefined;
   if(before==="stock"){notifyUI(ctx,"Full OMP bypasses Freehand. Apply an active preset before editing or saving its feature configuration.","info");return undefined;}
@@ -697,7 +702,7 @@ async function builtinPresetActions(ctx:any,base:RulePreset):Promise<PresetManag
   const doc=SETTING_DOCS.preset.choices[base];
   const picked=await choose(ctx,`Freehand · Built-in preset ${doc.name} (${base}, read-only)`,["Inspect — practical and technical detail","Try for this session"]);
   if(picked==="Try for this session")return {kind:"session",name:base};
-  if(picked)notifyUI(ctx,`${doc.name} (${base})\n\n${doc.practical??doc.description}\n\n${doc.detail}`,"info");
+  if(picked)notifyUI(ctx,`${doc.name} (${base})\n\n${doc.practical??doc.description}\n\n${doc.detail}\n\n${base==="stock"?"Reminders: none in Full OMP.":`Reminders: ${reminderPolicyText(resolveReminderSettings({preset:base}))}`}`,"info");
   return undefined;
 }
 /** Entry point for Settings › Presets and /freehand presets (RPC fallback). */

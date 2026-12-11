@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {PRESET_SPECTRUM,parseCustomPresets} from '../src/settings.ts';
+import {PRESET_SPECTRUM,SETTINGS_SCHEMA,parseCustomPresets} from '../src/settings.ts';
 import {SETTING_DOCS} from '../src/setting-docs.ts';
-import {chooseSettingsPage,choosePresetByGoal,controlCenter,manageTargetConfigs} from '../src/ui.ts';
+import {PRESET_SECTIONS,buildTargetReviewLines,chooseSettingsPage,choosePresetByGoal,configEditorField,controlCenter,manageTargetConfigs,nativeSettingsForm,targetEditorPresets} from '../src/ui.ts';
 
 // Scripted OMP UI. `pick` answers select with an option (undefined cancels); `confirm` answers the
 // confirmation and is left off to model a host without one. Every call is recorded in order, so any
@@ -230,4 +230,95 @@ test('Esc in the model editor saves nothing',async()=>{
   editor.press(KEY.down,KEY.down,KEY.enter);
   assert.equal(await pending,undefined);
   assert.deepEqual(methodsOf(calls),['select']);
+});
+
+// ---- Freehand reminders: one section in both editors, policy in previews/reviews ----
+const REMINDER_KEYS=['progressUpdates','progressSilentTurns','progressSilentSeconds','progressMaxReminders','contextReminders','contextReminderInterval'];
+test('the Reminders section sits after Telemetry and before OMP behavior in the preset editor, with the six keys in order',()=>{
+  const names=PRESET_SECTIONS.map(section=>section.name);
+  const at=names.indexOf('Reminders');
+  assert.ok(at>0,`sections: ${names.join(', ')}`);
+  assert.equal(names[at-1],'Telemetry & display');
+  assert.equal(names[at+1],'OMP behavior');
+  assert.deepEqual(PRESET_SECTIONS[at].keys,[...REMINDER_KEYS]);
+  assert.equal(names.filter(name=>name==='Reminders').length,1);
+});
+
+test('the native Reminders form shows only the six Freehand fields and distinguishes OMP todo reminders and cues',()=>{
+  const section=PRESET_SECTIONS.find(item=>item.name==='Reminders');
+  const values=Object.fromEntries(Object.entries(SETTINGS_SCHEMA).map(([key,field])=>[key,field.default]));
+  const html=nativeSettingsForm(values,section);
+  assert.match(html,/<h2>Freehand · Reminders<\/h2>/);
+  for(const key of REMINDER_KEYS)assert.match(html,new RegExp(`name="${key}" id="omp-freehand-${key}"`),key);
+  assert.doesNotMatch(html,/name="reminders"/);
+  assert.match(html,/OMP todo reminders \(OMP behavior\).*policy cues \(Context editing\)/);
+  assert.match(html,/extra inference/);
+  assert.match(html,/name="progressSilentSeconds"[^>]*min="1" max="600" step="1"/);
+  const all=nativeSettingsForm(values);
+  for(const key of REMINDER_KEYS)assert.match(all,new RegExp(`name="${key}"`),`all-settings form missing ${key}`);
+});
+
+test('the preset confirmation states the reminder policy and cadence for every built-in',async()=>{
+  const progressOn=new Set(['freehand','freehand-core','hybrid','freehand-omp','balanced','guided']);
+  const contextAdaptive=new Set(['guided','balanced']);
+  for(const preset of PRESET_SPECTRUM){
+    const {ctx,calls}=scriptedUI({pick:pickMatching(new RegExp(`\\(${preset}\\) —`)),confirm:()=>true});
+    await choosePresetByGoal(ctx,'stock');
+    const message=calls[1].message;
+    if(preset==='stock'){
+      assert.match(message,/^Reminders: none\b/m,preset);
+      continue;
+    }
+    assert.match(message,progressOn.has(preset)?/Reminders: Progress updates On\b.*\b5 silent responses\b.*\b3 reminders\b/:/Reminders: Progress updates Off\b/,preset);
+    assert.match(message,contextAdaptive.has(preset)?/Context reminders Adaptive:/:/Context reminders Off\./,preset);
+    assert.match(message,/Separate from OMP todo reminders and policy cues\./,preset);
+  }
+});
+
+test('preset picker details carry each base reminder policy, including saved custom presets',()=>{
+  const presets=targetEditorPresets({customPresets:'spare=guided+contextReminders:periodic+contextReminderInterval:9'},true);
+  const byLabel={};
+  for(const preset of presets)byLabel[preset.label]=preset;
+  const guided=presets.find(preset=>typeof preset.config==='object'&&preset.config.base==='guided'&&preset.label.includes('built-in'));
+  assert.match(guided.detail,/Reminders: Progress updates On/);
+  assert.match(guided.detail,/Context reminders Adaptive:/);
+  const freehand=presets.find(preset=>preset.label.includes('(freehand)'));
+  assert.match(freehand.detail,/Reminders: Progress updates On/);
+  assert.match(freehand.detail,/Context reminders Off\./);
+  const stock=presets.find(preset=>preset.config==='stock');
+  assert.match(stock.detail,/Reminders: none in Full OMP\./);
+  assert.match(byLabel.spare.detail,/Context reminders Periodic\b.*\b9 tool rounds\b/);
+});
+
+test('target editor fields show resolved reminder bases, ranges and inactive cadence help',()=>{
+  const guided={base:'guided',overrides:{}};
+  const progress=configEditorField('progressUpdates',guided);
+  assert.equal(progress.base.label,'On · default');
+  assert.deepEqual(progress.choices.map(choice=>choice.value),['on','off']);
+  const context=configEditorField('contextReminders',guided);
+  assert.equal(context.base.label,'Adaptive · default');
+  assert.deepEqual(context.choices.map(choice=>choice.value),['off','adaptive','periodic']);
+  assert.deepEqual(configEditorField('progressSilentSeconds',guided).range,{min:1,max:600,step:1,defaultValue:60});
+  assert.deepEqual(configEditorField('progressSilentTurns',guided).range,{min:1,max:128,step:1,defaultValue:5});
+  assert.deepEqual(configEditorField('progressMaxReminders',guided).range,{min:1,max:10,step:1,defaultValue:3});
+  assert.deepEqual(configEditorField('contextReminderInterval',guided).range,{min:1,max:128,step:1,defaultValue:16});
+  const native={base:'native',overrides:{}};
+  assert.equal(configEditorField('progressUpdates',native).base.label,'Off · default');
+  assert.match(configEditorField('progressSilentTurns',native).help,/^Inactive now\. Applies when Progress updates are On\. /);
+  assert.match(configEditorField('contextReminderInterval',guided).help,/^Inactive now\. Applies when Context reminders are Periodic\. /);
+  assert.doesNotMatch(configEditorField('progressSilentTurns',{base:'native',overrides:{progressUpdates:'on'}}).help,/^Inactive now/);
+  assert.doesNotMatch(configEditorField('contextReminderInterval',{base:'native',overrides:{contextReminders:'periodic'}}).help,/^Inactive now/);
+});
+
+test('a target review states the effective reminder policy for the saved definition',()=>{
+  const lines=buildTargetReviewLines(
+    {preset:'inherit',agents:'main'},
+    {kind:'model',id:'test/model'},
+    undefined,
+    {base:'native',overrides:{}},
+    {base:'guided',overrides:{contextReminders:'periodic',contextReminderInterval:9}},
+  );
+  const text=lines.join('\n');
+  assert.match(text,/^Reminders: Progress updates On\b.*\b5 silent responses\b.*\b3 reminders\b/m);
+  assert.match(text,/Context reminders Periodic\b.*\b9 tool rounds\b/);
 });

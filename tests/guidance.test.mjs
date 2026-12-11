@@ -165,7 +165,7 @@ test('a role-config target explains its preset source and Full OMP choice', ()=>
   const text=explainConfiguration({
     target:{preset:'guided',source:'role-config',rule:'smol'},
     preferences:prefs,
-    active:{profile:'context',promptMode:'normal',contextAccess:'tool',compactionMode:'native',telemetry:'manual',editTiming:'immediate',editsPaused:false,promptRouting:'per-turn replacement (promptMode=normal)'},
+    active:{profile:'context',promptMode:'normal',contextAccess:'tool',compactionMode:'native',telemetry:'adaptive',editTiming:'immediate',editsPaused:false,promptRouting:'per-turn replacement (promptMode=normal)'},
   });
   assert.match(text,/^Preset: Guided OMP, from role config \(smol\)\.$/m);
   assert.match(text,/Compared with the Guided OMP preset: no differences\./);
@@ -174,4 +174,115 @@ test('a role-config target explains its preset source and Full OMP choice', ()=>
     preferences:{},
   });
   assert.match(stock,/^Why \(config\): role config \(smol\) selects Full OMP\.$/m);
+});
+
+test('explain shows the progress cadence and off context reminders for a freehand preset', ()=>{
+  const text=explainConfiguration({
+    target:{preset:'freehand',source:'global'},
+    preferences:{preset:'freehand'},
+    active:freehandBash,
+  });
+  assert.match(text,/^- Reminders \(progress\): Progress updates On\b.*\b5 silent responses\b.*\b60s\b.*\b3 reminders\b/m);
+  assert.match(text,/interactive only/);
+  assert.match(text,/^- Reminders \(context\): Context reminders Off\./m);
+});
+
+test('explain shows adaptive context reminders for guided and balanced presets', ()=>{
+  for(const preset of ['guided','balanced']){
+    const base=preset==='guided'
+      ?{profile:'context',promptMode:'normal',contextAccess:'tool',compactionMode:'native',telemetry:'manual',editTiming:'immediate',editsPaused:false,promptRouting:'per-turn replacement (promptMode=normal)'}
+      :{profile:'context',promptMode:'minimal',contextAccess:'tool',compactionMode:'native',telemetry:'auto',editTiming:'cache-aware',editsPaused:false,promptRouting:'per-turn replacement (promptMode=minimal)'};
+    const text=explainConfiguration({target:{preset,source:'global'},preferences:{preset},active:base});
+    assert.match(text,/^- Reminders \(progress\): Progress updates On/m);
+    assert.match(text,/^- Reminders \(context\): Context reminders Adaptive\b/m);
+  }
+});
+
+test('explain shows both reminder kinds off for native and raw presets', ()=>{
+  for(const preset of ['native','raw']){
+    const text=explainConfiguration({target:{preset,source:'global'},preferences:{preset},active:nativeContext});
+    assert.match(text,/^- Reminders \(progress\): Progress updates Off\b/m);
+    assert.match(text,/^- Reminders \(context\): Context reminders Off\./m);
+  }
+});
+
+test('saved global reminder fields beat the global preset in explain, with their cadence', ()=>{
+  const text=explainConfiguration({
+    target:{preset:'guided',source:'global'},
+    preferences:{preset:'guided',progressUpdates:'off',progressSilentTurns:7,contextReminders:'periodic',contextReminderInterval:9},
+    active:{profile:'context',promptMode:'normal',contextAccess:'tool',compactionMode:'native',telemetry:'manual',editsPaused:false,editTiming:'immediate',promptRouting:'per-turn replacement (promptMode=normal)'},
+  });
+  assert.match(text,/^- Reminders \(progress\): Progress updates Off/m);
+  assert.match(text,/^- Reminders \(context\): Context reminders Periodic\b.*\b9 tool rounds\b/m);
+});
+
+test('explicit cadence shows when saved progress updates are on under an off preset', ()=>{
+  const text=explainConfiguration({
+    target:{preset:'native',source:'global'},
+    preferences:{preset:'native',progressUpdates:'on',progressSilentTurns:7,progressSilentSeconds:90,progressMaxReminders:2},
+    active:nativeContext,
+  });
+  assert.match(text,/\b7 silent responses\b.*\b90s\b.*\b2 reminders\b/);
+});
+
+test('a rule preset reminder policy beats saved global fields it defines', ()=>{
+  const text=explainConfiguration({
+    target:{preset:'freehand',source:'model',rule:'*opus*'},
+    preferences:{preset:'native',progressUpdates:'off',contextReminders:'periodic',contextReminderInterval:9},
+    active:freehandBash,
+  });
+  assert.match(text,/^- Reminders \(progress\): Progress updates On\b.*\b5 silent responses\b/m);
+  assert.match(text,/^- Reminders \(context\): Context reminders Off\./m);
+});
+
+test('paused edits suppress adaptive context reminders in explain', ()=>{
+  const text=explainConfiguration({
+    target:{preset:'guided',source:'global'},
+    preferences:{preset:'guided'},
+    active:{profile:'context',promptMode:'normal',contextAccess:'tool',compactionMode:'native',telemetry:'manual',editTiming:'immediate',editsPaused:true,promptRouting:'per-turn replacement (promptMode=normal)'},
+  });
+  assert.match(text,/^- Reminders \(context\): Context reminders Adaptive\b.*paused/m);
+});
+
+test('a custom preset reminder override is shown in explain', ()=>{
+  const text=explainConfiguration({
+    target:{preset:'lean',source:'model',rule:'*opus*'},
+    preferences:{customPresets:'lean=freehand+contextReminders:periodic+contextReminderInterval:3'},
+    active:freehandBash,
+  });
+  assert.match(text,/^- Reminders \(context\): Context reminders Periodic\b.*\b3 tool rounds\b/m);
+});
+
+test('stock explain says Freehand reminders are off there and separate from OMP todo reminders', ()=>{
+  const text=explainConfiguration({target:{preset:'stock',source:'scope'},preferences:{agents:'main'}});
+  assert.match(text,/^Reminders: none\b.*\btodo reminders\b/m);
+});
+
+test('an inactive preset target explains its intended reminder policy without an active section', ()=>{
+  const text=explainConfiguration({target:{preset:'balanced',source:'global'},preferences:{preset:'balanced'}});
+  assert.match(text,/^Reminders: Progress updates On\b.*\b5 silent responses\b/m);
+  assert.match(text,/Context reminders Adaptive:/);
+  assert.match(text,/OMP todo reminders and policy cues/);
+  assert.doesNotMatch(text,/Active now:/);
+});
+
+test('global reminder overrides differ from the preset in the comparison; cadence shows only while its mode is on', ()=>{
+  const active={profile:'context',promptMode:'minimal',contextAccess:'tool',compactionMode:'native',telemetry:'auto',editTiming:'cache-aware',editsPaused:false,promptRouting:'per-turn replacement (promptMode=minimal)'};
+  const overridden=explainConfiguration({
+    target:{preset:'balanced',source:'global'},
+    preferences:{preset:'balanced',progressUpdates:'off',progressSilentTurns:7,contextReminders:'periodic',contextReminderInterval:4},
+    active,
+  });
+  assert.doesNotMatch(overridden,/no differences/);
+  assert.match(overridden,/^- Progress updates: Off instead of On\./m);
+  assert.match(overridden,/^- Context reminders: Periodic instead of Adaptive\./m);
+  assert.match(overridden,/^- Context reminder interval: 4 instead of 16\./m);
+  assert.doesNotMatch(overridden,/^- Silent responses:/m);
+  const contextOff=explainConfiguration({
+    target:{preset:'balanced',source:'global'},
+    preferences:{preset:'balanced',contextReminders:'off',contextReminderInterval:4},
+    active,
+  });
+  assert.match(contextOff,/^- Context reminders: Off instead of Adaptive\./m);
+  assert.doesNotMatch(contextOff,/^- Context reminder interval:/m);
 });

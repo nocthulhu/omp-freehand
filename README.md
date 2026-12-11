@@ -2,7 +2,7 @@
 
 V40 is derived from the exact V36 benchmark source, SHA-256 `1cd025b70f31d3e065ea8c19943db90c65560d89eceacd19ad00991a88015726`. It preserves the 24 model-facing actions, original context-edit journal entries, exact-model effort grants, native task/tool selection and native template marker. No fork, provider rewrite, new model inference, automatic reflection or separate memory backend.
 
-OMP remains the runtime. Freehand adds prompt projection, reversible context overlays, a native transcript file, resource reporting and an optional completion gate; model calls and provider/ACP/web/MCP surfaces, permissions and approvals, retry/fallback, compaction, task/subagent execution and all rendering stay native.
+OMP remains the runtime. Freehand adds prompt projection, reversible context overlays, a native transcript file, resource reporting, an optional completion gate, and optional progress/context reminders that ride on existing requests; model calls and provider/ACP/web/MCP surfaces, permissions and approvals, retry/fallback, compaction, task/subagent execution and all rendering stay native.
 
 ## Installation (Windows PowerShell)
 
@@ -74,7 +74,8 @@ In number entry, type or paste digits and press `Enter`; `Del` clears the text, 
 - **Context editing**: context access, transcript scope, context edits, edit timing, policy cues.
 - **Compaction**: compaction, last-resort reserve, auto-prune.
 - **Telemetry & display**: telemetry, meter style, pulse interval, pressure threshold, status bar, quiet startup.
-- **OMP behavior**: todo reminders, TTSR, intent tracing, prompt cache.
+- **Reminders**: progress updates, silent turns/seconds, max reminders, context reminders, context reminder interval.
+- **OMP behavior**: OMP's own TODO reminders, TTSR, intent tracing, prompt cache.
 
 **Help follows the highlighted row.** Details are scrollable. Built-in preset previews show the practical description first, then the technical details and any effective feature values; role and model details explain bindings and shadowing.
 
@@ -109,6 +110,12 @@ Every setting is explained where you change it. `/freehand settings advanced` sh
 | telemetryInterval | 8 | Integer 1–128 observed completed turns (meter defaults to 1 unless set) |
 | promptProjectContext | true | Descriptive prompt keeps project/user context (AGENTS, rules, workstation, memories) |
 | cues | inherit (on) | off: no appended Freehand policy line and no advice in pulses |
+| progressUpdates | inherit | Progress reminders during long silent stretches on an existing request: `inherit` follows the selected preset (see Preset spectrum), `on`/`off` set it for that config. Main interactive sessions only — never headless or subagents |
+| progressSilentTurns | 5 | Integer 1–128: consecutive silent assistant responses before a progress reminder |
+| progressSilentSeconds | 60 | Integer 1–600: seconds elapsed with at least one silent response before a progress reminder |
+| progressMaxReminders | 3 | Integer 1–10: most consecutive progress reminders per user request; each reminder re-arms the turn and time counts |
+| contextReminders | inherit | off / adaptive / periodic: `inherit` follows the selected preset (see Preset spectrum); `periodic` is opt-in only, never a preset default. Active main sessions only — nothing in stock/off sessions or while context editing is paused |
+| contextReminderInterval | 16 | Integer 1–128: completed assistant tool rounds between periodic context reminders (a round may hold several tools; individual tools are not counted) |
 | contextAccess | inherit (tool) | tool: `freehand_context` only · file: editable transcript file only (tool hidden) · both |
 | transcriptScope | inherit (safe) | safe: shorten/drop tool results, omit whole tool-call groups, notes · full: also shorten user/assistant text and move notes |
 | compaction | inherit (native) | freehand: fixed `contextWindow-16384` token threshold · last-resort: percent `compactionReserve` · both disable idle compaction and pin cache warming to keepalive |
@@ -140,7 +147,7 @@ Add `--apply` only after reviewing the preview and verifying the native plugin l
 
 ### Control center
 
-In an interactive TUI session, bare `/freehand` opens the fullscreen settings workspace. `/freehand menu` explicitly opens the native control-center menu with the same **This session** actions as **4 Advanced**; `/freehand settings` is a workspace alias. Existing slash commands continue to work. If the custom TUI is unavailable, RPC retains its native-dialog fallback and headless mode retains text status. No timers, arbitrary keyboard overrides, header/footer replacement, automatic prompts or persistent UI logs.
+In an interactive TUI session, bare `/freehand` opens the fullscreen settings workspace. `/freehand menu` explicitly opens the native control-center menu with the same **This session** actions as **4 Advanced**; `/freehand settings` is a workspace alias. Existing slash commands continue to work. If the custom TUI is unavailable, RPC retains its native-dialog fallback and headless mode retains text status. No arbitrary keyboard overrides, header/footer replacement or persistent UI logs, and progress/context reminders never start a new request or model call — they ride on the next existing one (see Progress and context reminders).
 
 | Command | Function |
 |---|---|
@@ -183,6 +190,14 @@ Choose **Tool discovery → Essential** and restart OMP if discovery changed. `/
 
 For a trial, use similar sessions with the same model and tool exposure, vary adaptive vs. manual telemetry, and review `/freehand perf` for read-only calls and unresolved cleanup episodes. A `pulse`, `help`, or `inspect` is useful but does not reclaim context. Repeated observations of one actionable backlog count once, including when auto-compaction checks it. A cue never edits results on its own, and no counter establishes why the model skipped it or how many tokens an edit would save.
 
+### Progress and context reminders
+
+Freehand has two optional, passive reminders, separate from OMP's own TODO reminders (`reminders=native|off`, below) and from telemetry cues/pulses (`cues` and the telemetry settings above). They never start a new model call, never stop work early, and are only attached to the next existing request. Turning one on or off does not change the others, and these six settings do not change tools, permissions, routing or effort grants.
+
+**Progress updates** (`progressUpdates`, with `progressSilentTurns`, `progressSilentSeconds` and `progressMaxReminders`) work only in the main interactive session — never headless or in subagents. Per user request, a reminder fires after 5 consecutive silent assistant responses or 60 seconds elapsed with at least one silent response, up to 3 consecutive reminders; each reminder re-arms both counts. Visible, nonblank assistant text resets the silence and the cap; tool output and thinking alone neither count as a visible update nor reset it. The reminder asks for a brief, useful update in your language — findings or blockers so far — with no internal reasoning, no filler “still working” text, and no early stop.
+
+**Context reminders** (`contextReminders`, with `contextReminderInterval`) work only in the active main session, never in stock/off sessions and not while context editing is paused. **Adaptive** uses the existing pressure, reclaimable-output and cold-cache thresholds that drive telemetry cues. **Periodic** — opt-in only, never a preset default — fires every 16 completed assistant tool rounds by default (rounds, not individual tools). A context reminder is suppressed when the same batch already carries a model-facing cleanup hint, so the two never duplicate each other.
+
 ### Freehand mode (descriptive prompt, transcript file, meter)
 
 Modelled on [microsoft/FreeHand](https://github.com/microsoft/FreeHand): a short runtime-only prompt, a shell, a history the model edits as a file, and a neutral meter. Every piece is a separate setting; `/freehand preset freehand` (or `hybrid`) turns them on together. The FreeHand paper reports stock harnesses ahead on lower-tier models and FreeHand ahead on frontier models, so pick presets per model and per agent.
@@ -204,21 +219,23 @@ omp plugin config set omp-freehand models "@smol=stock,*opus-5.5*=freehand"
 
 **Preset spectrum** (`/freehand guide` for a session-only trial; manage saved combinations in **2 Presets**):
 
-| Preset | Starting point |
-|---|---|
-| Unchained (`unchained`) | Pure Freehand with no skill list and full transcript edits |
-| Pure Freehand (`freehand`) | Bash for ordinary file work; native delegation and session tools; short prompt, editable transcript, neutral meter |
-| Freehand + Basic Tools (`freehand-core`) | Adds direct core file tools and `freehand_context` |
-| Freehand + Core & Memory (`hybrid`) | Basic Tools plus OMP memory tools |
-| Freehand + OMP Tools (`freehand-omp`) | Short Freehand prompt with all OMP tools and native compaction and behavior |
-| Raw (`raw`) | Experimental reduction of OMP prompt rules, with native tools |
-| Autonomous (`autonomous`) | Neutral workflow language with native tools |
-| Balanced (`balanced`) | Light prompt changes and periodic pulses |
-| Guided OMP (`guided`) | Stock prompt, full skills and native tools with adaptive context cues |
-| Native (`native`) | Stock prompt and tools, plus manual Freehand context editing |
-| Full OMP (`stock`) | Bypass Freehand for this target or session; no Freehand hooks, prompt edits, or tool overrides |
+| Preset | Starting point | Reminders |
+|---|---|---|
+| Unchained (`unchained`) | Pure Freehand with no skill list and full transcript edits | Progress off · context off |
+| Pure Freehand (`freehand`) | Bash for ordinary file work; native delegation and session tools; short prompt, editable transcript, neutral meter | Progress on · context off |
+| Freehand + Basic Tools (`freehand-core`) | Adds direct core file tools and `freehand_context` | Progress on · context off |
+| Freehand + Core & Memory (`hybrid`) | `freehand-core` plus OMP memory tools only when OMP offers them (otherwise identical to `freehand-core`) | Progress on · context off |
+| Freehand + OMP Tools (`freehand-omp`) | Short Freehand prompt with all OMP tools and native compaction and behavior | Progress on · context off |
+| Raw (`raw`) | Experimental reduction of OMP prompt rules, with native tools | Progress off · context off |
+| Autonomous (`autonomous`) | Neutral workflow language with native tools | Progress off · context off |
+| Balanced (`balanced`) | Light prompt changes and compact auto telemetry | Progress on · context adaptive |
+| Guided OMP (`guided`) | Stock prompt, full skills and native tools; adaptive telemetry when inherited | Progress on · context adaptive |
+| Native (`native`) | Stock prompt and tools, plus manual Freehand context editing | Progress off · context off |
+| Full OMP (`stock`) | Bypass Freehand for this target or session; no Freehand hooks, prompt edits, or tool overrides | Progress off · context off |
 
-**Built-in presets are permanent and read-only.** **2 Presets** shows their descriptions and any effective feature values alongside saved custom combinations. `Enter` on **Edit current config** opens the selected target's editor in **3 Config**; `Enter` on a preset opens its draft in **3 Config**. Nothing is saved until you review and save the draft. Custom presets are combinations by value, not target bindings. Rename with `r`; delete with `d` / `x` when no saved routing rule or active session pin references the name. Deleting a preset does not change configs previously loaded from it.
+With `progressUpdates=inherit` or `contextReminders=inherit`, reminders follow this column — including the `inherit` and `off` global presets, which are off for both; `periodic` context reminders are never a preset default. Otherwise reminder fields follow the same precedence as other settings above; custom presets and exact Model/Role configs inherit base-preset defaults unless they set these fields themselves. Presets are capability tradeoffs, not proven rankings for any model.
+
+**Built-in presets are permanent and read-only.** **2 Presets** shows their descriptions and any effective feature values alongside saved custom combinations. Preset previews distinguish automatic preset defaults from on-demand actions that remain available after applying a preset — Meter details, the transcript editor/range summary/rollback, images staged through OMP's composer, and the explicitly authorized completion check — which no preset turns on by itself. `Enter` on **Edit current config** opens the selected target's editor in **3 Config**; `Enter` on a preset opens its draft in **3 Config**. Nothing is saved until you review and save the draft. Custom presets are combinations by value, not target bindings. Rename with `r`; delete with `d` / `x` when no saved routing rule or active session pin references the name. Deleting a preset does not change configs previously loaded from it.
 
 To leave OMP in charge of compaction, set **Compaction → Native**. **Inherit** follows the selected preset and saved global feature values. **Auto-prune** is separate; leave it Native as well to keep OMP's pruning settings.
 
@@ -229,13 +246,13 @@ OMP's notes-backed compaction requires `context_notes`, `new_context`, `read` an
 Separate multiple custom presets with `;`. Each extends one active built-in preset and accepts `+setting:value` overrides. Custom presets cannot contain routing, tool discovery, or permission grants. Use `/freehand status` or `/freehand doctor` to see the chosen preset, source, and matched selector. The settings confirmation and `/freehand doctor` warn about unmatched rules when OMP can report the relevant inventory; warnings do not reject rules for future installations.
 
 
-A model rule never widens `agents`: `reviewer` stays stock above even on Opus. Switching models re-resolves at the next prompt; a session that becomes stock gets its native tools, prompt and settings back, and one that leaves stock starts Freehand fresh. Stock sessions have no Freehand tool, overlays, meter or UI, and inherited prompt-setting overrides are neutralized for them; `/freehand` there still offers `preset`, `agents`, `models` and `settings`.
+A model rule never widens `agents`: `reviewer` stays stock above even on Opus. Switching models re-resolves at the next prompt; a session that becomes stock gets its native tools, prompt and settings back, and one that leaves stock starts Freehand fresh. Stock sessions have no Freehand tool, overlays, meter, UI or progress/context reminders, and inherited prompt-setting overrides are neutralized for them; `/freehand` there still offers `preset`, `agents`, `models` and `settings`.
 
 - **Prompt** (`promptMode=descriptive`): replaces OMP's harness rules with a ~200-word runtime description; project/user context and the skill catalog are kept unless switched off. In descriptive mode the plugin writes `freehand-system-prompt.md` beside the transcript and registers one exact `systemPromptTemplates` entry (the lowercased `provider/id`), merged into the current record so other model templates survive; the override is restored on off/shutdown. If the native registry or template write is unavailable it falls back to per-turn replacement, and `/freehand status` or `doctor` names the active route. An unrecognized base prompt is left unchanged (`/freehand prompt` shows the status). `skills off` adds a session-only native `skillful=false` override (skills stay loadable via `skill://`); OMP applies it at the next base-prompt rebuild.
 - **Transcript file** (`contextAccess=file|both`): written after every turn beside the session's other artifacts and named in the prompt as `local://freehand-transcript.json` (a temp path is used only when the session has no artifacts dir, e.g. `--no-session`; in-scope subagents get their own `freehand-transcript.<agent>.json`). Edits are adopted before the next request and at turn end, journaled as reversible overlays (originals kept), and survive restart. Invalid edits are rejected whole and reported in the meter line; the file is then rewritten to the current state. If the provider rejects the next request (HTTP 400/413/415/422, invalid request, tool pairing or validation errors), the adopted edit is reverted and the meter reports it; rate limits, 5xx, network errors and aborts revert nothing. Real messages are never reordered; tool calls and their results are omitted together. With `editTiming=cache-aware`, an edit whose prompt-cache rebuild would take more than ~10 requests to pay back is deferred (and reported) until the cache is cold or the edit becomes cheap; `immediate` applies every edit at once, like FreeHand.
 - **Meter** (`telemetry=meter`): one line per interval, delivered through OMP's native `tool_result` additionalContext channel (deduplicated to one developer message per batch); a final reply without tool calls gets its line with the next prompt. `meterStyle=freehand` (preset default) uses FreeHand's format, `[harness] turn 12 | context 84,000 / 1,000,000 tokens | total in 1,000,000 (cached 710,000) out 44,120 | $0.84 | 6.2 min elapsed`: cumulative 1-based turns, the last request's input tokens, cumulative billed input with its cached share and output, cost only when known, elapsed time from the session header. `percent` keeps the compact `[meter] turn 12 | ctx 84k/1M (8.4%) | tok 1.2M cached 71% | $0.84 | 6m12s`.
 - **Compaction** (`compaction=freehand|last-resort`): `freehand` (preset default) sets a session-only fixed `compaction.thresholdTokens = contextWindow - 16384`, read from the model or OMP's context breakdown and recomputed on model change; an unknown window falls back to `last-resort` and is reported. `last-resort` keeps the percent `compactionReserve`. Both disable `compaction.idleEnabled`, neutralize enabled per-model thresholds, and pin `providers.cacheWarmingStrategy=keepalive` so OMP's auto cache warmer cannot compact a long tool call past the policy. Manual `/compact` and overflow recovery stay native (`compaction.enabled` is untouched). All overrides are restored on plugin off, mode change or session shutdown.
-- **Reminders** (`reminders=native|off`): `off` sets session-only `todo.reminders=false` and `todo.midRunNudges=off`; `native` leaves both alone. **TTSR** (`ttsr=native|off`), **intent tracing** (`intentTracing=native|off`), **bash output** (`bashOutput=native|raw`: disables the shell minimizer and line cap), and **auto-prune** (`autoPrune=native|off`: disables OMP stale-read supersede and useless-result pruning) follow the same pattern. The `freehand` and `hybrid` presets set TTSR/intent tracing off, bash output raw, reminders off, the FreeHand meter style and immediate edit timing, but keep auto-prune **native**: OMP's cache-aware pruning saves cost; `off` is FreeHand-pure, where only the model prunes.
+- **OMP's own TODO reminders** (`reminders=native|off`): `off` sets session-only `todo.reminders=false` and `todo.midRunNudges=off`; `native` leaves both alone. These native TODO reminders/nudges are separate from Freehand's `progressUpdates` and `contextReminders` (see Progress and context reminders). **TTSR** (`ttsr=native|off`), **intent tracing** (`intentTracing=native|off`), **bash output** (`bashOutput=native|raw`: disables the shell minimizer and line cap), and **auto-prune** (`autoPrune=native|off`: disables OMP stale-read supersede and useless-result pruning) follow the same pattern. The `freehand` and `hybrid` presets set TTSR/intent tracing off, bash output raw, OMP TODO reminders off, the FreeHand meter style and immediate edit timing, but keep auto-prune **native**: OMP's cache-aware pruning saves cost; `off` is FreeHand-pure, where only the model prunes.
 
 ## Approved adaptation and ownership
 

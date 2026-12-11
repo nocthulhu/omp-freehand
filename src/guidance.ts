@@ -1,5 +1,5 @@
-import {PRESETS, RULE_PRESETS, SETTINGS_SCHEMA, configForTarget, effectiveUi, mergePreferences, parseCustomPresets, resolveModeSettings} from "./settings.ts";
-import type {CustomPresetDefinition, CustomPresetMap, NativePreferences, PresetTarget, RulePreset} from "./settings.ts";
+import {PRESETS, RULE_PRESETS, SETTINGS_SCHEMA, configForTarget, effectiveUi, mergePreferences, parseCustomPresets, resolveModeSettings, resolveReminderSettings, resolvedPresetPreferences} from "./settings.ts";
+import type {CustomPresetDefinition, CustomPresetMap, NativePreferences, PresetTarget, ResolvedReminderSettings, RulePreset} from "./settings.ts";
 import {SETTING_DOCS} from "./setting-docs.ts";
 import type {DocumentedSetting, SettingDoc} from "./setting-docs.ts";
 
@@ -29,6 +29,27 @@ const EXPLAIN_BUNDLE_FIELDS: Readonly<Record<ExplainKey, readonly string[]>> = {
 };
 const EXPLAIN_TRY = "To try a preset: run /freehand guide in an interactive OMP session, or use /freehand preset <name> for this session only.";
 
+// Freehand's own passive reminders, resolved by settings.ts. Not OMP's todo
+// reminders (the `reminders` setting) and not policy cues (the `cues` setting).
+// They are added to a model request that is already being sent; no extra inference.
+function reminderProgressText(values: ResolvedReminderSettings): string {
+  return values.progressUpdates === "on"
+    ? `Progress updates On: after ${values.progressSilentTurns} silent responses or ${values.progressSilentSeconds}s of silence, up to ${values.progressMaxReminders} reminders in a row (interactive only).`
+    : "Progress updates Off.";
+}
+function reminderContextText(values: ResolvedReminderSettings, editsPaused = false): string {
+  const base = values.contextReminders === "adaptive"
+    ? "Context reminders Adaptive: when context pressure or reclaimable output crosses the cleanup thresholds."
+    : values.contextReminders === "periodic"
+      ? `Context reminders Periodic: every ${values.contextReminderInterval} tool rounds.`
+      : "Context reminders Off.";
+  return editsPaused && values.contextReminders !== "off" ? `${base} Not sent while context edits are paused.` : base;
+}
+/** The resolved Freehand reminder policy and cadence in one plain sentence pair. */
+export function reminderPolicyText(values: ResolvedReminderSettings): string {
+  return `${reminderProgressText(values)} ${reminderContextText(values)}`;
+}
+
 export function explainConfiguration(input: GuidanceInput): string {
   const {target, preferences, active} = input;
   if (target.preset === "stock") {
@@ -36,6 +57,7 @@ export function explainConfiguration(input: GuidanceInput): string {
       "Freehand explain: this session runs stock OMP.",
       explainWhyStock(target, preferences),
       `Leaves OMP alone: ${SETTING_DOCS.preset.choices.stock.detail}`,
+      `Reminders: none (Full OMP). OMP's own todo reminders are unchanged.`,
       EXPLAIN_TRY,
     ].join("\n");
   }
@@ -46,6 +68,7 @@ export function explainConfiguration(input: GuidanceInput): string {
     return [
       "Freehand explain: no active Freehand state in this session, so Freehand leaves OMP alone here.",
       targetLine,
+      `Reminders: ${reminderPolicyText(resolveReminderSettings(resolvedPresetPreferences(preferences, target)))} Separate from OMP todo reminders and policy cues.`,
       EXPLAIN_TRY,
     ].join("\n");
   }
@@ -80,6 +103,7 @@ function explainActive(target: PresetTarget, prefs: NativePreferences, active: E
   const exact=configForTarget(prefs,target);
   const definition: CustomPresetDefinition | undefined = exact&&exact!=="stock"?exact:explainIsBuiltIn(name)?{base:name,overrides:{}}:custom.get(name);
 
+  const reminderValues = resolveReminderSettings(resolvedPresetPreferences(prefs, target));
   const effectiveLines = [
     explainToolsLine(explainToolValue(active.profile), active.contextAccess),
     explainLine("promptMode", active.promptMode),
@@ -87,6 +111,8 @@ function explainActive(target: PresetTarget, prefs: NativePreferences, active: E
     explainLine("compaction", active.compactionMode, "description"),
     explainLine("telemetry", active.telemetry),
     explainLine("editTiming", active.editTiming),
+    `Reminders (progress): ${reminderProgressText(reminderValues)}`,
+    `Reminders (context): ${reminderContextText(reminderValues, active.editsPaused)}`,
     explainEditsLine(active, prefs),
     explainRoutingLine(active.promptRouting),
   ].map(line => `- ${line}`);
@@ -264,9 +290,34 @@ function explainComparison(target: PresetTarget, definition: CustomPresetDefinit
         : `- Saved ${key}=${saved} is not in effect in this session.`);
     }
   }
+  differences.push(...explainReminderDifferences(target, definition, prefs, presetName));
   const lines = [differences.length ? `Compared with the ${presetName} preset:` : `Compared with the ${presetName} preset: no differences.`, ...differences];
   if (notInEffect.length) lines.push("", "Saved settings not in effect here:", ...notInEffect);
   return {lines, unexplained};
+}
+
+// Reminder policy the preset runs with alone, against the policy this target actually
+// gets from the saved settings. A cadence number is compared only while its mode is on,
+// so an inactive parameter never shows up as a difference.
+const REMINDER_DIFF_KEYS: readonly (keyof ResolvedReminderSettings)[] = ["progressUpdates", "progressSilentTurns", "progressSilentSeconds", "progressMaxReminders", "contextReminders", "contextReminderInterval"];
+function explainReminderDifferences(target: PresetTarget, definition: CustomPresetDefinition, prefs: NativePreferences, presetName: string): string[] {
+  const intended = resolveReminderSettings({preset: definition.base, ...definition.overrides});
+  const effective = resolveReminderSettings(resolvedPresetPreferences(prefs, target));
+  const out: string[] = [];
+  for (const key of REMINDER_DIFF_KEYS) {
+    const progressCadence = key === "progressSilentTurns" || key === "progressSilentSeconds" || key === "progressMaxReminders";
+    if (progressCadence && effective.progressUpdates !== "on") continue;
+    if (key === "contextReminderInterval" && effective.contextReminders !== "periodic") continue;
+    const wanted = intended[key];
+    const actual = effective[key];
+    if (actual === wanted) continue;
+    const saved = prefs[key];
+    const cause = target.source === "global" && saved !== undefined && saved !== "inherit"
+      ? `Saved ${key}=${String(saved)} is a global setting and beats the ${presetName} preset.`
+      : "Not explained by saved settings.";
+    out.push(`- ${SETTING_DOCS[key].label}: ${explainName(key, String(actual))} instead of ${explainName(key, String(wanted))}. ${cause}`);
+  }
+  return out;
 }
 
 // At most two checks, in priority order; each is a question to verify, not a change to make.

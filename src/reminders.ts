@@ -1,0 +1,112 @@
+// OMP-native Freehand reminders: passive progress nudges and context
+// reminders, delivered by core.ts as tool_result additionalContext on the
+// next request. This module is a pure, deterministic state machine: callers
+// supply timestamps, batch keys, and already-extracted booleans (visible
+// text present, tool round present). It never sees or retains assistant
+// message content, schedules no work, and stores no process-global state.
+import type { ResolvedReminderSettings } from "./settings.ts";
+
+export type FreehandReminderState = {
+  silentResponses: number;
+  silentSinceMs: number | null;
+  remindersThisStreak: number;
+  toolRoundsSinceContext: number;
+  lastBatchKey: string | null;
+  lastContextAlertKey: string | null;
+};
+export function createFreehandReminderState(nowMs?: number): FreehandReminderState {
+  return {
+    silentResponses: 0,
+    silentSinceMs: typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : null,
+    remindersThisStreak: 0,
+    toolRoundsSinceContext: 0,
+    lastBatchKey: null,
+    lastContextAlertKey: null,
+  };
+}
+export type FreehandReminderResetScope = "all" | "progress" | "context";
+export function resetFreehandReminderState(state: FreehandReminderState, scope: FreehandReminderResetScope, nowMs?: number): void {
+  if (scope === "all" || scope === "progress") {
+    state.silentResponses = 0;
+    state.silentSinceMs = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : null;
+    state.remindersThisStreak = 0;
+  }
+  if (scope === "all" || scope === "context") {
+    state.toolRoundsSinceContext = 0;
+    state.lastContextAlertKey = null;
+  }
+  if (scope === "all") state.lastBatchKey = null;
+}
+// `toolRound` must already account for pause: callers pass false while context
+// edits are paused, so paused rounds never accumulate for periodic context.
+// Progress counting is independent of pause and always observes visible text.
+export type FreehandAssistantReply = { visible: boolean; toolRound: boolean };
+export function observeFreehandAssistantMessage(state: FreehandReminderState, reply: FreehandAssistantReply, nowMs: number): void {
+  if (reply.visible) {
+    state.silentResponses = 0;
+    state.remindersThisStreak = 0;
+    state.silentSinceMs = nowMs;
+  } else {
+    state.silentResponses++;
+    if (state.silentSinceMs === null) state.silentSinceMs = nowMs;
+  }
+  if (reply.toolRound) state.toolRoundsSinceContext++;
+}
+export function freehandProgressDue(state: FreehandReminderState, settings: ResolvedReminderSettings, nowMs: number): boolean {
+  if (settings.progressUpdates !== "on" || state.silentResponses < 1) return false;
+  if (state.remindersThisStreak >= settings.progressMaxReminders) return false;
+  if (state.silentResponses >= settings.progressSilentTurns) return true;
+  return state.silentSinceMs !== null && nowMs - state.silentSinceMs >= settings.progressSilentSeconds * 1000;
+}
+export type FreehandReminderClaim = { progress: boolean; context: boolean };
+export type FreehandReminderClaimOptions = {
+  nowMs: number;
+  batchKey?: string | null;
+  // Stable key of the current adaptive alert (same candidate set at the same
+  // size bucket), or null when no adaptive alert is triggered right now.
+  adaptiveAlertKey?: string | null;
+  // True only when this batch already carries actionable cleanup guidance
+  // (a pulse/footer telling the model what to review). That guidance
+  // satisfies the context interval: the count is consumed, not deferred.
+  hasActionableCleanupHint?: boolean;
+};
+export function claimFreehandReminders(state: FreehandReminderState, settings: ResolvedReminderSettings, options: FreehandReminderClaimOptions): FreehandReminderClaim | undefined {
+  const batchKey = options.batchKey ?? null;
+  if (batchKey !== null && state.lastBatchKey === batchKey) return undefined;
+  const progress = freehandProgressDue(state, settings, options.nowMs);
+  let contextDue = false;
+  if (settings.contextReminders === "adaptive") {
+    const alertKey = options.adaptiveAlertKey ?? null;
+    if (alertKey === null) state.lastContextAlertKey = null;
+    else if (alertKey !== state.lastContextAlertKey) {
+      contextDue = true;
+      state.lastContextAlertKey = alertKey;
+    }
+  } else if (settings.contextReminders === "periodic") {
+    contextDue = state.toolRoundsSinceContext >= Math.max(1, settings.contextReminderInterval);
+  }
+  if (!progress && !contextDue) return undefined;
+  // Only a delivered claim or a suppressed duplicate consumes this batch key.
+  if (batchKey !== null) state.lastBatchKey = batchKey;
+  if (progress) {
+    state.remindersThisStreak++;
+    state.silentResponses = 0;
+    state.silentSinceMs = options.nowMs;
+  }
+  let context = false;
+  if (contextDue) {
+    if (settings.contextReminders === "periodic") state.toolRoundsSinceContext = 0;
+    context = !options.hasActionableCleanupHint;
+  }
+  return { progress, context };
+}
+export function freehandProgressReminderText(): string {
+  return "[Freehand progress] If there’s news, share one finding, plan change or blocker in the user's language with your next tool call. No private reasoning or filler. Continue working.";
+}
+export function freehandContextReminderText(kind: "adaptive" | "periodic", contextAccess: string | undefined, toolAvailable: boolean): string {
+  const reason = kind === "adaptive" ? "Large prior outputs" : "Periodic check";
+  const review = contextAccess === "file" || (contextAccess === "both" && !toolAvailable)
+    ? "review the transcript file"
+    : toolAvailable ? 'review freehand_context(action="inspect")' : "review prior results";
+  return `[Freehand context] ${reason}. Optional: ${review}. Trim only stale output; preserve constraints and useful evidence.`;
+}

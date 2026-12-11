@@ -6,6 +6,7 @@ import {
   configuredTargetIds,
   describeTargetPreset,
   effectiveSettingValue,
+  resolveReminderSettings,
   getTargetConfig,
   parseCustomPresets,
   presetReferences,
@@ -51,6 +52,7 @@ import {
   modelIdentity,
   presetDiff,
   safeText,
+  presetValueLabel,
 } from "./ui.ts";
 import type { FreehandSessionCommand, PresetDraft } from "./ui.ts";
 
@@ -347,6 +349,46 @@ function swBuildRoleRows(options: WorkspaceActionOptions): SwRow[] {
   });
 }
 
+const swSummaryKeys: Record<string, true> = {
+  progressUpdates: true,
+  progressSilentTurns: true,
+  progressSilentSeconds: true,
+  progressMaxReminders: true,
+  contextReminders: true,
+  contextReminderInterval: true,
+  contextAccess: true,
+  transcriptScope: true,
+  editTiming: true,
+  contextEditing: true,
+};
+const swUserOnlyAdvancedLine = "4 Advanced · On demand: meter details, transcript editor/range/rollback, image staging. Completion check requires separate approval.";
+
+function swPresetSummaryLines(base: string, overrides: NativePreferences): string[] {
+  const prefs: NativePreferences = { preset: base, ...overrides };
+  const reminders = resolveReminderSettings(prefs);
+  const paused = effectiveSettingValue(prefs, "contextEditing") === "paused";
+  const progressPart = reminders.progressUpdates === "on"
+    ? `Progress updates: On — ${reminders.progressSilentTurns} silent responses OR ${reminders.progressSilentSeconds}s silent (cap ${reminders.progressMaxReminders} per silence streak)`
+    : "Progress updates: Off";
+  const contextMode = reminders.contextReminders;
+  const contextPart = contextMode === "periodic"
+    ? `Context reminders: Periodic — every ${reminders.contextReminderInterval} completed tool rounds`
+    : `Context reminders: ${presetValueLabel("contextReminders", contextMode)}`;
+  const suppression = paused && contextMode !== "off" ? " (suppressed while context edits are paused)" : "";
+  const access = String(effectiveSettingValue(prefs, "contextAccess"));
+  const scopePart = access === "tool"
+    ? "no transcript file"
+    : `transcript scope ${presetValueLabel("transcriptScope", effectiveSettingValue(prefs, "transcriptScope"))}`;
+  const lines = [
+    `${progressPart}. ${contextPart}${suppression}.`,
+    `Model can edit context: ${presetValueLabel("contextAccess", effectiveSettingValue(prefs, "contextAccess"))} (${scopePart}); timing ${presetValueLabel("editTiming", effectiveSettingValue(prefs, "editTiming"))}; context edits ${presetValueLabel("contextEditing", effectiveSettingValue(prefs, "contextEditing"))}${paused ? " — saved edits held, original history sent" : ""}.`,
+  ];
+  if (effectiveSettingValue(prefs, "toolProfile") === "hybrid") {
+    lines.push(`Hybrid profile memory tools: ${presetValueLabel("memoryMode", effectiveSettingValue(prefs, "memoryMode"))} — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled); Lean removes them, so Hybrid vs Basic Tools differs only where OMP memory tools are enabled.`);
+  }
+  return lines;
+}
+
 function swBuiltinDetailLines(base: SwBuiltin): string[] {
   const doc = SETTING_DOCS.preset.choices[base];
   const lines: string[] = [
@@ -354,15 +396,18 @@ function swBuiltinDetailLines(base: SwBuiltin): string[] {
     "",
     ...swMultiline(doc.detail),
   ];
-  if (base === "stock") return lines;
-  lines.push("", "Effective feature values:");
+  if (base === "stock") {
+    lines.push(
+      "",
+      "Policy: Full OMP (stock) bypass — no progress or context reminders, no model context edits, and Freehand stays out completely.",
+    );
+    return lines;
+  }
+  lines.push("", ...swPresetSummaryLines(base, {}), "", swUserOnlyAdvancedLine, "", "Effective feature values:");
   const sample: NativePreferences = { preset: base };
-  const draft: PresetDraft = { base, overrides: {} };
   for (const key of PRESET_OVERRIDE_KEYS) {
-    const field = configEditorField(key, draft);
-    const value = effectiveSettingValue(sample, key);
-    const label = [field.base, ...(field.choices ?? [])].find((choice) => choice.value === value)?.label ?? String(value);
-    lines.push(`  • ${field.label}: ${label}`);
+    if (swSummaryKeys[key]) continue;
+    lines.push(`  • ${SETTING_DOCS[key].label}: ${presetValueLabel(key, effectiveSettingValue(sample, key))}`);
   }
   return lines;
 }
@@ -401,6 +446,9 @@ function swBuildPresetRows(options: WorkspaceActionOptions): SwRow[] {
           `Saved preset · based on ${definition.base} (${swPlural(count, "override")}).`,
           "",
           ...(count ? presetDiff({ base: definition.base, overrides: {} }, definition, false) : [`All features match ${definition.base}.`]),
+          "",
+          ...swPresetSummaryLines(definition.base, definition.overrides),
+          swUserOnlyAdvancedLine,
           "",
           refs.length ? `Referenced by: ${refs.map((ref) => swLine(ref, 120)).join("; ")}` : "Referenced by: none (safe to delete).",
           ...(pinned ? ["Active session pin: rename and delete stay blocked until /freehand preset auto runs in pinned sessions."] : []),

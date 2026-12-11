@@ -2,11 +2,13 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { lstatSync, unlinkSync, rmSync } from "node:fs";
 import { join, isAbsolute, dirname, basename } from "node:path";
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION } from "./settings.ts";
-import type { NativeSettingWriter, ResolvedModeSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "./settings.ts";
-import { usageFrom, resourceLedger, treeResources, footer, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest } from "./resources.ts";
+import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION } from "./settings.ts";
+import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "./settings.ts";
+import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "./reminders.ts";
+import type { FreehandReminderState } from "./reminders.ts";
+import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest } from "./resources.ts";
 import { resolveProfilePath, uiAvailable, compatibility } from "./compat.ts";
-import type { ContextEditMeasurement, RecordedRequest } from "./resources.ts";
+import type { ContextEditMeasurement, RecordedRequest, PulseObservation } from "./resources.ts";
 import { prepareCached } from "./perf.ts";
 import { safeText, updateStatus, clearUI, updateUiPulse, choose, chooseSettingsPage, choosePresetByGoal, managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, controlCenter, notifyUI, finishWorkspaceDraft, workspacePresetAction } from "./ui.ts";
 import type { NativeSettingChange, SettingsPage, PresetManagerResult } from "./ui.ts";
@@ -140,7 +142,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
   // Per-session runtime for the Freehand transcript file and meter. Not persisted:
   // adopted edits live in the branch journal; this only tracks the last written file.
-  type FileRuntime = {appliedToolEdits?:Map<string,string>;path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingTransaction?:{owner:string;id:string}; lastMeasurement?:ContextEditMeasurement&{transactionId?:string;source?:string;at?:number}; recoveryChecked?:boolean; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number};
+  type FileRuntime = {appliedToolEdits?:Map<string,string>;path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingTransaction?:{owner:string;id:string}; lastMeasurement?:ContextEditMeasurement&{transactionId?:string;source?:string;at?:number}; recoveryChecked?:boolean; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number; reminder?:FreehandReminderState; reminderSettings?:ResolvedReminderSettings; reminderBatch?:{key:string;result:Promise<{additionalContext:string}|undefined>}; footerActionable?:boolean};
   const runtimes = new WeakMap<State, FileRuntime>();
   const rt = (s: State): FileRuntime => { let r=runtimes.get(s); if(!r){r={};runtimes.set(s,r);} return r; };
   // Same cadence for tool-result meters and the post-final-reply delivery.
@@ -155,6 +157,33 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const content=message.content;
     return Array.isArray(content)&&content.some((part:any)=>part?.type==="toolCall"||part?.type==="tool_use"||part?.type==="functionCall");
   };
+  const reminderState = (s: State): FreehandReminderState => { const r = rt(s); return r.reminder ??= createFreehandReminderState(Date.now()); };
+  const reminderSettingsFor = (s: State): ResolvedReminderSettings => rt(s).reminderSettings ??= resolveReminderSettings(presetPreferences(s));
+  type ReminderPlan = { effective: ResolvedReminderSettings; contextMode: ResolvedReminderSettings["contextReminders"] };
+  const adaptiveAlertKeyOf = (obs: PulseObservation): string => `${obs.alert.reason}:${obs.rec.top.map(r => r.id).join(",")}:${Math.floor(obs.rec.reclaimableChars / 8000)}`;
+  function reminderPlan(ctx: AgentContext, s: State): ReminderPlan | undefined {
+    const settings = reminderSettingsFor(s);
+    const main = isMainAgent(ctx);
+    const progressOn = settings.progressUpdates === "on" && main && uiAvailable(ctx);
+    const contextMode = settings.contextReminders !== "off" && main && !s.editsPaused ? settings.contextReminders : "off";
+    if (!progressOn && contextMode === "off") return undefined;
+    return { effective: { ...settings, progressUpdates: progressOn ? "on" : "off", contextReminders: contextMode }, contextMode };
+  }
+  async function claimReminders(ctx: AgentContext & { getContextUsage?: () => unknown }, s: State, hasActionableCleanupHint: boolean, batchKey: string, observation: PulseObservation | undefined, plan: ReminderPlan | undefined): Promise<string | undefined> {
+    if (!plan) return undefined;
+    const { effective, contextMode } = plan;
+    let adaptiveAlertKey: string | null = null;
+    if (contextMode === "adaptive") {
+      const obs = observation ?? await observePulse(ctx, s, { coldCache: !!s.coldCachePending });
+      if (obs.alert.triggered) adaptiveAlertKey = adaptiveAlertKeyOf(obs);
+    }
+    const claim = claimFreehandReminders(reminderState(s), effective, { nowMs: Date.now(), batchKey, adaptiveAlertKey, hasActionableCleanupHint });
+    if (!claim) return undefined;
+    const texts: string[] = [];
+    if (claim.progress) texts.push(freehandProgressReminderText());
+    if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL)));
+    return texts.length ? texts.join("\n") : undefined;
+  }
   function applyMode(s: State, mode: ResolvedModeSettings) {
     s.cues=mode.cues;s.meter=mode.meter;s.contextAccess=mode.contextAccess;s.transcriptScope=mode.transcriptScope;
     s.compactionMode=mode.compactionMode;s.compactionReserve=mode.compactionReserve;s.promptProjectContext=mode.promptProjectContext;s.reminders=mode.reminders;
@@ -729,6 +758,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     s.skillMode=selected?.skillMode??"full";s.autoTelemetry=selected?.autoTelemetry??false;
     if(s.uiPrefs.uiTelemetry)s.autoTelemetry=false;
     applyMode(s,resolveModeSettings(pref,selected));
+    rt(s).reminderSettings = resolveReminderSettings(pref);
+    resetFreehandReminderState(reminderState(s), "all", Date.now());
+    rt(s).reminderBatch = undefined;
     // Apply session-only native overrides before the profile's setActiveTools
     // triggers a base-prompt rebuild, so skill/compaction policy is in force.
     const requestedProfile=selected?.profile??(saved?.onlyModel?"off":"context");
@@ -892,6 +924,8 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const s=get(ctx);
     if(!s) return;
     s.active=[];s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined;s.cleanupOpportunityOpen=false;
+    resetFreehandReminderState(reminderState(s), "all", Date.now());
+    rt(s).reminderBatch = undefined;
     s.lastFooter=undefined;
     s.coldCachePending=undefined;
     s.lastAlertKey=undefined;
@@ -1340,8 +1374,27 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     const s=get(ctx);
     if(!s) return;
     const r=rt(s);
-    if(event.turnIndex===0){r.meterRun=(r.meterRun??0)+1;r.meterCache=undefined;}
+    if(event.turnIndex===0){r.meterRun=(r.meterRun??0)+1;r.meterCache=undefined;resetFreehandReminderState(reminderState(s),"progress",Date.now());}
     if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))r.activeTurn=event.turnIndex;
+  });
+  // Finalized assistant replies (verified upstream field: event.message),
+  // observed ahead of tool dispatch: silent tool/thinking-only replies arm
+  // progress reminders, visible text resets them, and tool-bearing replies
+  // count as completed tool rounds. Only boolean presence is consumed; the
+  // message content itself is never retained. Delivery is passive via the
+  // next tool_result additionalContext only.
+  pi.on("assistant_message", (event, ctx) => {
+    const s = get(ctx);
+    if (!s || s.profile === "off" || !isMainAgent(ctx)) return;
+    const settings = reminderSettingsFor(s);
+    if (settings.progressUpdates === "off" && settings.contextReminders === "off") return;
+    const message = event.message;
+    if (!message || message.role !== "assistant") return;
+    if (message.stopReason === "error" || message.stopReason === "aborted") return;
+    const content = message.content;
+    const visible = Array.isArray(content) && content.some(part => part.type === "text" && part.text.trim().length > 0);
+    // Paused context edits stop tool-round accrual; progress keeps counting.
+    observeFreehandAssistantMessage(reminderState(s), { visible, toolRound: !s.editsPaused && hasToolCalls(message) }, Date.now());
   });
   pi.on("turn_end", async (event,ctx) => {
     const s=get(ctx);
@@ -1396,67 +1449,107 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   // The tool-result hook runs before the next provider request. It returns passive
   // context, not a queued message. Report the previous completed turn explicitly.
   // Equal text within a batch is deduplicated by the host. No raw output is injected.
+  // One batch = one assistant turn's tool results. The key carries every session
+  // setting that changes what a batch delivers, so a telemetry, cue, pause or
+  // pressure change inside one observed count still takes effect.
+  const toolResultBatchKey = (s: State): string => {
+    const r = rt(s);
+    return [r.meterRun ?? 0, r.activeTurn ?? "", s.observedTurns, telemetryMode(s), s.uiPrefs?.telemetryInterval ?? "", s.uiPrefs?.pressureThreshold ?? "", s.cues ?? "", s.editsPaused ? 1 : 0].join("|");
+  };
   pi.on("tool_result", async (event,ctx) => {
     const s=get(ctx);
-    if(!s)return;
-    // A later tool result proves the request that carried the transaction was
-    // accepted. Settle before this event's own adoption can stage a new one.
-    if(s.profile!=="off")await settleTransaction(s,ctx);
-    if(s.profile==="off"||event.toolName===TOOL||event.parentToolCallId)return;
-    // telemetry=meter: one neutral line per interval, delivered as passive
-    // context and memoized so every tool_result of a turn returns the same
-    // string; the host deduplicates identical values to one developer message.
-    if (s.meter) {
-      const r=rt(s);
-      const turn=typeof r.activeTurn==="number"&&Number.isFinite(r.activeTurn)?r.activeTurn:s.observedTurns;
-      if(r.meterCache&&r.meterCache.turn===turn)return r.meterCache.text?{additionalContext:r.meterCache.text}:undefined;
-      if(!meterDue(s,r,turn)){r.meterCache={turn,text:null};return;}
-      // Adopt transcript edits made earlier in this turn before reporting status.
-      await adoptPending(s,ctx);
-      // Shown turn is cumulative and 1-based like FreeHand; host turnIndex restarts every run.
-      const text=await meterLine(ctx,s,{turn:s.observedTurns+1,transcriptStatus:r.status});
-      r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;r.lastMeterObservedTurn=s.observedTurns+1;r.lastMeterRun=r.meterRun;s.telemetryPrepared++;
-      return {additionalContext:text};
-    }
-    try {
-      const count=s.observedTurns;
-      if (s.autoTelemetry) {
-        // At most once per eight observed completed turns, plus the initial batch.
-        // Same-batch identical text lets native delivery deduplicate. No claim that
-        // the host discards old footers; cadence bounds new overhead.
-        if(s.lastFooter && s.lastFooter.turnCount!==count && count-s.lastFooter.turnCount<(s.uiPrefs?.telemetryInterval??8))return;
-        if (!s.lastFooter || s.lastFooter.turnCount!==count) {
-          // Store a promise-free snapshot; if parallel hooks race, the first completed
-          // snapshot wins and every hook returns the identical text for that batch.
-          const coldCache=!!s.coldCachePending;
-          const coldOpportunity=coldCache&&shouldAlertPulse(s,await contextPressure(ctx),reclaimableSummary(s),true).triggered;
-          const text=s.cues==="off"?await meterLine(ctx,s,{turn:count}):await footer(ctx,s,{coldCache});
-          if (!s.lastFooter || s.lastFooter.turnCount!==count) {
-            s.lastFooter={turnCount:count,text};
-            s.telemetryPrepared++;
-            if(coldOpportunity)observeCleanupOpportunity(s,true);
-            if(coldCache)s.coldCachePending=false;
+    if(!s||s.profile==="off")return;
+    if(event.toolName===TOOL||event.parentToolCallId){await settleTransaction(s,ctx);return;}
+    // Claimed synchronously, before any await: concurrent sibling results of one
+    // batch share the same in-flight delivery, including an undefined outcome.
+    const batch=rt(s);
+    const batchKey=toolResultBatchKey(s);
+    if(batch.reminderBatch?.key===batchKey)return await batch.reminderBatch.result;
+    const delivery=(async (): Promise<{additionalContext:string}|undefined> => {
+      // A later tool result proves the request that carried the transaction was
+      // accepted. Settle before this batch's own adoption can stage a new one.
+      await settleTransaction(s,ctx);
+      let existingText: string | undefined;
+      let cleanupHint = false;
+      let observation: PulseObservation | undefined;
+      const getObservation = async () => observation ??= await observePulse(ctx, s, { coldCache: !!s.coldCachePending });
+      let plan: ReminderPlan | undefined;
+      let planComputed = false;
+      const getPlan = () => { if (!planComputed) { plan = reminderPlan(ctx, s); planComputed = true; } return plan; };
+      if (s.meter) {
+        const r=rt(s);
+        const turn=typeof r.activeTurn==="number"&&Number.isFinite(r.activeTurn)?r.activeTurn:s.observedTurns;
+        if(!(r.meterCache&&r.meterCache.turn===turn)){
+          if(!meterDue(s,r,turn)){r.meterCache={turn,text:null};}
+          else {
+            await adoptPending(s,ctx);
+            const meterObservation = getPlan()?.contextMode === "adaptive" ? await getObservation() : undefined;
+            const text=await meterLine(ctx,s,{turn:s.observedTurns+1,transcriptStatus:r.status,observation:meterObservation});
+            r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;r.lastMeterObservedTurn=s.observedTurns+1;r.lastMeterRun=r.meterRun;s.telemetryPrepared++;
           }
         }
-        return {additionalContext:s.lastFooter.text};
+        existingText = r.meterCache?.text ?? undefined;
+      } else {
+        try {
+          const count=s.observedTurns;
+          if (s.autoTelemetry) {
+            const skipped = s.lastFooter && s.lastFooter.turnCount!==count && count-s.lastFooter.turnCount<(s.uiPrefs?.telemetryInterval??8);
+            if (!skipped) {
+              if (!s.lastFooter || s.lastFooter.turnCount!==count) {
+                const coldCache=!!s.coldCachePending;
+                const meterOnly=s.cues==="off"&&!coldCache&&getPlan()?.contextMode!=="adaptive";
+                const obs=meterOnly?undefined:await getObservation();
+                const coldOpportunity=coldCache&&!!obs?.alert.triggered;
+                const text=s.cues==="off"?await meterLine(ctx,s,{turn:count,observation:obs}):await footer(ctx,s,{observation:obs??await getObservation()});
+                if (!s.lastFooter || s.lastFooter.turnCount!==count) {
+                  s.lastFooter={turnCount:count,text};
+                  rt(s).footerActionable=obs?.actionable??false;
+                  s.telemetryPrepared++;
+                  if(coldOpportunity)observeCleanupOpportunity(s,true);
+                  if(coldCache)s.coldCachePending=false;
+                }
+              }
+              existingText = s.lastFooter.text;
+              cleanupHint = rt(s).footerActionable===true;
+            }
+          } else if (s.uiPrefs?.adaptiveTelemetry) {
+            if (s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey) {
+              existingText = s.lastFooter.text;
+              cleanupHint = rt(s).footerActionable===true;
+            } else {
+              const obs=await getObservation();
+              const {rec,alert}=obs;
+              if(!alert.triggered){s.lastAlertKey=undefined;}
+              else {
+                const alertKey=adaptiveAlertKeyOf(obs);
+                if(s.lastAlertKey!==alertKey){
+                  const text=await footer(ctx,s,{observation:obs});
+                  if (!(s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey)) {
+                    s.lastFooter={turnCount:count,text};
+                    rt(s).footerActionable=obs.actionable;
+                    s.lastAlertKey=alertKey;
+                    s.telemetryPrepared++;
+                    if(alert.reason==="cold-cache")observeCleanupOpportunity(s,true);
+                    s.coldCachePending=false;
+                  }
+                  existingText = s.lastFooter.text;
+                  cleanupHint = rt(s).footerActionable===true;
+                }
+              }
+            }
+          }
+        } catch { existingText = undefined; cleanupHint = false; }
       }
-      if (!s.uiPrefs?.adaptiveTelemetry) return;
-      if (s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey) return {additionalContext:s.lastFooter.text};
-      const rec=reclaimableSummary(s);
-      const pressure=await contextPressure(ctx);
-      const alert=shouldAlertPulse(s,pressure,rec,!!s.coldCachePending);
-      if(!alert.triggered){s.lastAlertKey=undefined;return;}
-      const alertKey=`${alert.reason}:${rec.top.map(r=>r.id).join(",")}:${Math.floor(rec.reclaimableChars/8000)}`;
-      if(s.lastAlertKey===alertKey)return;
-      const text=await footer(ctx,s,{coldCache:alert.reason==="cold-cache"});
-      if (s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey) return {additionalContext:s.lastFooter.text};
-      s.lastFooter={turnCount:count,text};
-      s.lastAlertKey=alertKey;
-      s.telemetryPrepared++;
-      if(alert.reason==="cold-cache")observeCleanupOpportunity(s,true);
-      s.coldCachePending=false;
-      return {additionalContext:s.lastFooter.text};
-    } catch { return; }
+      const reminderText = await claimReminders(ctx, s, cleanupHint, batchKey, observation, getPlan());
+      const combined = existingText && reminderText ? `${existingText}\n${reminderText}` : existingText ?? reminderText;
+      return combined ? { additionalContext: combined } : undefined;
+    })();
+    batch.reminderBatch={key:batchKey,result:delivery};
+    const outcome = await delivery;
+    // An undefined outcome is shared only while in flight; it must not answer a
+    // later call in the same batch key after pressure or the clock changed.
+    if (outcome === undefined && batch.reminderBatch?.result === delivery) batch.reminderBatch = undefined;
+    return outcome;
   });
   pi.on("context", (event,ctx) => {
     const s=get(ctx);
@@ -1569,6 +1662,9 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     if (!s) return;
     refreshMeasurement(s,ctx);
     await refreshOmpNotes(s,ctx);
+    const modelAtStart = modelKey(ctx);
+    if (previousModel && modelAtStart && previousModel !== modelAtStart) resetFreehandReminderState(reminderState(s), "all", Date.now());
+    resetFreehandReminderState(reminderState(s), "progress", Date.now());
     const currentModel = modelKey(ctx);
     if (previousModel && currentModel && previousModel !== currentModel) s.coldCachePending = true;
     // A native prompt preparation may retry after setActiveTools changes the base.
@@ -2096,7 +2192,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
     if(cmd==="settings reload")return reloadPluginSettings(ctx,undefined);
     const prefs=await sessionPreferences(ctx);
     const target=stock.target;
-    if(cmd==="doctor"||cmd==="settings status")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:"stock",presetSource:target.source,presetRule:target.rule??null,agents:agentScopeLabel(effectiveAgentScope(prefs)),models:modelRulesLabel(effectiveModelRules(prefs)),routingWarnings:await diagnoseRules(ctx,prefs),nativeSettings:stock.snapshot??null},null,2),"info");
+    if(cmd==="doctor"||cmd==="settings status")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:"stock",presetSource:target.source,presetRule:target.rule??null,reminderSettings:resolveReminderSettings({...prefs,preset:"stock"}),agents:agentScopeLabel(effectiveAgentScope(prefs)),models:modelRulesLabel(effectiveModelRules(prefs)),routingWarnings:await diagnoseRules(ctx,prefs),nativeSettings:stock.snapshot??null},null,2),"info");
     return notifyUI(ctx,`Freehand: stock OMP for this ${ctx?.agent?.kind==="sub"?`${ctx.agent.name??"sub"} agent`:"session"} (model ${modelKey(ctx)??"unknown"}; agents=${agentScopeLabel(effectiveAgentScope(prefs))}; models=${modelRulesLabel(effectiveModelRules(prefs))}). Preset source: ${target.source}${target.rule?` (${target.rule})`:""}. Use /freehand guide to try a preset or /freehand explain to see why.`,"info");
   }
   async function handleCommand(args:string,ctx:any):Promise<unknown> {
@@ -2120,7 +2216,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       }
       if (cmd === "status") return notifyUI(ctx,`Freehand ${VERSION}: ${s.profile}; preset=${s.preset??"inherit"}; agents=${agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences))}; models=${modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource??"global"}${s.presetRule?` (${s.presetRule})`:""}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
       if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
-      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,routingWarnings:await diagnoseRules(ctx,{...s.nativeSettings?.preferences,agents:agentScopeText(s.nativeSettings?.preferences),models:liveModelRules??s.nativeSettings?.preferences.models??""}),agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
+      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,reminderSettings:reminderSettingsFor(s),routingWarnings:await diagnoseRules(ctx,{...s.nativeSettings?.preferences,agents:agentScopeText(s.nativeSettings?.preferences),models:liveModelRules??s.nativeSettings?.preferences.models??""}),agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
       if(cmd==="perf") {
         const totalCalls=Object.values(s.perf?.actions??{}).reduce((a,b)=>a+b,0);
         return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,cleanupOpportunityOpen:!!s.cleanupOpportunityOpen,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
@@ -2181,6 +2277,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
         if(s.transcriptBusy)return notifyUI(ctx,"A context edit operation is in progress; try again when idle.","warning");
         try {discardTranscript(s);} catch {return notifyUI(ctx,"Temporary transcript cleanup failed; discard it before switching overlay mode.","warning");}
         s.editsPaused=cmd.endsWith("pause");
+        if(s.editsPaused)resetFreehandReminderState(reminderState(s),"context",Date.now());
         if(s.editsPaused){s.editedIds=undefined;s.cleanupOpportunityOpen=false;}
         return notifyUI(ctx,`Freehand context overlay ${s.editsPaused?"paused; original active messages will be used on subsequent requests":"resumed; saved edits apply on subsequent requests"}. No provider retry or history change triggered.`,"info");
       }

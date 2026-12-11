@@ -216,7 +216,8 @@ export function reclaimableSummary(s:State,edits?:Map<string,string>):Reclaimabl
   return rec;
 }
 
-export function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,coldCache=false):{triggered:boolean;reason:"pressure"|"cold-cache"|"bloat"|null} {
+export type PulseAlert = { triggered: boolean; reason: "pressure" | "cold-cache" | "bloat" | null };
+export function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,coldCache=false):PulseAlert {
   const threshold=s.uiPrefs?.pressureThreshold??60;
   if(rec.eligibleCount===0||rec.reclaimableChars<2000)return {triggered:false,reason:null};
   if(threshold>0&&pressure!==null&&pressure>=threshold)return {triggered:true,reason:"pressure"};
@@ -224,9 +225,25 @@ export function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSum
   if(rec.reclaimableChars>=32000)return {triggered:true,reason:"bloat"};
   return {triggered:false,reason:null};
 }
-export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>}) {
-  let context:any;
+export type PulseContext = { tokens?: unknown; percent?: unknown; contextWindow?: unknown };
+export type PulseObservation = { context: PulseContext | null | undefined; pressure: number | null; rec: ReclaimableSummary; alert: PulseAlert; actionable: boolean };
+// One context read and one reclaimable scan for a whole delivery: the meter,
+// the pulse footer and the adaptive-reminder claim all judge the same state,
+// with the cold-cache flag as it stood when the delivery began.
+export async function observePulse(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>}):Promise<PulseObservation> {
+  let context:PulseContext|null|undefined;
   try { context=await ctx.getContextUsage(); } catch { /* unavailable */ }
+  const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
+  const reportedPct=finite(context?.percent);
+  const pressure=reportedPct!==null?reportedPct:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
+  const rec=reclaimableSummary(s,opts?.edits);
+  const coldCache=!!opts?.coldCache;
+  const alert=shouldAlertPulse(s,pressure,rec,coldCache);
+  return {context,pressure,rec,alert,actionable:s.cues!=="off"&&alert.triggered};
+}
+export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>;observation?:PulseObservation}) {
+  const observation=opts?.observation??await observePulse(ctx,s,{coldCache:opts?.coldCache,edits:opts?.edits});
+  const context=observation.context;
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
   const ledger=resourceLedger(ctx);
   const recorded="recordedUSD" in ledger?ledger.recordedUSD?.total:null;
@@ -239,10 +256,7 @@ export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Ma
   const base=s.meterStyle==="freehand"
     ? `[FH pulse] ${freehandMeterLine(ctx,s,context,{turn:s.observedTurns},"")}.`
     : `[FH pulse] ctx~${tokens??"?"}/${window??"?"} | recorded session cost~${cost} | cache~${share} | load elapsed=${elapsed}s | observed turns=${s.observedTurns}.`;
-  const reportedPct=finite(context?.percent);
-  const pressure=reportedPct!==null?reportedPct:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
-  const rec=reclaimableSummary(s,opts?.edits);
-  const alert=shouldAlertPulse(s,pressure,rec,opts?.coldCache);
+  const {pressure,rec,alert}=observation;
   if(s.cues==="off")return base;
   if(!alert.triggered)return `${base} Estimates/partial ledger; no action needed.`;
   const topList=rec.top.map(r=>`${r.id}(${r.tool}:${r.chars})`).join(", ");
@@ -317,9 +331,9 @@ function freehandMeterLine(ctx:any,s:State,context:any,opts:{turn?:number;transc
   const line=`[harness] turn ${turn===null?"?":Math.floor(turn)} | context ${tokens===null?"?":commaCount(tokens)}${window===null?"":` / ${commaCount(window)}`} tokens | total in ${totalIn===null?"?":commaCount(totalIn)} (cached ${cacheRead===null?"?":commaCount(cacheRead)}) out ${out===null?"?":commaCount(out)}${cost===null?"":` | $${cost.toFixed(2)}`} | ${elapsed===null?"?":elapsed.toFixed(1)} min elapsed`;
   return status?`${line} | ${status}`:line;
 }
-export async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:string|null}):Promise<string> {
-  let context:any;
-  try { context=await ctx?.getContextUsage?.(); } catch { /* unavailable */ }
+export async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:string|null;observation?:PulseObservation}):Promise<string> {
+  let context:PulseContext|null|undefined=opts?.observation?.context;
+  if(!opts?.observation){try { context=await ctx?.getContextUsage?.(); } catch { /* unavailable */ }}
   const status=typeof opts?.transcriptStatus==="string"?opts.transcriptStatus.replace(/\s+/g," ").trim():"";
   if(s?.meterStyle==="freehand")return freehandMeterLine(ctx,s,context,opts,status);
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);

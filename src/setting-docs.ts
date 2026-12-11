@@ -14,7 +14,7 @@ const inherit = (fallback:string):ChoiceDoc => ({
 export const SETTING_DOCS = {
   preset:{
     label:"Preset",
-    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions.",
+    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. Reminder defaults: Progress updates On for Pure Freehand, Freehand + Basic Tools, Freehand + Core & Memory, Freehand + OMP Tools, Balanced and Guided, and Off for Unchained, Raw, Autonomous, Native, Inherit, Off and Full OMP. Context reminders are Adaptive only for Balanced and Guided and Off for every other preset; Periodic is opt-in only.",
     choices:{
       inherit:{name:"Inherit",description:"Unassigned: OMP's own rules, changed only by a saved profile or setting",detail:"A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only a saved profile or the settings you save explicitly change it."},
       unchained:{name:"Unchained",description:"Pure Freehand with no skill list and full transcript edits",detail:"Pure Freehand plus skillMode=off (OMP's skillful=false, so no skill list in the prompt), transcriptScope=full (the transcript file may also shorten and move your and the model's text) and autoPrune=off (no automatic removal of stale tool output). The rest is Pure Freehand: toolProfile=bash, promptMode=descriptive, memoryMode=lean, meter telemetry with meterStyle=freehand, cues off, contextAccess=file, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, editTiming=immediate.",practical:"The most hands-off Freehand setting. The model works in a bare harness with Bash, a short runtime description and a meter line on each tool result, with no skill list and no workflow rules in the prompt. OMP no longer prunes old tool output on its own, so the model's transcript edits and compaction do all the tidying, and the model may also shorten your messages there. Watch the meter on long runs and review what it trims, because this setting trusts the model with more of the history."},
@@ -96,7 +96,7 @@ export const SETTING_DOCS = {
   },
   telemetry:{
     label:"Telemetry",
-    help:"What resource information Freehand shows the model or you. Pulses report context size, recorded cost, cache share and reclaimable tool output; numbers OMP has not reported are shown as unknown, never zero.",
+    help:"What resource information Freehand shows the model or you. Pulses report context size, recorded cost, cache share and reclaimable tool output; numbers OMP has not reported are shown as unknown, never zero. Adaptive telemetry pulses are separate from Adaptive context reminders, which prompt the model to consider trimming its context.",
     choices:{
       inherit:inherit("Manual"),
       manual:{name:"Manual",description:"Only on request",detail:"Adds nothing to the model's context; use /freehand pulse or freehand_context action=pulse."},
@@ -121,7 +121,7 @@ export const SETTING_DOCS = {
   },
   cues:{
     label:"Policy cues",
-    help:"Whether Freehand adds its own guidance. Tools and data stay available either way.",
+    help:"Whether Freehand adds its own guidance. Tools and data stay available either way. These cues are separate from Context reminders: when a cue or pulse already covers a request, the same batch is not sent a second context reminder.",
     choices:{
       inherit:inherit("On"),
       on:{name:"On",description:"Add Freehand guidance",detail:"Appends a short paragraph to the system prompt each request: the freehand_context actions, or with Context access Transcript file, how the transcript file can be edited. Pulses include suggestions (which results look reclaimable)."},
@@ -181,12 +181,47 @@ export const SETTING_DOCS = {
   },
   reminders:{
     label:"Todo reminders",
-    help:"OMP's todo reminders and mid-run nudges, which add messages telling the model to update or finish its todo list.",
+    help:"OMP's todo reminders and mid-run nudges, which add messages telling the model to update or finish its todo list. Separate from Progress updates and Context reminders, which have their own settings.",
     choices:{
       inherit:inherit("Native"),
-      native:{name:"Native",description:"As OMP is configured",detail:"Leaves both settings as OMP has them."},
-      off:{name:"Off",description:"No reminders or nudges",detail:"Sets todo.reminders=false and todo.midRunNudges=off for the session."},
+      native:{name:"Native",description:"As OMP is configured",detail:"Leaves both settings as OMP has them. Progress updates and Context reminders keep their own settings either way."},
+      off:{name:"Off",description:"No reminders or nudges",detail:"Sets todo.reminders=false and todo.midRunNudges=off for the session. This does not turn Progress updates or Context reminders off; change those settings separately."},
     },
+  },
+  progressUpdates:{
+    label:"Progress updates",
+    help:"Passive progress nudges for the main interactive session only, never for headless sessions or subagents. When the assistant goes silent during a run, a brief reminder is attached to the next model request after its tools; it never starts a new inference on its own. Separate from Todo reminders, telemetry pulses and Policy cues.",
+    choices:{
+      inherit:inherit("Off"),
+      on:{name:"On",description:"Remind the model to report progress while silent",detail:"Triggered when either the silent-response count or the silent-seconds threshold is reached (with at least one silent reply); the max-reminders setting is only a cap, not a trigger. The next model request after tool calls carries a brief prompt asking for a useful progress note in your language: findings so far or the current blocker, without internal reasoning, filler, or stopping early. Visible nonblank assistant text resets silence and the reminder count within the same run; thinking and tool output alone do not."},
+      off:{name:"Off",description:"No progress nudges",detail:"No progress reminders are added. The assistant replies exactly as it otherwise would; Todo reminders, telemetry and Policy cues keep their own settings."},
+    },
+  },
+  progressSilentTurns:{
+    label:"Silent responses",
+    help:"Consecutive silent assistant responses that can trigger a progress reminder, 1-128 in steps of 1 (default 5). A response counts as silent when it has no visible nonblank text; thinking and tool calls or results do not reset the count. Only used while Progress updates is On.",
+  },
+  progressSilentSeconds:{
+    label:"Silent seconds",
+    help:"Elapsed seconds of silence that can trigger a progress reminder, 1-600 in steps of 1 (default 60). At least one silent response is also required, and the clock re-arms after each reminder. Either threshold alone (this, or Silent responses) can trigger. Only used while Progress updates is On.",
+  },
+  progressMaxReminders:{
+    label:"Max progress reminders",
+    help:"Most consecutive progress reminders in one run, 1-10 in steps of 1 (default 3). This is a cap, not a trigger: each reminder re-arms the silent-response and silent-seconds thresholds, and visible nonblank assistant text resets the count within the same run. Only used while Progress updates is On.",
+  },
+  contextReminders:{
+    label:"Context reminders",
+    help:"Optional model-facing reminders about context pressure, for the active main session only. They ride on the next model request after tool calls, never start a new inference, and are never sent while context edits are paused or when a telemetry, Policy cue or cleanup hint already covers the same batch. Separate from Todo reminders and from telemetry pulses.",
+    choices:{
+      inherit:inherit("Off"),
+      off:{name:"Off",description:"No context reminders",detail:"No context reminders are added, even when the window fills or repeated cleanup would help. Todo reminders, telemetry pulses and Policy cues are unaffected."},
+      adaptive:{name:"Adaptive",description:"Remind only when pressure thresholds are crossed",detail:"A reminder is added only when the current pressure, reclaimable-output or cold-cache thresholds are crossed, the same signals Adaptive telemetry watches. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule."},
+      periodic:{name:"Periodic",description:"Remind every few tool rounds",detail:"A reminder is added every Context reminder interval completed assistant tool rounds (rounds, not individual tools), whether or not pressure has built up. Best for long runs where you want regular housekeeping prompts; choose Off or Adaptive if fixed prompts would feel like noise."},
+    },
+  },
+  contextReminderInterval:{
+    label:"Context reminder interval",
+    help:"Completed assistant tool rounds between Periodic context reminders, 1-128 in steps of 1 (default 16). A round is one assistant tool-using response, however many tools it called. Only used while Context reminders is Periodic.",
   },
   ttsr:{
     label:"TTSR",

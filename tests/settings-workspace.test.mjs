@@ -589,7 +589,7 @@ test("Presets shows each built-in’s practical and technical paragraphs once, w
       assert.deepEqual(paragraphs.slice(0, 2), [doc.practical, doc.detail], name);
       assert.equal(paragraphs.filter((paragraph) => paragraph === doc.practical).length, 1, name);
       assert.doesNotMatch(paragraphs.join("\n"), /(?:Practical|Technical):/i);
-      assert.ok(paragraphs[2]?.startsWith(base === "stock" ? "Enter loads this preset" : "Effective feature values:"), name);
+      assert.ok(paragraphs[2]?.startsWith(base === "stock" ? "Policy:" : "Progress updates:"), name);
     };
     if (index) ws.press(KEY.down);
     const pane = ws.frame().filter((line) => line.includes("│")).map((line) => line.split("│")[1]);
@@ -606,8 +606,66 @@ test("Presets shows each built-in’s practical and technical paragraphs once, w
       const valueSection = detail.slice(detail.lastIndexOf("Effective feature values:"));
       assert.ok(valueSection.includes("Effective feature values:"), `${name} lacks effective feature values`);
       assert.match(valueSection, /• .+:/, `${name} has no rendered effective feature value`);
+      assert.doesNotMatch(valueSection, /• (Progress updates|Silent responses|Silent seconds|Max progress reminders|Context reminders|Context reminder interval|Context access|Transcript scope|Edit timing|Context edits):/, `${name} repeats summarized policy in the long list`);
     }
     ws.press(KEY.esc);
+  }
+});
+
+test("Presets preview summarizes effective reminder and model-edit policy for a periodic custom, active built-ins, and stock", () => {
+  const modalText = (ws) => {
+    ws.press("?");
+    let text = "";
+    for (let page = 0; page < 8; page++) {
+      text += `\n${ws.frame().join("\n")}`;
+      ws.press(KEY.pgdn);
+    }
+    ws.press(KEY.esc);
+    return text.replace(/\s+/g, " ");
+  };
+  const userOnly = "4 Advanced · On demand: meter details, transcript editor/range/rollback, image staging. Completion check requires separate approval.";
+
+  const custom = mountWorkspace({
+    initialTab: "presets",
+    snapshot: { preferences: { customPresets: "periodic_one=native+contextReminders:periodic+contextReminderInterval:7+contextEditing:paused" } },
+  });
+  custom.press(KEY.down);
+  const customText = modalText(custom);
+  assert.ok(customText.includes("Progress updates: Off"), "periodic custom resolves progress from its native base");
+  assert.ok(customText.includes("Context reminders: Periodic — every 7 completed tool rounds (suppressed while context edits are paused)"), "periodic custom shows its overridden interval and paused suppression");
+  assert.ok(customText.includes("Model can edit context: Tool (no transcript file)"), "periodic custom shows native model-edit access");
+  assert.ok(customText.includes("context edits Paused — saved edits held, original history sent"), "periodic custom shows paused context edits");
+  assert.ok(customText.includes(userOnly), "custom preview separates user-only Advanced actions");
+  custom.press(KEY.enter);
+  assert.ok(custom.frame().join("\n").includes("loaded periodic_one"), "periodic custom still loads into Config");
+  custom.press("s", KEY.enter);
+  assert.deepEqual(custom.result?.result?.config, { base: "native", overrides: { contextReminders: "periodic", contextReminderInterval: 7, contextEditing: "paused" } }, "periodic custom draft stays intact by value");
+
+  const ws = mountWorkspace({ initialTab: "presets" });
+  const expectations = [
+    [2, "Unchained", ["Progress updates: Off", "Context reminders: Off", "Model can edit context: Transcript file (transcript scope Full); timing Immediate"]],
+    [3, "Pure Freehand", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Off", "Model can edit context: Transcript file (transcript scope Safe); timing Immediate"]],
+    [4, "Freehand + Basic Tools", ["Model can edit context: Tool + file (transcript scope Safe)", "Hybrid profile memory tools: Lean — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled)"]],
+    [5, "Freehand + Core & Memory", ["Model can edit context: Tool + file (transcript scope Safe)", "Hybrid profile memory tools: Native — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled)"]],
+    [9, "Balanced", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file); timing Cache-aware"]],
+    [10, "Guided OMP", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file)"]],
+    [12, "Full OMP", ["Policy: Full OMP (stock) bypass — no progress or context reminders, no model context edits, and Freehand stays out completely."]],
+  ];
+  let cursor = 0;
+  for (const [row, name, fragments] of expectations) {
+    while (cursor < row) { ws.press(KEY.down); cursor++; }
+    const text = modalText(ws);
+    for (const fragment of fragments) assert.ok(text.includes(fragment), `${name} preview is missing: ${fragment}`);
+    if (name === "Full OMP") {
+      assert.doesNotMatch(text, /Effective feature values:/, "stock keeps the bypass instead of an effective-value list");
+      assert.doesNotMatch(text, /Progress updates: On/, "stock never shows progress reminders on");
+      assert.doesNotMatch(text, /4 Advanced · On demand|transcript editor|Completion check requires/, "stock does not promise bypassed session commands");
+    }
+    if (name === "Balanced") {
+      const valueSection = text.slice(text.lastIndexOf("Effective feature values:"));
+      assert.match(valueSection, /• .+:/, "Balanced still lists remaining effective values");
+      assert.doesNotMatch(valueSection, /• (Progress updates|Context reminders|Context access|Edit timing):/, "Balanced does not repeat summarized policy in the long list");
+    }
   }
 });
 

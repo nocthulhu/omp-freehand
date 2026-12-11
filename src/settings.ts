@@ -27,6 +27,12 @@ export const SETTINGS_SCHEMA = {
   memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:schemaDescription("memoryMode")},
   cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:schemaDescription("cues")},
   reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("reminders")},
+  progressUpdates:{type:"enum",values:["inherit","on","off"],default:"inherit",description:schemaDescription("progressUpdates")},
+  progressSilentTurns:{type:"number",min:1,max:128,step:1,default:5,description:schemaDescription("progressSilentTurns")},
+  progressSilentSeconds:{type:"number",min:1,max:600,step:1,default:60,description:schemaDescription("progressSilentSeconds")},
+  progressMaxReminders:{type:"number",min:1,max:10,step:1,default:3,description:schemaDescription("progressMaxReminders")},
+  contextReminders:{type:"enum",values:["inherit","off","adaptive","periodic"],default:"inherit",description:schemaDescription("contextReminders")},
+  contextReminderInterval:{type:"number",min:1,max:128,step:1,default:16,description:schemaDescription("contextReminderInterval")},
   ttsr:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("ttsr")},
   intentTracing:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("intentTracing")},
   bashOutput:{type:"enum",values:["inherit","native","raw"],default:"inherit",description:schemaDescription("bashOutput")},
@@ -60,6 +66,9 @@ export type TtsrMode = "native"|"off";
 export type IntentTracingMode = "native"|"off";
 export type BashOutputMode = "native"|"raw";
 export type AutoPruneMode = "native"|"off";
+export type ProgressUpdatesMode = "on"|"off";
+export type ContextRemindersMode = "off"|"adaptive"|"periodic";
+export type ResolvedReminderSettings = {progressUpdates:ProgressUpdatesMode;progressSilentTurns:number;progressSilentSeconds:number;progressMaxReminders:number;contextReminders:ContextRemindersMode;contextReminderInterval:number};
 export type MeterStyle = "freehand"|"percent";
 export type EditTiming = "immediate"|"cache-aware";
 export type ResolvedModeSettings = {cues:CueMode;meter:boolean;meterStyle:MeterStyle;editTiming:EditTiming;contextAccess:ContextAccess;transcriptScope:TranscriptScope;compactionMode:CompactionMode;compactionReserve:number;promptProjectContext:boolean;reminders:RemindersMode;ttsr:TtsrMode;intentTracing:IntentTracingMode;bashOutput:BashOutputMode;autoPrune:AutoPruneMode};
@@ -87,22 +96,41 @@ export function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|n
   const editTiming:EditTiming=p.editTiming==="cache-aware"?"cache-aware":p.editTiming==="immediate"?"immediate":b.editTiming==="cache-aware"?"cache-aware":"immediate";
   return {cues,meter,meterStyle,editTiming,contextAccess,transcriptScope,compactionMode,compactionReserve,promptProjectContext,reminders,ttsr,intentTracing,bashOutput,autoPrune};
 }
+// Freehand's own progress/context reminders, resolved separately from mode
+// settings and from OMP's native Todo reminders. Callers pass preferences
+// already resolved by resolvedPresetPreferences, so custom presets arrive
+// expanded as their base preset plus explicit overrides. Explicit valid
+// values win, then the built-in preset bundle, then Off (enums) or the
+// schema default (numbers, bounded by the schema). Full OMP (stock) and
+// Off presets stay silent even when a value is saved.
+export function resolveReminderSettings(p:NativePreferences):ResolvedReminderSettings {
+  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS] as unknown as Partial<ResolvedReminderSettings>:null;
+  const silent=p.preset==="stock"||p.preset==="off";
+  const progressUpdates:ProgressUpdatesMode=silent||p.progressUpdates==="off"||(p.progressUpdates!=="on"&&preset?.progressUpdates!=="on")?"off":"on";
+  const contextReminders:ContextRemindersMode=silent?"off":p.contextReminders==="adaptive"||p.contextReminders==="periodic"||p.contextReminders==="off"?p.contextReminders:preset?.contextReminders==="adaptive"||preset?.contextReminders==="periodic"||preset?.contextReminders==="off"?preset.contextReminders:"off";
+  const numberValue=(key:"progressSilentTurns"|"progressSilentSeconds"|"progressMaxReminders"|"contextReminderInterval"):number=>{
+    const field=SETTINGS_SCHEMA[key];
+    const valid=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=field.min&&v<=field.max;
+    return valid(p[key])?p[key]:valid(preset?.[key])?preset[key] as number:field.default;
+  };
+  return {progressUpdates,progressSilentTurns:numberValue("progressSilentTurns"),progressSilentSeconds:numberValue("progressSilentSeconds"),progressMaxReminders:numberValue("progressMaxReminders"),contextReminders,contextReminderInterval:numberValue("contextReminderInterval")};
+}
 export const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,meterStyle:"percent" as MeterStyle,editTiming:"immediate" as EditTiming,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode,ttsr:"native" as TtsrMode,intentTracing:"native" as IntentTracingMode,bashOutput:"native" as BashOutputMode,autoPrune:"native" as AutoPruneMode} as const;
 // Common settings for the descriptive-prompt rungs. Changing a rung is not
 // permission escalation: each tool profile can only retain OMP's selection.
-const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"} as const;
+const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate",progressUpdates:"on",contextReminders:"off"} as const;
 export const PRESETS = {
-  native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
-  balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware"},
-  autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
-  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort"},
-  off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
-  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off"},
+  native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
+  balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware",progressUpdates:"on",contextReminders:"adaptive"},
+  autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,progressUpdates:"off",contextReminders:"off"},
+  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort",progressUpdates:"off",contextReminders:"off"},
+  off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
+  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off"},
   freehand:PURE_FREEHAND,
   "freehand-core":{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both"},
   hybrid:{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both",memoryMode:"native"},
   "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native"},
-  guided:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",contextAccess:"tool",cues:"on"},
+  guided:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",contextAccess:"tool",cues:"on",progressUpdates:"on",contextReminders:"adaptive"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];
 export type CustomPresetDefinition = {base:RulePreset;overrides:NativePreferences};
@@ -246,6 +274,7 @@ export function agentsWithMainPreset(prefs:NativePreferences,name:string):string
 }
 /** The value a set of saved preferences runs with for one setting, using the session's own resolvers. */
 export function effectiveSettingValue(prefs:NativePreferences,key:NativeSettingKey):NativeSettingValue {
+  if(key==="progressUpdates"||key==="progressSilentTurns"||key==="progressSilentSeconds"||key==="progressMaxReminders"||key==="contextReminders"||key==="contextReminderInterval")return resolveReminderSettings(prefs)[key];
   const explicit=prefs[key];
   if(explicit!==undefined&&explicit!=="inherit"&&!(key==="preset"))return explicit;
   const merged=mergePreferences(null,false,prefs)??{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false};
@@ -277,6 +306,12 @@ export const SETTING_PARAMETERS:Partial<Record<NativeSettingKey,{owner:NativeSet
   compactionReserve:{owner:"compaction",when:p=>effectiveSettingValue(p,"compaction")==="last-resort",needs:"Compaction is Last resort (FreeHand uses it only when the model's window is unknown)"},
   transcriptScope:{owner:"contextAccess",when:p=>effectiveSettingValue(p,"contextAccess")!=="tool",needs:"Context access is Transcript file or Both"},
   discovery:{owner:"contextAccess",when:p=>effectiveSettingValue(p,"contextAccess")!=="file",needs:"Context access is freehand_context or Both"},
+  progressUpdates:{owner:"preset",when:p=>p.preset!=="stock"&&p.preset!=="off",needs:"Preset is not Full OMP or Off"},
+  progressSilentTurns:{owner:"progressUpdates",when:p=>effectiveSettingValue(p,"progressUpdates")==="on",needs:"Progress updates are On"},
+  progressSilentSeconds:{owner:"progressUpdates",when:p=>effectiveSettingValue(p,"progressUpdates")==="on",needs:"Progress updates are On"},
+  progressMaxReminders:{owner:"progressUpdates",when:p=>effectiveSettingValue(p,"progressUpdates")==="on",needs:"Progress updates are On"},
+  contextReminders:{owner:"preset",when:p=>p.preset!=="stock"&&p.preset!=="off",needs:"Preset is not Full OMP or Off"},
+  contextReminderInterval:{owner:"contextReminders",when:p=>effectiveSettingValue(p,"contextReminders")==="periodic",needs:"Context reminders are Periodic"},
 };
 /** Explicitly saved parameters that do nothing with these preferences, and what would make them apply. */
 export function inactiveSettings(prefs:NativePreferences,keys:Iterable<NativeSettingKey>=Object.keys(prefs) as NativeSettingKey[]):{key:NativeSettingKey;needs:string}[] {
@@ -741,7 +776,11 @@ export async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:N
   await writeThroughNativeCli(cwd,key,value);
 }
 export type UiPreferences = {telemetryInterval:number;statusIndicator:boolean;quietStartup:boolean;promptCache:boolean;uiTelemetry:boolean;adaptiveTelemetry:boolean;pressureThreshold:number}&ResolvedModeSettings;
-export function effectiveUi(p:NativePreferences):UiPreferences{return {telemetryInterval:typeof p.telemetryInterval==="number"?p.telemetryInterval:8,statusIndicator:p.statusIndicator!==false,quietStartup:p.quietStartup!==false,promptCache:p.promptCache!==false,uiTelemetry:p.telemetry==="ui",adaptiveTelemetry:p.telemetry==="adaptive",pressureThreshold:typeof p.pressureThreshold==="number"?p.pressureThreshold:60,...resolveModeSettings(p)};}
+export function effectiveUi(p:NativePreferences):UiPreferences{
+  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS] as unknown as {telemetry?:string}:null;
+  const telemetry=typeof p.telemetry==="string"&&p.telemetry!=="inherit"?p.telemetry:preset?.telemetry;
+  return {telemetryInterval:typeof p.telemetryInterval==="number"?p.telemetryInterval:8,statusIndicator:p.statusIndicator!==false,quietStartup:p.quietStartup!==false,promptCache:p.promptCache!==false,uiTelemetry:telemetry==="ui",adaptiveTelemetry:telemetry==="adaptive",pressureThreshold:typeof p.pressureThreshold==="number"?p.pressureThreshold:60,...resolveModeSettings(p)};
+}
 export function loadMode(p:NativePreferences,env=process.env.OMP_FREEHAND_DISCOVERABLE):"essential"|"discoverable" {return env==="1"?"discoverable":env==="0"?"essential":p.discovery==="discoverable"?"discoverable":"essential";}
 // The selected legacy row is already exact-model matched by the original V36 runtime.
 // Native preferences cannot resurrect an unmatched model or create authorization.

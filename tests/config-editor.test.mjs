@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {openConfigEditor,createTerminalInputParser,tokenizeTerminalInput,visibleTextWidth} from '../src/config-editor.ts';
+import {PRESET_SECTIONS,configEditorField} from '../src/ui.ts';
 
 // Native rows editor under a mocked TUI. ctx.ui.custom receives the factory and calls it with a host
 // (size, requestRender), a theme (fg, bold) and done; the promise custom returns settles with done's value.
@@ -464,4 +465,28 @@ test('terminal input parser and visual width helpers handle split paste, coalesc
   assert.deepEqual(tokenizeTerminalInput('\x1b[1;5D\x1bx'),[{kind:'noop'},{kind:'noop'}]);
   assert.equal(visibleTextWidth('abc'),3);
   assert.equal(visibleTextWidth('漢字'),4);
+});
+
+test('the real preset sections navigate to a Reminders section showing the guided base policy',async()=>{
+  const {frame,press,pending}=open({
+    sections:PRESET_SECTIONS,
+    field:key=>configEditorField(key,{base:'guided',overrides:{}}),
+    start:{base:'guided',overrides:{}},
+  });
+  // Filtered preset sections: Tools, Context editing, Compaction, Telemetry, Reminders, OMP behavior.
+  press(KEY.tab,KEY.tab,KEY.tab,KEY.tab);
+  let lines=frame();
+  assert.ok(lines.some(line=>line.includes('[Reminders]')),lines.join('\n'));
+  assert.ok(lines.some(line=>line.includes('› Progress updates')&&line.includes('On · default')),lines.join('\n'));
+  press(KEY.down,KEY.down,KEY.down,KEY.down);
+  lines=frame();
+  assert.ok(lines.some(line=>line.includes('› Context reminders')&&line.includes('Adaptive · default')),lines.join('\n'));
+  press(KEY.down);
+  lines=frame();
+  assert.ok(lines.some(line=>line.includes('› Context reminder interval')&&line.includes('16 · default')),lines.join('\n'));
+  press(KEY.tab);
+  lines=frame();
+  assert.ok(lines.some(line=>line.includes('[OMP behavior]')),lines.join('\n'));
+  press(KEY.esc);
+  assert.deepEqual(await pending,{action:'cancel'});
 });

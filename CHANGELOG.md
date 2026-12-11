@@ -1,3 +1,11 @@
+# Unreleased
+
+- Added optional progress updates for long silent stretches: after 5 consecutive silent assistant responses or 60 seconds with at least one silent response (both configurable, 1–128 turns / 1–600 seconds), up to 3 consecutive reminders per user request, each re-arming the counts. Visible assistant text resets them; tool output and thinking alone do not. Main interactive sessions only — never headless or subagents.
+- Added optional context reminders: adaptive (uses the existing pressure, reclaimable-output and cold-cache thresholds) or periodic (every 16 completed assistant tool rounds by default, 1–128; rounds, not individual tools). Periodic is opt-in only. Active main sessions only — none in stock/off sessions, while context editing is paused, or duplicating a cleanup hint already in the same batch.
+- Preset reminder defaults: progress on for `freehand`, `freehand-core`, `hybrid`, `freehand-omp`, `balanced`, `guided`; context adaptive only for `balanced`/`guided`; `periodic` opt-in only. Reminder fields follow the normal setting precedence; custom presets and exact Model/Role configs inherit base-preset defaults unless they set these fields themselves.
+- Reminders are passive — attached to the next existing request, never a new model call, never an early stop — and separate from OMP's own TODO reminders and from telemetry cues/pulses; changing one does not change the others.
+- Clarified preset guidance: previews distinguish automatic defaults from on-demand Meter details, transcript editor/range/rollback, images and the explicitly authorized completion check; `hybrid` adds memory tools only when OMP offers them (otherwise it is `freehand-core`); presets are capability tradeoffs, not proven model rankings; Guided telemetry is adaptive when inherited.
+
 # 0.40.1
 
 - Added exact, by-value configurations for OMP Models and Roles. **Model > Role > Inherit** precedence is explicit: Model configs win, exact Role configs follow, and neither merges with the other or routing rules.

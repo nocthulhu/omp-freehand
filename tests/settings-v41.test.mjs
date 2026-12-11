@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {SETTINGS_SCHEMA,DEFAULT_UI,PRESETS,validateNativePreferences,effectiveUi,mergePreferences,resolveModeSettings} from '../src/settings.ts';
+import {SETTINGS_SCHEMA,DEFAULT_UI,PRESETS,validateNativePreferences,effectiveUi,mergePreferences,resolveModeSettings,resolveReminderSettings,effectiveSettingValue,presetBaseValue,inactiveSettings,parseCustomPresets,resolvedPresetPreferences,withTargetConfig} from '../src/settings.ts';
 import {validateProfile,readProfile,saveProfile} from '../src/common.ts';
 import {nativeSettingsForm,editNativeSettings,controlCenter} from '../src/ui.ts';
 const legacy={version:1,profile:'context',memoryMode:'native',promptMode:'minimal',skillMode:'catalog',autoTelemetry:false,effortGrant:null};
@@ -22,13 +22,13 @@ const numberInput=(html,name)=>{
 };
 
 test('schema accepts every new value and rejects malformed values',()=>{
-  const valid={promptMode:'descriptive',promptProjectContext:false,skillMode:'off',cues:'off',telemetry:'meter',contextAccess:'both',transcriptScope:'full',compaction:'freehand',compactionReserve:99,reminders:'off',ttsr:'off',intentTracing:'off',bashOutput:'raw',autoPrune:'off',meterStyle:'freehand',editTiming:'cache-aware'};
+  const valid={promptMode:'descriptive',promptProjectContext:false,skillMode:'off',cues:'off',telemetry:'meter',contextAccess:'both',transcriptScope:'full',compaction:'freehand',compactionReserve:99,reminders:'off',ttsr:'off',intentTracing:'off',bashOutput:'raw',autoPrune:'off',meterStyle:'freehand',editTiming:'cache-aware',progressUpdates:'on',progressSilentTurns:1,progressSilentSeconds:600,progressMaxReminders:10,contextReminders:'periodic',contextReminderInterval:128};
   const accepted=validateNativePreferences(valid);
   assert.equal(accepted.status,'native');
   assert.deepEqual(accepted.preferences,valid);
   assert.deepEqual(accepted.ignored,[]);
   assert.equal(validateNativePreferences({compactionReserve:50}).preferences.compactionReserve,50);
-  const rejected={promptMode:'descriptive-ish',promptProjectContext:'yes',skillMode:'some',cues:'maybe',telemetry:'metered',contextAccess:'all',transcriptScope:'unsafe',compaction:'early',compactionReserve:100,reminders:'maybe',ttsr:'auto',intentTracing:'sometimes',bashOutput:'minified',autoPrune:'always',meterStyle:'bars',editTiming:'later'};
+  const rejected={promptMode:'descriptive-ish',promptProjectContext:'yes',skillMode:'some',cues:'maybe',telemetry:'metered',contextAccess:'all',transcriptScope:'unsafe',compaction:'early',compactionReserve:100,reminders:'maybe',ttsr:'auto',intentTracing:'sometimes',bashOutput:'minified',autoPrune:'always',meterStyle:'bars',editTiming:'later',progressUpdates:'sometimes',progressSilentTurns:0,progressSilentSeconds:601,progressMaxReminders:11,contextReminders:'sometimes',contextReminderInterval:129};
   const result=validateNativePreferences(rejected);
   assert.equal(result.status,'native');
   assert.deepEqual(result.ignored.sort(),Object.keys(rejected).sort());
@@ -36,6 +36,11 @@ test('schema accepts every new value and rejects malformed values',()=>{
   assert.deepEqual(validateNativePreferences({compactionReserve:49}).ignored,['compactionReserve']);
   assert.deepEqual(validateNativePreferences({compactionReserve:2.5}).ignored,['compactionReserve']);
   for(const value of ['inherit','on','off'])assert.deepEqual(validateNativePreferences({cues:value}).preferences,{cues:value});
+  assert.deepEqual(validateNativePreferences({contextReminders:'adaptive'}).preferences,{contextReminders:'adaptive'});
+  assert.deepEqual(validateNativePreferences({progressSilentTurns:2.5}).ignored,['progressSilentTurns']);
+  assert.deepEqual(validateNativePreferences({progressSilentSeconds:'60'}).ignored,['progressSilentSeconds']);
+  assert.deepEqual(validateNativePreferences({progressMaxReminders:'3'}).ignored,['progressMaxReminders']);
+  assert.deepEqual(validateNativePreferences({contextReminderInterval:0}).ignored,['contextReminderInterval']);
 });
 test('presets freehand and hybrid map to the documented runtime shape',()=>{
   assert.equal(PRESETS.freehand.profile,'bash');
@@ -99,6 +104,72 @@ test('resolveModeSettings has documented defaults, explicit values and inherited
   assert.deepEqual(effectiveUi({}),DEFAULT_UI);
   assert.equal(effectiveUi({telemetry:'meter'}).meter,true);
   assert.equal(effectiveUi({telemetry:'ui'}).uiTelemetry,true);
+  assert.equal(effectiveUi({preset:'guided'}).adaptiveTelemetry,true);
+  assert.equal(effectiveUi({preset:'guided',telemetry:'inherit'}).adaptiveTelemetry,true);
+  assert.equal(effectiveSettingValue({preset:'guided'},'telemetry'),'adaptive');
+  assert.equal(effectiveSettingValue({preset:'guided',telemetry:'inherit'},'telemetry'),'adaptive');
+  assert.equal(presetBaseValue('guided','telemetry'),'adaptive');
+  for(const telemetry of ['manual','auto','ui','meter']){
+    assert.notEqual(effectiveUi({preset:'guided',telemetry}).adaptiveTelemetry,true,telemetry);
+    assert.equal(effectiveSettingValue({preset:'guided',telemetry},'telemetry'),telemetry);
+  }
+  assert.equal(effectiveUi({preset:'guided',telemetry:'ui'}).uiTelemetry,true);
+  assert.equal(effectiveUi({preset:'guided',telemetry:'meter'}).meter,true);
+});
+
+test('reminder settings follow the preset matrix, explicit overrides, bounds and stock protection',()=>{
+  const offDefaults={progressUpdates:'off',progressSilentTurns:5,progressSilentSeconds:60,progressMaxReminders:3,contextReminders:'off',contextReminderInterval:16};
+  assert.deepEqual(resolveReminderSettings({}),offDefaults);
+  assert.deepEqual(resolveReminderSettings({preset:'inherit'}),offDefaults);
+  for(const preset of ['freehand','freehand-core','hybrid','freehand-omp','balanced','guided'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'on',preset);
+  for(const preset of ['unchained','raw','autonomous','native','off','stock'])assert.equal(resolveReminderSettings({preset}).progressUpdates,'off',preset);
+  for(const preset of ['guided','balanced'])assert.equal(resolveReminderSettings({preset}).contextReminders,'adaptive',preset);
+  for(const preset of ['freehand','freehand-core','hybrid','freehand-omp','unchained','raw','autonomous','native','off','stock','inherit'])assert.equal(resolveReminderSettings({preset}).contextReminders,'off',preset);
+  assert.equal(PRESETS.freehand.progressUpdates,'on');
+  assert.equal(PRESETS.unchained.progressUpdates,'off');
+  assert.equal(PRESETS.guided.contextReminders,'adaptive');
+  assert.equal(PRESETS.balanced.contextReminders,'adaptive');
+  assert.equal(presetBaseValue('guided','progressUpdates'),'on');
+  assert.equal(presetBaseValue('guided','contextReminders'),'adaptive');
+  assert.equal(presetBaseValue('unchained','progressUpdates'),'off');
+  assert.equal(presetBaseValue('stock','contextReminders'),'off');
+  assert.deepEqual(resolveReminderSettings({progressUpdates:'on',progressSilentTurns:128,progressSilentSeconds:1,progressMaxReminders:1,contextReminders:'periodic',contextReminderInterval:1}),{progressUpdates:'on',progressSilentTurns:128,progressSilentSeconds:1,progressMaxReminders:1,contextReminders:'periodic',contextReminderInterval:1});
+  assert.equal(resolveReminderSettings({preset:'guided',progressUpdates:'off'}).progressUpdates,'off');
+  assert.equal(resolveReminderSettings({preset:'guided',progressUpdates:'inherit'}).progressUpdates,'on');
+  assert.equal(resolveReminderSettings({preset:'guided',contextReminders:'inherit'}).contextReminders,'adaptive');
+  assert.equal(resolveReminderSettings({preset:'freehand',contextReminders:'periodic',contextReminderInterval:9}).contextReminders,'periodic');
+  assert.equal(resolveReminderSettings({preset:'guided',progressSilentTurns:0}).progressSilentTurns,5);
+  assert.equal(resolveReminderSettings({progressSilentSeconds:601,progressMaxReminders:2.5,contextReminderInterval:'16'}).progressSilentSeconds,60);
+  assert.equal(resolveReminderSettings({progressSilentSeconds:601,progressMaxReminders:2.5,contextReminderInterval:'16'}).progressMaxReminders,3);
+  assert.deepEqual(resolveReminderSettings({preset:'stock',progressUpdates:'on',contextReminders:'periodic'}),offDefaults);
+  assert.deepEqual(resolveReminderSettings({preset:'off',progressUpdates:'on',contextReminders:'adaptive'}),offDefaults);
+  assert.equal(effectiveSettingValue({preset:'stock',progressUpdates:'on'},'progressUpdates'),'off');
+  assert.equal(effectiveSettingValue({preset:'guided',contextReminders:'inherit'},'contextReminders'),'adaptive');
+  assert.deepEqual(inactiveSettings({preset:'stock',progressUpdates:'on'}),[{key:'progressUpdates',needs:'Preset is not Full OMP or Off'}]);
+  assert.deepEqual(inactiveSettings({progressUpdates:'off',progressSilentTurns:9}).map(x=>x.key),['progressSilentTurns']);
+  assert.deepEqual(inactiveSettings({progressUpdates:'on',progressSilentTurns:9}),[]);
+  assert.deepEqual(inactiveSettings({contextReminders:'adaptive',contextReminderInterval:9}).map(x=>x.key),['contextReminderInterval']);
+  assert.deepEqual(inactiveSettings({contextReminders:'periodic',contextReminderInterval:9}),[]);
+});
+
+test('reminder settings parse in custom presets and inherit through routed and exact targets',()=>{
+  const parsed=parseCustomPresets('mine=guided+progressUpdates:off+contextReminders:periodic+contextReminderInterval:4+progressSilentTurns:2');
+  assert.equal(parsed.get('mine').base,'guided');
+  assert.deepEqual(parsed.get('mine').overrides,{progressUpdates:'off',contextReminders:'periodic',contextReminderInterval:4,progressSilentTurns:2});
+  assert.ok('error' in parseCustomPresets('mine=stock+progressUpdates:on'));
+  assert.ok('error' in parseCustomPresets('mine=guided+progressSilentSeconds:601'));
+  assert.ok('error' in parseCustomPresets('mine=guided+contextReminders:sometimes'));
+  assert.ok('error' in parseCustomPresets('mine=guided+progressSilentTurns:2.5'));
+  const routed=resolvedPresetPreferences({preset:'inherit',progressUpdates:'off',contextReminderInterval:7},{preset:'guided',source:'agent',rule:'main'});
+  assert.deepEqual([resolveReminderSettings(routed).progressUpdates,resolveReminderSettings(routed).contextReminders,resolveReminderSettings(routed).contextReminderInterval],['on','adaptive',7]);
+  const routedCustom=resolvedPresetPreferences({preset:'inherit',progressUpdates:'on',customPresets:'mine=guided+progressUpdates:off'},{preset:'mine',source:'agent',rule:'main'});
+  assert.equal(resolveReminderSettings(routedCustom).progressUpdates,'off');
+  const targetConfigs=withTargetConfig({progressUpdates:'on',contextReminders:'adaptive'},{kind:'model',id:'prov/model'},{base:'balanced',overrides:{progressUpdates:'off',contextReminders:'periodic',contextReminderInterval:3}});
+  const exact=resolvedPresetPreferences({progressUpdates:'on',contextReminders:'adaptive',targetConfigs},{preset:'balanced',source:'model-config',rule:'prov/model'});
+  assert.deepEqual([resolveReminderSettings(exact).progressUpdates,resolveReminderSettings(exact).contextReminders,resolveReminderSettings(exact).contextReminderInterval],['off','periodic',3]);
+  const stockTarget=withTargetConfig({progressUpdates:'on'},{kind:'role',id:'task'},'stock');
+  const stockPrefs=resolvedPresetPreferences({progressUpdates:'on',targetConfigs:stockTarget},{preset:'stock',source:'role-config',rule:'task'});
+  assert.equal(resolveReminderSettings(stockPrefs).progressUpdates,'off');
 });
 
 test('old saved profiles still validate and new mode fields round-trip',t=>{
@@ -125,6 +196,16 @@ test('settings form renders documented fields and omits the removed model-bindin
   assert.deepEqual(selectValues(html,'contextAccess'),['inherit','tool','file','both']);
   assert.deepEqual(selectValues(html,'transcriptScope'),['inherit','safe','full']);
   assert.deepEqual(selectValues(html,'reminders'),['inherit','native','off']);
+  assert.deepEqual(selectValues(html,'progressUpdates'),['inherit','on','off']);
+  assert.deepEqual(selectValues(html,'contextReminders'),['inherit','off','adaptive','periodic']);
+  const silentTurns=numberInput(html,'progressSilentTurns');
+  assert.deepEqual([silentTurns.type,silentTurns.min,silentTurns.max,silentTurns.value],['number','1','128','5']);
+  const silentSeconds=numberInput(html,'progressSilentSeconds');
+  assert.deepEqual([silentSeconds.type,silentSeconds.min,silentSeconds.max,silentSeconds.value],['number','1','600','60']);
+  const maxReminders=numberInput(html,'progressMaxReminders');
+  assert.deepEqual([maxReminders.type,maxReminders.min,maxReminders.max,maxReminders.value],['number','1','10','3']);
+  const reminderInterval=numberInput(html,'contextReminderInterval');
+  assert.deepEqual([reminderInterval.type,reminderInterval.min,reminderInterval.max,reminderInterval.value],['number','1','128','16']);
   assert.deepEqual(selectValues(html,'compaction'),['inherit','native','last-resort','freehand']);
   assert.deepEqual(selectValues(html,'ttsr'),['inherit','native','off']);
   assert.deepEqual(selectValues(html,'intentTracing'),['inherit','native','off']);

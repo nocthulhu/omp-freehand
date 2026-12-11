@@ -21,7 +21,7 @@ const inherit = (fallback:string):ChoiceDoc => ({
 const SETTING_DOCS = {
   preset:{
     label:"Preset",
-    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions.",
+    help:"The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. Reminder defaults: Progress updates On for Pure Freehand, Freehand + Basic Tools, Freehand + Core & Memory, Freehand + OMP Tools, Balanced and Guided, and Off for Unchained, Raw, Autonomous, Native, Inherit, Off and Full OMP. Context reminders are Adaptive only for Balanced and Guided and Off for every other preset; Periodic is opt-in only.",
     choices:{
       inherit:{name:"Inherit",description:"Unassigned: OMP's own rules, changed only by a saved profile or setting",detail:"A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only a saved profile or the settings you save explicitly change it."},
       unchained:{name:"Unchained",description:"Pure Freehand with no skill list and full transcript edits",detail:"Pure Freehand plus skillMode=off (OMP's skillful=false, so no skill list in the prompt), transcriptScope=full (the transcript file may also shorten and move your and the model's text) and autoPrune=off (no automatic removal of stale tool output). The rest is Pure Freehand: toolProfile=bash, promptMode=descriptive, memoryMode=lean, meter telemetry with meterStyle=freehand, cues off, contextAccess=file, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, editTiming=immediate.",practical:"The most hands-off Freehand setting. The model works in a bare harness with Bash, a short runtime description and a meter line on each tool result, with no skill list and no workflow rules in the prompt. OMP no longer prunes old tool output on its own, so the model's transcript edits and compaction do all the tidying, and the model may also shorten your messages there. Watch the meter on long runs and review what it trims, because this setting trusts the model with more of the history."},
@@ -103,7 +103,7 @@ const SETTING_DOCS = {
   },
   telemetry:{
     label:"Telemetry",
-    help:"What resource information Freehand shows the model or you. Pulses report context size, recorded cost, cache share and reclaimable tool output; numbers OMP has not reported are shown as unknown, never zero.",
+    help:"What resource information Freehand shows the model or you. Pulses report context size, recorded cost, cache share and reclaimable tool output; numbers OMP has not reported are shown as unknown, never zero. Adaptive telemetry pulses are separate from Adaptive context reminders, which prompt the model to consider trimming its context.",
     choices:{
       inherit:inherit("Manual"),
       manual:{name:"Manual",description:"Only on request",detail:"Adds nothing to the model's context; use /freehand pulse or freehand_context action=pulse."},
@@ -128,7 +128,7 @@ const SETTING_DOCS = {
   },
   cues:{
     label:"Policy cues",
-    help:"Whether Freehand adds its own guidance. Tools and data stay available either way.",
+    help:"Whether Freehand adds its own guidance. Tools and data stay available either way. These cues are separate from Context reminders: when a cue or pulse already covers a request, the same batch is not sent a second context reminder.",
     choices:{
       inherit:inherit("On"),
       on:{name:"On",description:"Add Freehand guidance",detail:"Appends a short paragraph to the system prompt each request: the freehand_context actions, or with Context access Transcript file, how the transcript file can be edited. Pulses include suggestions (which results look reclaimable)."},
@@ -188,12 +188,47 @@ const SETTING_DOCS = {
   },
   reminders:{
     label:"Todo reminders",
-    help:"OMP's todo reminders and mid-run nudges, which add messages telling the model to update or finish its todo list.",
+    help:"OMP's todo reminders and mid-run nudges, which add messages telling the model to update or finish its todo list. Separate from Progress updates and Context reminders, which have their own settings.",
     choices:{
       inherit:inherit("Native"),
-      native:{name:"Native",description:"As OMP is configured",detail:"Leaves both settings as OMP has them."},
-      off:{name:"Off",description:"No reminders or nudges",detail:"Sets todo.reminders=false and todo.midRunNudges=off for the session."},
+      native:{name:"Native",description:"As OMP is configured",detail:"Leaves both settings as OMP has them. Progress updates and Context reminders keep their own settings either way."},
+      off:{name:"Off",description:"No reminders or nudges",detail:"Sets todo.reminders=false and todo.midRunNudges=off for the session. This does not turn Progress updates or Context reminders off; change those settings separately."},
     },
+  },
+  progressUpdates:{
+    label:"Progress updates",
+    help:"Passive progress nudges for the main interactive session only, never for headless sessions or subagents. When the assistant goes silent during a run, a brief reminder is attached to the next model request after its tools; it never starts a new inference on its own. Separate from Todo reminders, telemetry pulses and Policy cues.",
+    choices:{
+      inherit:inherit("Off"),
+      on:{name:"On",description:"Remind the model to report progress while silent",detail:"Triggered when either the silent-response count or the silent-seconds threshold is reached (with at least one silent reply); the max-reminders setting is only a cap, not a trigger. The next model request after tool calls carries a brief prompt asking for a useful progress note in your language: findings so far or the current blocker, without internal reasoning, filler, or stopping early. Visible nonblank assistant text resets silence and the reminder count within the same run; thinking and tool output alone do not."},
+      off:{name:"Off",description:"No progress nudges",detail:"No progress reminders are added. The assistant replies exactly as it otherwise would; Todo reminders, telemetry and Policy cues keep their own settings."},
+    },
+  },
+  progressSilentTurns:{
+    label:"Silent responses",
+    help:"Consecutive silent assistant responses that can trigger a progress reminder, 1-128 in steps of 1 (default 5). A response counts as silent when it has no visible nonblank text; thinking and tool calls or results do not reset the count. Only used while Progress updates is On.",
+  },
+  progressSilentSeconds:{
+    label:"Silent seconds",
+    help:"Elapsed seconds of silence that can trigger a progress reminder, 1-600 in steps of 1 (default 60). At least one silent response is also required, and the clock re-arms after each reminder. Either threshold alone (this, or Silent responses) can trigger. Only used while Progress updates is On.",
+  },
+  progressMaxReminders:{
+    label:"Max progress reminders",
+    help:"Most consecutive progress reminders in one run, 1-10 in steps of 1 (default 3). This is a cap, not a trigger: each reminder re-arms the silent-response and silent-seconds thresholds, and visible nonblank assistant text resets the count within the same run. Only used while Progress updates is On.",
+  },
+  contextReminders:{
+    label:"Context reminders",
+    help:"Optional model-facing reminders about context pressure, for the active main session only. They ride on the next model request after tool calls, never start a new inference, and are never sent while context edits are paused or when a telemetry, Policy cue or cleanup hint already covers the same batch. Separate from Todo reminders and from telemetry pulses.",
+    choices:{
+      inherit:inherit("Off"),
+      off:{name:"Off",description:"No context reminders",detail:"No context reminders are added, even when the window fills or repeated cleanup would help. Todo reminders, telemetry pulses and Policy cues are unaffected."},
+      adaptive:{name:"Adaptive",description:"Remind only when pressure thresholds are crossed",detail:"A reminder is added only when the current pressure, reclaimable-output or cold-cache thresholds are crossed, the same signals Adaptive telemetry watches. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule."},
+      periodic:{name:"Periodic",description:"Remind every few tool rounds",detail:"A reminder is added every Context reminder interval completed assistant tool rounds (rounds, not individual tools), whether or not pressure has built up. Best for long runs where you want regular housekeeping prompts; choose Off or Adaptive if fixed prompts would feel like noise."},
+    },
+  },
+  contextReminderInterval:{
+    label:"Context reminder interval",
+    help:"Completed assistant tool rounds between Periodic context reminders, 1-128 in steps of 1 (default 16). A round is one assistant tool-using response, however many tools it called. Only used while Context reminders is Periodic.",
   },
   ttsr:{
     label:"TTSR",
@@ -311,6 +346,12 @@ const SETTINGS_SCHEMA = {
   memoryMode:{type:"enum",values:["inherit","native","lean"],default:"inherit",description:schemaDescription("memoryMode")},
   cues:{type:"enum",values:["inherit","on","off"],default:"inherit",description:schemaDescription("cues")},
   reminders:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("reminders")},
+  progressUpdates:{type:"enum",values:["inherit","on","off"],default:"inherit",description:schemaDescription("progressUpdates")},
+  progressSilentTurns:{type:"number",min:1,max:128,step:1,default:5,description:schemaDescription("progressSilentTurns")},
+  progressSilentSeconds:{type:"number",min:1,max:600,step:1,default:60,description:schemaDescription("progressSilentSeconds")},
+  progressMaxReminders:{type:"number",min:1,max:10,step:1,default:3,description:schemaDescription("progressMaxReminders")},
+  contextReminders:{type:"enum",values:["inherit","off","adaptive","periodic"],default:"inherit",description:schemaDescription("contextReminders")},
+  contextReminderInterval:{type:"number",min:1,max:128,step:1,default:16,description:schemaDescription("contextReminderInterval")},
   ttsr:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("ttsr")},
   intentTracing:{type:"enum",values:["inherit","native","off"],default:"inherit",description:schemaDescription("intentTracing")},
   bashOutput:{type:"enum",values:["inherit","native","raw"],default:"inherit",description:schemaDescription("bashOutput")},
@@ -344,6 +385,9 @@ type TtsrMode = "native"|"off";
 type IntentTracingMode = "native"|"off";
 type BashOutputMode = "native"|"raw";
 type AutoPruneMode = "native"|"off";
+type ProgressUpdatesMode = "on"|"off";
+type ContextRemindersMode = "off"|"adaptive"|"periodic";
+type ResolvedReminderSettings = {progressUpdates:ProgressUpdatesMode;progressSilentTurns:number;progressSilentSeconds:number;progressMaxReminders:number;contextReminders:ContextRemindersMode;contextReminderInterval:number};
 type MeterStyle = "freehand"|"percent";
 type EditTiming = "immediate"|"cache-aware";
 type ResolvedModeSettings = {cues:CueMode;meter:boolean;meterStyle:MeterStyle;editTiming:EditTiming;contextAccess:ContextAccess;transcriptScope:TranscriptScope;compactionMode:CompactionMode;compactionReserve:number;promptProjectContext:boolean;reminders:RemindersMode;ttsr:TtsrMode;intentTracing:IntentTracingMode;bashOutput:BashOutputMode;autoPrune:AutoPruneMode};
@@ -371,22 +415,41 @@ function resolveModeSettings(p:NativePreferences,base?:ModeSettingsBase|null):Re
   const editTiming:EditTiming=p.editTiming==="cache-aware"?"cache-aware":p.editTiming==="immediate"?"immediate":b.editTiming==="cache-aware"?"cache-aware":"immediate";
   return {cues,meter,meterStyle,editTiming,contextAccess,transcriptScope,compactionMode,compactionReserve,promptProjectContext,reminders,ttsr,intentTracing,bashOutput,autoPrune};
 }
+// Freehand's own progress/context reminders, resolved separately from mode
+// settings and from OMP's native Todo reminders. Callers pass preferences
+// already resolved by resolvedPresetPreferences, so custom presets arrive
+// expanded as their base preset plus explicit overrides. Explicit valid
+// values win, then the built-in preset bundle, then Off (enums) or the
+// schema default (numbers, bounded by the schema). Full OMP (stock) and
+// Off presets stay silent even when a value is saved.
+function resolveReminderSettings(p:NativePreferences):ResolvedReminderSettings {
+  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS] as unknown as Partial<ResolvedReminderSettings>:null;
+  const silent=p.preset==="stock"||p.preset==="off";
+  const progressUpdates:ProgressUpdatesMode=silent||p.progressUpdates==="off"||(p.progressUpdates!=="on"&&preset?.progressUpdates!=="on")?"off":"on";
+  const contextReminders:ContextRemindersMode=silent?"off":p.contextReminders==="adaptive"||p.contextReminders==="periodic"||p.contextReminders==="off"?p.contextReminders:preset?.contextReminders==="adaptive"||preset?.contextReminders==="periodic"||preset?.contextReminders==="off"?preset.contextReminders:"off";
+  const numberValue=(key:"progressSilentTurns"|"progressSilentSeconds"|"progressMaxReminders"|"contextReminderInterval"):number=>{
+    const field=SETTINGS_SCHEMA[key];
+    const valid=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=field.min&&v<=field.max;
+    return valid(p[key])?p[key]:valid(preset?.[key])?preset[key] as number:field.default;
+  };
+  return {progressUpdates,progressSilentTurns:numberValue("progressSilentTurns"),progressSilentSeconds:numberValue("progressSilentSeconds"),progressMaxReminders:numberValue("progressMaxReminders"),contextReminders,contextReminderInterval:numberValue("contextReminderInterval")};
+}
 const DEFAULT_UI = {telemetryInterval:8,statusIndicator:true,quietStartup:true,promptCache:true,uiTelemetry:false,adaptiveTelemetry:false,pressureThreshold:60,cues:"on" as CueMode,meter:false,meterStyle:"percent" as MeterStyle,editTiming:"immediate" as EditTiming,contextAccess:"tool" as ContextAccess,transcriptScope:"safe" as TranscriptScope,compactionMode:"native" as CompactionMode,compactionReserve:95,promptProjectContext:true,reminders:"native" as RemindersMode,ttsr:"native" as TtsrMode,intentTracing:"native" as IntentTracingMode,bashOutput:"native" as BashOutputMode,autoPrune:"native" as AutoPruneMode} as const;
 // Common settings for the descriptive-prompt rungs. Changing a rung is not
 // permission escalation: each tool profile can only retain OMP's selection.
-const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate"} as const;
+const PURE_FREEHAND = {profile:"bash",promptMode:"descriptive",skillMode:"catalog",memoryMode:"lean",autoTelemetry:true,telemetry:"meter",meter:true,cues:"off",contextAccess:"file",transcriptScope:"safe",compaction:"freehand",compactionMode:"freehand",compactionReserve:95,promptProjectContext:true,reminders:"off",ttsr:"off",intentTracing:"off",bashOutput:"raw",autoPrune:"native",meterStyle:"freehand",editTiming:"immediate",progressUpdates:"on",contextReminders:"off"} as const;
 const PRESETS = {
-  native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
-  balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware"},
-  autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:true},
-  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort"},
-  off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false},
-  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off"},
+  native:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
+  balanced:{profile:"context",promptMode:"minimal",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,editTiming:"cache-aware",progressUpdates:"on",contextReminders:"adaptive"},
+  autonomous:{profile:"context",promptMode:"freehand",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,progressUpdates:"off",contextReminders:"off"},
+  raw:{profile:"context",promptMode:"raw",skillMode:"catalog",memoryMode:"native",autoTelemetry:true,cues:"off",reminders:"off",compaction:"last-resort",compactionMode:"last-resort",progressUpdates:"off",contextReminders:"off"},
+  off:{profile:"off",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,progressUpdates:"off",contextReminders:"off"},
+  unchained:{...PURE_FREEHAND,skillMode:"off",transcriptScope:"full",autoPrune:"off",progressUpdates:"off"},
   freehand:PURE_FREEHAND,
   "freehand-core":{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both"},
   hybrid:{...PURE_FREEHAND,profile:"hybrid",contextAccess:"both",memoryMode:"native"},
   "freehand-omp":{...PURE_FREEHAND,profile:"context",contextAccess:"both",memoryMode:"native",compaction:"native",compactionMode:"native",reminders:"native",ttsr:"native",intentTracing:"native",bashOutput:"native"},
-  guided:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",contextAccess:"tool",cues:"on"},
+  guided:{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false,telemetry:"adaptive",contextAccess:"tool",cues:"on",progressUpdates:"on",contextReminders:"adaptive"},
 } as const;
 type NativeSettingField = (typeof SETTINGS_SCHEMA)[NativeSettingKey];
 type CustomPresetDefinition = {base:RulePreset;overrides:NativePreferences};
@@ -530,6 +593,7 @@ function agentsWithMainPreset(prefs:NativePreferences,name:string):string|{error
 }
 /** The value a set of saved preferences runs with for one setting, using the session's own resolvers. */
 function effectiveSettingValue(prefs:NativePreferences,key:NativeSettingKey):NativeSettingValue {
+  if(key==="progressUpdates"||key==="progressSilentTurns"||key==="progressSilentSeconds"||key==="progressMaxReminders"||key==="contextReminders"||key==="contextReminderInterval")return resolveReminderSettings(prefs)[key];
   const explicit=prefs[key];
   if(explicit!==undefined&&explicit!=="inherit"&&!(key==="preset"))return explicit;
   const merged=mergePreferences(null,false,prefs)??{profile:"context",promptMode:"normal",skillMode:"full",memoryMode:"native",autoTelemetry:false};
@@ -561,6 +625,12 @@ const SETTING_PARAMETERS:Partial<Record<NativeSettingKey,{owner:NativeSettingKey
   compactionReserve:{owner:"compaction",when:p=>effectiveSettingValue(p,"compaction")==="last-resort",needs:"Compaction is Last resort (FreeHand uses it only when the model's window is unknown)"},
   transcriptScope:{owner:"contextAccess",when:p=>effectiveSettingValue(p,"contextAccess")!=="tool",needs:"Context access is Transcript file or Both"},
   discovery:{owner:"contextAccess",when:p=>effectiveSettingValue(p,"contextAccess")!=="file",needs:"Context access is freehand_context or Both"},
+  progressUpdates:{owner:"preset",when:p=>p.preset!=="stock"&&p.preset!=="off",needs:"Preset is not Full OMP or Off"},
+  progressSilentTurns:{owner:"progressUpdates",when:p=>effectiveSettingValue(p,"progressUpdates")==="on",needs:"Progress updates are On"},
+  progressSilentSeconds:{owner:"progressUpdates",when:p=>effectiveSettingValue(p,"progressUpdates")==="on",needs:"Progress updates are On"},
+  progressMaxReminders:{owner:"progressUpdates",when:p=>effectiveSettingValue(p,"progressUpdates")==="on",needs:"Progress updates are On"},
+  contextReminders:{owner:"preset",when:p=>p.preset!=="stock"&&p.preset!=="off",needs:"Preset is not Full OMP or Off"},
+  contextReminderInterval:{owner:"contextReminders",when:p=>effectiveSettingValue(p,"contextReminders")==="periodic",needs:"Context reminders are Periodic"},
 };
 /** Explicitly saved parameters that do nothing with these preferences, and what would make them apply. */
 function inactiveSettings(prefs:NativePreferences,keys:Iterable<NativeSettingKey>=Object.keys(prefs) as NativeSettingKey[]):{key:NativeSettingKey;needs:string}[] {
@@ -1025,7 +1095,11 @@ async function writeNativeSetting(cwd:string,key:NativeSettingKey,value:NativeSe
   await writeThroughNativeCli(cwd,key,value);
 }
 type UiPreferences = {telemetryInterval:number;statusIndicator:boolean;quietStartup:boolean;promptCache:boolean;uiTelemetry:boolean;adaptiveTelemetry:boolean;pressureThreshold:number}&ResolvedModeSettings;
-function effectiveUi(p:NativePreferences):UiPreferences{return {telemetryInterval:typeof p.telemetryInterval==="number"?p.telemetryInterval:8,statusIndicator:p.statusIndicator!==false,quietStartup:p.quietStartup!==false,promptCache:p.promptCache!==false,uiTelemetry:p.telemetry==="ui",adaptiveTelemetry:p.telemetry==="adaptive",pressureThreshold:typeof p.pressureThreshold==="number"?p.pressureThreshold:60,...resolveModeSettings(p)};}
+function effectiveUi(p:NativePreferences):UiPreferences{
+  const preset=typeof p.preset==="string"&&Object.prototype.hasOwnProperty.call(PRESETS,p.preset)?PRESETS[p.preset as keyof typeof PRESETS] as unknown as {telemetry?:string}:null;
+  const telemetry=typeof p.telemetry==="string"&&p.telemetry!=="inherit"?p.telemetry:preset?.telemetry;
+  return {telemetryInterval:typeof p.telemetryInterval==="number"?p.telemetryInterval:8,statusIndicator:p.statusIndicator!==false,quietStartup:p.quietStartup!==false,promptCache:p.promptCache!==false,uiTelemetry:telemetry==="ui",adaptiveTelemetry:telemetry==="adaptive",pressureThreshold:typeof p.pressureThreshold==="number"?p.pressureThreshold:60,...resolveModeSettings(p)};
+}
 function loadMode(p:NativePreferences,env=process.env.OMP_FREEHAND_DISCOVERABLE):"essential"|"discoverable" {return env==="1"?"discoverable":env==="0"?"essential":p.discovery==="discoverable"?"discoverable":"essential";}
 // The selected legacy row is already exact-model matched by the original V36 runtime.
 // Native preferences cannot resurrect an unmatched model or create authorization.
@@ -1068,6 +1142,118 @@ function mergePreferences<T extends {version:1;profile:string;promptMode:string;
   return out as T;
 }
 
+// ---- reminders.ts ----
+// OMP-native Freehand reminders: passive progress nudges and context
+// reminders, delivered by core.ts as tool_result additionalContext on the
+// next request. This module is a pure, deterministic state machine: callers
+// supply timestamps, batch keys, and already-extracted booleans (visible
+// text present, tool round present). It never sees or retains assistant
+// message content, schedules no work, and stores no process-global state.
+type FreehandReminderState = {
+  silentResponses: number;
+  silentSinceMs: number | null;
+  remindersThisStreak: number;
+  toolRoundsSinceContext: number;
+  lastBatchKey: string | null;
+  lastContextAlertKey: string | null;
+};
+function createFreehandReminderState(nowMs?: number): FreehandReminderState {
+  return {
+    silentResponses: 0,
+    silentSinceMs: typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : null,
+    remindersThisStreak: 0,
+    toolRoundsSinceContext: 0,
+    lastBatchKey: null,
+    lastContextAlertKey: null,
+  };
+}
+type FreehandReminderResetScope = "all" | "progress" | "context";
+function resetFreehandReminderState(state: FreehandReminderState, scope: FreehandReminderResetScope, nowMs?: number): void {
+  if (scope === "all" || scope === "progress") {
+    state.silentResponses = 0;
+    state.silentSinceMs = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : null;
+    state.remindersThisStreak = 0;
+  }
+  if (scope === "all" || scope === "context") {
+    state.toolRoundsSinceContext = 0;
+    state.lastContextAlertKey = null;
+  }
+  if (scope === "all") state.lastBatchKey = null;
+}
+// `toolRound` must already account for pause: callers pass false while context
+// edits are paused, so paused rounds never accumulate for periodic context.
+// Progress counting is independent of pause and always observes visible text.
+type FreehandAssistantReply = { visible: boolean; toolRound: boolean };
+function observeFreehandAssistantMessage(state: FreehandReminderState, reply: FreehandAssistantReply, nowMs: number): void {
+  if (reply.visible) {
+    state.silentResponses = 0;
+    state.remindersThisStreak = 0;
+    state.silentSinceMs = nowMs;
+  } else {
+    state.silentResponses++;
+    if (state.silentSinceMs === null) state.silentSinceMs = nowMs;
+  }
+  if (reply.toolRound) state.toolRoundsSinceContext++;
+}
+function freehandProgressDue(state: FreehandReminderState, settings: ResolvedReminderSettings, nowMs: number): boolean {
+  if (settings.progressUpdates !== "on" || state.silentResponses < 1) return false;
+  if (state.remindersThisStreak >= settings.progressMaxReminders) return false;
+  if (state.silentResponses >= settings.progressSilentTurns) return true;
+  return state.silentSinceMs !== null && nowMs - state.silentSinceMs >= settings.progressSilentSeconds * 1000;
+}
+type FreehandReminderClaim = { progress: boolean; context: boolean };
+type FreehandReminderClaimOptions = {
+  nowMs: number;
+  batchKey?: string | null;
+  // Stable key of the current adaptive alert (same candidate set at the same
+  // size bucket), or null when no adaptive alert is triggered right now.
+  adaptiveAlertKey?: string | null;
+  // True only when this batch already carries actionable cleanup guidance
+  // (a pulse/footer telling the model what to review). That guidance
+  // satisfies the context interval: the count is consumed, not deferred.
+  hasActionableCleanupHint?: boolean;
+};
+function claimFreehandReminders(state: FreehandReminderState, settings: ResolvedReminderSettings, options: FreehandReminderClaimOptions): FreehandReminderClaim | undefined {
+  const batchKey = options.batchKey ?? null;
+  if (batchKey !== null && state.lastBatchKey === batchKey) return undefined;
+  const progress = freehandProgressDue(state, settings, options.nowMs);
+  let contextDue = false;
+  if (settings.contextReminders === "adaptive") {
+    const alertKey = options.adaptiveAlertKey ?? null;
+    if (alertKey === null) state.lastContextAlertKey = null;
+    else if (alertKey !== state.lastContextAlertKey) {
+      contextDue = true;
+      state.lastContextAlertKey = alertKey;
+    }
+  } else if (settings.contextReminders === "periodic") {
+    contextDue = state.toolRoundsSinceContext >= Math.max(1, settings.contextReminderInterval);
+  }
+  if (!progress && !contextDue) return undefined;
+  // Only a delivered claim or a suppressed duplicate consumes this batch key.
+  if (batchKey !== null) state.lastBatchKey = batchKey;
+  if (progress) {
+    state.remindersThisStreak++;
+    state.silentResponses = 0;
+    state.silentSinceMs = options.nowMs;
+  }
+  let context = false;
+  if (contextDue) {
+    if (settings.contextReminders === "periodic") state.toolRoundsSinceContext = 0;
+    context = !options.hasActionableCleanupHint;
+  }
+  return { progress, context };
+}
+function freehandProgressReminderText(): string {
+  return "[Freehand progress] If there’s news, share one finding, plan change or blocker in the user's language with your next tool call. No private reasoning or filler. Continue working.";
+}
+function freehandContextReminderText(kind: "adaptive" | "periodic", contextAccess: string | undefined, toolAvailable: boolean): string {
+  const reason = kind === "adaptive" ? "Large prior outputs" : "Periodic check";
+  const review = contextAccess === "file" || (contextAccess === "both" && !toolAvailable)
+    ? "review the transcript file"
+    : toolAvailable ? 'review freehand_context(action="inspect")' : "review prior results";
+  return `[Freehand context] ${reason}. Optional: ${review}. Trim only stale output; preserve constraints and useful evidence.`;
+}
+
 // ---- guidance.ts ----
 // /freehand explain: why a session is stock, or which preset is active, what it
 // effectively runs, and where that differs from the preset it resolved to. Pure:
@@ -1095,6 +1281,27 @@ const EXPLAIN_BUNDLE_FIELDS: Readonly<Record<ExplainKey, readonly string[]>> = {
 };
 const EXPLAIN_TRY = "To try a preset: run /freehand guide in an interactive OMP session, or use /freehand preset <name> for this session only.";
 
+// Freehand's own passive reminders, resolved by settings.ts. Not OMP's todo
+// reminders (the `reminders` setting) and not policy cues (the `cues` setting).
+// They are added to a model request that is already being sent; no extra inference.
+function reminderProgressText(values: ResolvedReminderSettings): string {
+  return values.progressUpdates === "on"
+    ? `Progress updates On: after ${values.progressSilentTurns} silent responses or ${values.progressSilentSeconds}s of silence, up to ${values.progressMaxReminders} reminders in a row (interactive only).`
+    : "Progress updates Off.";
+}
+function reminderContextText(values: ResolvedReminderSettings, editsPaused = false): string {
+  const base = values.contextReminders === "adaptive"
+    ? "Context reminders Adaptive: when context pressure or reclaimable output crosses the cleanup thresholds."
+    : values.contextReminders === "periodic"
+      ? `Context reminders Periodic: every ${values.contextReminderInterval} tool rounds.`
+      : "Context reminders Off.";
+  return editsPaused && values.contextReminders !== "off" ? `${base} Not sent while context edits are paused.` : base;
+}
+/** The resolved Freehand reminder policy and cadence in one plain sentence pair. */
+function reminderPolicyText(values: ResolvedReminderSettings): string {
+  return `${reminderProgressText(values)} ${reminderContextText(values)}`;
+}
+
 function explainConfiguration(input: GuidanceInput): string {
   const {target, preferences, active} = input;
   if (target.preset === "stock") {
@@ -1102,6 +1309,7 @@ function explainConfiguration(input: GuidanceInput): string {
       "Freehand explain: this session runs stock OMP.",
       explainWhyStock(target, preferences),
       `Leaves OMP alone: ${SETTING_DOCS.preset.choices.stock.detail}`,
+      `Reminders: none (Full OMP). OMP's own todo reminders are unchanged.`,
       EXPLAIN_TRY,
     ].join("\n");
   }
@@ -1112,6 +1320,7 @@ function explainConfiguration(input: GuidanceInput): string {
     return [
       "Freehand explain: no active Freehand state in this session, so Freehand leaves OMP alone here.",
       targetLine,
+      `Reminders: ${reminderPolicyText(resolveReminderSettings(resolvedPresetPreferences(preferences, target)))} Separate from OMP todo reminders and policy cues.`,
       EXPLAIN_TRY,
     ].join("\n");
   }
@@ -1146,6 +1355,7 @@ function explainActive(target: PresetTarget, prefs: NativePreferences, active: E
   const exact=configForTarget(prefs,target);
   const definition: CustomPresetDefinition | undefined = exact&&exact!=="stock"?exact:explainIsBuiltIn(name)?{base:name,overrides:{}}:custom.get(name);
 
+  const reminderValues = resolveReminderSettings(resolvedPresetPreferences(prefs, target));
   const effectiveLines = [
     explainToolsLine(explainToolValue(active.profile), active.contextAccess),
     explainLine("promptMode", active.promptMode),
@@ -1153,6 +1363,8 @@ function explainActive(target: PresetTarget, prefs: NativePreferences, active: E
     explainLine("compaction", active.compactionMode, "description"),
     explainLine("telemetry", active.telemetry),
     explainLine("editTiming", active.editTiming),
+    `Reminders (progress): ${reminderProgressText(reminderValues)}`,
+    `Reminders (context): ${reminderContextText(reminderValues, active.editsPaused)}`,
     explainEditsLine(active, prefs),
     explainRoutingLine(active.promptRouting),
   ].map(line => `- ${line}`);
@@ -1330,9 +1542,34 @@ function explainComparison(target: PresetTarget, definition: CustomPresetDefinit
         : `- Saved ${key}=${saved} is not in effect in this session.`);
     }
   }
+  differences.push(...explainReminderDifferences(target, definition, prefs, presetName));
   const lines = [differences.length ? `Compared with the ${presetName} preset:` : `Compared with the ${presetName} preset: no differences.`, ...differences];
   if (notInEffect.length) lines.push("", "Saved settings not in effect here:", ...notInEffect);
   return {lines, unexplained};
+}
+
+// Reminder policy the preset runs with alone, against the policy this target actually
+// gets from the saved settings. A cadence number is compared only while its mode is on,
+// so an inactive parameter never shows up as a difference.
+const REMINDER_DIFF_KEYS: readonly (keyof ResolvedReminderSettings)[] = ["progressUpdates", "progressSilentTurns", "progressSilentSeconds", "progressMaxReminders", "contextReminders", "contextReminderInterval"];
+function explainReminderDifferences(target: PresetTarget, definition: CustomPresetDefinition, prefs: NativePreferences, presetName: string): string[] {
+  const intended = resolveReminderSettings({preset: definition.base, ...definition.overrides});
+  const effective = resolveReminderSettings(resolvedPresetPreferences(prefs, target));
+  const out: string[] = [];
+  for (const key of REMINDER_DIFF_KEYS) {
+    const progressCadence = key === "progressSilentTurns" || key === "progressSilentSeconds" || key === "progressMaxReminders";
+    if (progressCadence && effective.progressUpdates !== "on") continue;
+    if (key === "contextReminderInterval" && effective.contextReminders !== "periodic") continue;
+    const wanted = intended[key];
+    const actual = effective[key];
+    if (actual === wanted) continue;
+    const saved = prefs[key];
+    const cause = target.source === "global" && saved !== undefined && saved !== "inherit"
+      ? `Saved ${key}=${String(saved)} is a global setting and beats the ${presetName} preset.`
+      : "Not explained by saved settings.";
+    out.push(`- ${SETTING_DOCS[key].label}: ${explainName(key, String(actual))} instead of ${explainName(key, String(wanted))}. ${cause}`);
+  }
+  return out;
 }
 
 // At most two checks, in priority order; each is a question to verify, not a change to make.
@@ -2418,12 +2655,14 @@ const ALL_SETTING_SECTION={name:"All settings",summary:"review changes across se
 const SETTING_SECTIONS=[
   {name:"Presets & routing",summary:"default preset, agents, models and custom presets",keys:["preset","customPresets","agents","models"]},
   {name:"Tools & prompt",summary:"tool access, prompt, project context, skills, memory tools and shell output",keys:["toolProfile","promptMode","promptProjectContext","skillMode","memoryMode","bashOutput"]},
-  {name:"Context editing",summary:"context access, transcript scope, tool discovery, timing and cues",keys:["contextAccess","transcriptScope","discovery","contextEditing","editTiming","cues"]},
+  {name:"Context editing",summary:"context access, transcript scope, tool discovery, timing and policy cues",keys:["contextAccess","transcriptScope","discovery","contextEditing","editTiming","cues"]},
   {name:"Compaction",summary:"when OMP compacts and prunes history",keys:["compaction","compactionReserve","autoPrune"]},
   {name:"Telemetry & display",summary:"pulses, meter, status bar and startup notices",keys:["telemetry","meterStyle","telemetryInterval","pressureThreshold","statusIndicator","quietStartup"]},
-  {name:"OMP behavior",summary:"reminders, TTSR, intent tracing and prompt cache",keys:["reminders","ttsr","intentTracing","promptCache"]},
+  {name:"Reminders",summary:"passive progress and context nudges (not OMP todo reminders or cues)",keys:["progressUpdates","progressSilentTurns","progressSilentSeconds","progressMaxReminders","contextReminders","contextReminderInterval"]},
+  {name:"OMP behavior",summary:"OMP todo reminders, TTSR, intent tracing and prompt cache",keys:["reminders","ttsr","intentTracing","promptCache"]},
   ALL_SETTING_SECTION,
 ] as const satisfies readonly {name:string;summary:string;keys:readonly NativeSettingKey[]}[];
+const FREEHAND_REMINDER_SECTION_INTRO=`<p>Freehand's progress and context reminders are added to a model request that is already being sent, such as the one after tool results. They never start an extra inference. Separate from OMP todo reminders (OMP behavior) and policy cues (Context editing).</p>`;
 type SettingSection={readonly name:string;readonly summary:string;readonly keys:readonly NativeSettingKey[]};
 const settingSectionLabel=(section:SettingSection)=>`${section.name} — ${section.summary}`;
 const escapeHtml=(value:unknown)=>String(value??"").replace(/[&<>"']/g,ch=>ch==="&"?"&amp;":ch==="<"?"&lt;":ch===">"?"&gt;":ch==='"'?"&quot;":"&#39;");
@@ -2446,6 +2685,7 @@ function nativeChoiceLabel(key:NativeSettingKey,value:NativeSettingValue,withDes
   if(!choice)return typeof value==="boolean"?(value?"On":"Off"):String(value)||"(empty)";
   return withDescription&&choice.description?`${choice.name} — ${choice.description}`:choice.name;
 }
+const presetValueLabel=(key:NativeSettingKey,value:NativeSettingValue)=>nativeChoiceLabel(key,value,false);
 // What a new value changes: the choice's detail, or the setting's help for text and numbers.
 function nativeChangeDetail(key:NativeSettingKey,value:NativeSettingValue):string{
   const display=NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay;
@@ -2493,15 +2733,14 @@ function nativeSettingsForm(values:Record<NativeSettingKey,NativeSettingValue>,s
     }
     return `<fieldset><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;
   });
-  return `<form><h2>Freehand · ${escapeHtml(section.name)}</h2><p>Submit to review changes before saving. Inherit follows your preset or saved profile. Empty fields keep their saved values.</p>${rows.join("")}</form>`;
+  return `<form><h2>Freehand · ${escapeHtml(section.name)}</h2><p>Submit to review changes before saving. Inherit follows your preset or saved profile. Empty fields keep their saved values.</p>${section.name==="Reminders"||section.name==="All settings"?FREEHAND_REMINDER_SECTION_INTRO:""}${rows.join("")}</form>`;
 }
 type NativeSettingChange={key:NativeSettingKey;value:NativeSettingValue};
 /** Review lines for saved parameters that would do nothing with these preferences. */
 function inactiveSettingNotes(prefs:NativePreferences,changed:readonly NativeSettingKey[]):string[]{
   const relevant=(Object.keys(SETTING_PARAMETERS) as NativeSettingKey[]).filter(key=>changed.includes(key)||changed.includes(SETTING_PARAMETERS[key]!.owner));
-  return inactiveSettings(prefs,relevant).map(({key,needs})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label} = ${presetValueText(key,prefs[key]!)} is saved, but applies only when ${needs}.`);
+  return inactiveSettings(prefs,relevant).map(({key,needs})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label} = ${presetValueLabel(key,prefs[key]!)} is saved, but applies only when ${needs}.`);
 }
-const presetValueText=(key:NativeSettingKey,value:NativeSettingValue)=>nativeChoiceLabel(key,value,false);
 function formatNativeSettingsReview(preferences:NativePreferences,changes:readonly NativeSettingChange[]):string{
   const current=effectiveNativeSettings(preferences);
   return changes.map(({key,value})=>`${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label}: ${nativeChoiceLabel(key,current[key],false)} → ${nativeChoiceLabel(key,value,false)}\n  ${nativeChangeDetail(key,value)}`).join("\n");
@@ -2639,7 +2878,8 @@ async function choosePresetByGoal(ctx:any,current:string):Promise<RulePreset|und
   if(!preset)return undefined;
   const doc=SETTING_DOCS.preset.choices[preset];
   const savedNote=preset==="stock"?"":" Saved fields this preset does not set still apply; /freehand explain shows what took effect.";
-  const message=[`Now: ${now}`,`${doc.name}: ${doc.detail}`,
+  const reminders=preset==="stock"?"Reminders: none (Full OMP).":`Reminders: ${reminderPolicyText(resolveReminderSettings({preset}))} Separate from OMP todo reminders and policy cues.`;
+  const message=[`Now: ${now}`,`${doc.name}: ${doc.detail}`,reminders,
     `This session only: nothing is saved, and presets never grant reasoning-effort, assistant-editing or extra-tool permissions.${savedNote} /freehand preset auto returns this session to the Agents and Models rules.`].join("\n\n");
   return await confirmUI(ctx,`Apply ${doc.name} for this session?`,message)?preset:undefined;
 }
@@ -2695,13 +2935,12 @@ function targetEditorPresets(prefs:NativePreferences,allowStock:boolean):ConfigE
     ...PRESET_SPECTRUM.filter(base=>allowStock||base!=="stock").map((base)=>{
       const doc=SETTING_DOCS.preset.choices[base];
       const config:TargetConfig=base==="stock"?base:{base,overrides:{}};
-      return {label:`${doc.name} (${base}) · built-in`,detail:`${doc.description}. ${doc.detail}`,config};
+      return {label:`${doc.name} (${base}) · built-in`,detail:`${doc.description}. ${doc.detail}. ${base==="stock"?"Reminders: none in Full OMP.":`Reminders: ${reminderPolicyText(resolveReminderSettings({preset:base}))}`}`,config};
     }),
-    ...("error" in saved?[]:[...saved].map(([name,config])=>({label:name,detail:`Saved preset · based on ${config.base} · ${plural(changeCount(config.overrides),"override")}`,config}))),
+    ...("error" in saved?[]:[...saved].map(([name,config])=>({label:name,detail:`Saved preset · based on ${config.base} · ${plural(changeCount(config.overrides),"override")}. Reminders: ${reminderPolicyText(resolveReminderSettings({preset:config.base,...config.overrides}))}`,config}))),
   ];
 }
 const BASE_SENTINEL="base";
-const presetValueLabel=(key:NativeSettingKey,value:NativeSettingValue)=>nativeChoiceLabel(key,value,false);
 const baseLabel=(base:PresetBase,key:NativeSettingKey)=>`same as ${base} (${presetValueLabel(key,presetBaseValue(base,key))})`;
 const changeCount=(overrides:NativePreferences,keys:readonly NativeSettingKey[]=PRESET_OVERRIDE_KEYS)=>keys.filter(key=>overrides[key]!==undefined).length;
 const plural=(n:number,word:string)=>`${n} ${word}${n===1?"":"s"}`;
@@ -2754,7 +2993,7 @@ function targetSectionForm(heading:string,draft:PresetDraft,section:SettingSecti
       ...values.map(value=>`<option value="${escapeHtml(value)}"${value===selected?" selected":""}>${escapeHtml(nativeChoiceLabel(key,field.type==="boolean"?value==="true":value))}</option>`)].join("");
     return `<fieldset><p>${label}<select name="${escapeHtml(key)}" id="${id}">${options}</select></p><p>${help}</p></fieldset>`;
   });
-  return `<form><h2>Freehand · ${escapeHtml(heading)} · ${escapeHtml(section.name)}</h2><p>Based on ${escapeHtml(draft.base)}. "Same as ${escapeHtml(draft.base)}" keeps the base value. Nothing is saved until you review.</p>${rows.join("")}</form>`;
+  return `<form><h2>Freehand · ${escapeHtml(heading)} · ${escapeHtml(section.name)}</h2><p>Based on ${escapeHtml(draft.base)}. "Same as ${escapeHtml(draft.base)}" keeps the base value. Nothing is saved until you review.</p>${section.name==="Reminders"?FREEHAND_REMINDER_SECTION_INTRO:""}${rows.join("")}</form>`;
 }
 // One submitted value: undefined removes the override, null rejects the submission.
 function targetFieldValue(key:NativeSettingKey,raw:unknown):NativeSettingValue|undefined|null{
@@ -2879,6 +3118,7 @@ function buildSnapshotSave(prefs:NativePreferences,draft:PresetDraft,name:string
     ...presetSave(`Save preset ${name}`,[
       `Save ${label} as ${name} (based on ${draft.base}).`,
       "All inherited rows are frozen at today's effective base values (by-value copy; future edits to this target or base will not change the saved preset).",
+      `Reminders frozen with this preset: ${reminderPolicyText(resolveReminderSettings({preset:draft.base,...draft.overrides}))}`,
       "Working configurations, existing presets, and routing stay unchanged.",
       "Apply this preset to any model or role from that configuration's editor.",
     ],[{key:"customPresets",value:formatCustomPresets(presets)}]),
@@ -2904,6 +3144,7 @@ function buildTargetReviewLines(prefs:NativePreferences,target:ConfigTarget,befo
       :[
         ...(!before?["Create an exact config for this target (no longer inherit routing)."]:before==="stock"?["Replace Full OMP with an active configuration."]:[]),
         ...presetDiff(before==="stock"?undefined:before??defaults,definition,true),
+        `Reminders: ${reminderPolicyText(resolveReminderSettings({preset:definition.base,...definition.overrides}))}`,
         ...inactiveSettingNotes({preset:definition.base,...definition.overrides},PRESET_OVERRIDE_KEYS),
         ...(Object.keys(definition.overrides).length===0?[`Even with every field same as ${definition.base}, this exact config document still shadows routing rules. Reset this target to inherit to remove it.`]:[]),
       ];
@@ -3037,7 +3278,7 @@ async function manageTargetConfigs(
     const entry=options.find(option=>option.label===chosen);
     if(!entry)return undefined;
     const {label:name,config:definition}=entry;
-    return saveTargetConfig(ctx,prefs,target,label,definition,`Apply preset to ${label}`,[`Replace its feature configuration with ${name}.`,...(definition==="stock"?[]:presetDiff(before==="stock"?undefined:before as PresetDraft|undefined,definition as PresetDraft))]);
+    return saveTargetConfig(ctx,prefs,target,label,definition,`Apply preset to ${label}`,[`Replace its feature configuration with ${name}.`,...(definition==="stock"?["Reminders: none in Full OMP."]:[`Reminders: ${reminderPolicyText(resolveReminderSettings({preset:(definition as PresetDraft).base,...(definition as PresetDraft).overrides}))}`,...presetDiff(before==="stock"?undefined:before as PresetDraft|undefined,definition as PresetDraft)])]);
   }
   if(action!=="Edit features"&&action!=="Save as a preset")return undefined;
   if(before==="stock"){notifyUI(ctx,"Full OMP bypasses Freehand. Apply an active preset before editing or saving its feature configuration.","info");return undefined;}
@@ -3075,7 +3316,7 @@ async function builtinPresetActions(ctx:any,base:RulePreset):Promise<PresetManag
   const doc=SETTING_DOCS.preset.choices[base];
   const picked=await choose(ctx,`Freehand · Built-in preset ${doc.name} (${base}, read-only)`,["Inspect — practical and technical detail","Try for this session"]);
   if(picked==="Try for this session")return {kind:"session",name:base};
-  if(picked)notifyUI(ctx,`${doc.name} (${base})\n\n${doc.practical??doc.description}\n\n${doc.detail}`,"info");
+  if(picked)notifyUI(ctx,`${doc.name} (${base})\n\n${doc.practical??doc.description}\n\n${doc.detail}\n\n${base==="stock"?"Reminders: none in Full OMP.":`Reminders: ${reminderPolicyText(resolveReminderSettings({preset:base}))}`}`,"info");
   return undefined;
 }
 /** Entry point for Settings › Presets and /freehand presets (RPC fallback). */
@@ -3386,6 +3627,46 @@ function swBuildRoleRows(options: WorkspaceActionOptions): SwRow[] {
   });
 }
 
+const swSummaryKeys: Record<string, true> = {
+  progressUpdates: true,
+  progressSilentTurns: true,
+  progressSilentSeconds: true,
+  progressMaxReminders: true,
+  contextReminders: true,
+  contextReminderInterval: true,
+  contextAccess: true,
+  transcriptScope: true,
+  editTiming: true,
+  contextEditing: true,
+};
+const swUserOnlyAdvancedLine = "4 Advanced · On demand: meter details, transcript editor/range/rollback, image staging. Completion check requires separate approval.";
+
+function swPresetSummaryLines(base: string, overrides: NativePreferences): string[] {
+  const prefs: NativePreferences = { preset: base, ...overrides };
+  const reminders = resolveReminderSettings(prefs);
+  const paused = effectiveSettingValue(prefs, "contextEditing") === "paused";
+  const progressPart = reminders.progressUpdates === "on"
+    ? `Progress updates: On — ${reminders.progressSilentTurns} silent responses OR ${reminders.progressSilentSeconds}s silent (cap ${reminders.progressMaxReminders} per silence streak)`
+    : "Progress updates: Off";
+  const contextMode = reminders.contextReminders;
+  const contextPart = contextMode === "periodic"
+    ? `Context reminders: Periodic — every ${reminders.contextReminderInterval} completed tool rounds`
+    : `Context reminders: ${presetValueLabel("contextReminders", contextMode)}`;
+  const suppression = paused && contextMode !== "off" ? " (suppressed while context edits are paused)" : "";
+  const access = String(effectiveSettingValue(prefs, "contextAccess"));
+  const scopePart = access === "tool"
+    ? "no transcript file"
+    : `transcript scope ${presetValueLabel("transcriptScope", effectiveSettingValue(prefs, "transcriptScope"))}`;
+  const lines = [
+    `${progressPart}. ${contextPart}${suppression}.`,
+    `Model can edit context: ${presetValueLabel("contextAccess", effectiveSettingValue(prefs, "contextAccess"))} (${scopePart}); timing ${presetValueLabel("editTiming", effectiveSettingValue(prefs, "editTiming"))}; context edits ${presetValueLabel("contextEditing", effectiveSettingValue(prefs, "contextEditing"))}${paused ? " — saved edits held, original history sent" : ""}.`,
+  ];
+  if (effectiveSettingValue(prefs, "toolProfile") === "hybrid") {
+    lines.push(`Hybrid profile memory tools: ${presetValueLabel("memoryMode", effectiveSettingValue(prefs, "memoryMode"))} — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled); Lean removes them, so Hybrid vs Basic Tools differs only where OMP memory tools are enabled.`);
+  }
+  return lines;
+}
+
 function swBuiltinDetailLines(base: SwBuiltin): string[] {
   const doc = SETTING_DOCS.preset.choices[base];
   const lines: string[] = [
@@ -3393,15 +3674,18 @@ function swBuiltinDetailLines(base: SwBuiltin): string[] {
     "",
     ...swMultiline(doc.detail),
   ];
-  if (base === "stock") return lines;
-  lines.push("", "Effective feature values:");
+  if (base === "stock") {
+    lines.push(
+      "",
+      "Policy: Full OMP (stock) bypass — no progress or context reminders, no model context edits, and Freehand stays out completely.",
+    );
+    return lines;
+  }
+  lines.push("", ...swPresetSummaryLines(base, {}), "", swUserOnlyAdvancedLine, "", "Effective feature values:");
   const sample: NativePreferences = { preset: base };
-  const draft: PresetDraft = { base, overrides: {} };
   for (const key of PRESET_OVERRIDE_KEYS) {
-    const field = configEditorField(key, draft);
-    const value = effectiveSettingValue(sample, key);
-    const label = [field.base, ...(field.choices ?? [])].find((choice) => choice.value === value)?.label ?? String(value);
-    lines.push(`  • ${field.label}: ${label}`);
+    if (swSummaryKeys[key]) continue;
+    lines.push(`  • ${SETTING_DOCS[key].label}: ${presetValueLabel(key, effectiveSettingValue(sample, key))}`);
   }
   return lines;
 }
@@ -3440,6 +3724,9 @@ function swBuildPresetRows(options: WorkspaceActionOptions): SwRow[] {
           `Saved preset · based on ${definition.base} (${swPlural(count, "override")}).`,
           "",
           ...(count ? presetDiff({ base: definition.base, overrides: {} }, definition, false) : [`All features match ${definition.base}.`]),
+          "",
+          ...swPresetSummaryLines(definition.base, definition.overrides),
+          swUserOnlyAdvancedLine,
           "",
           refs.length ? `Referenced by: ${refs.map((ref) => swLine(ref, 120)).join("; ")}` : "Referenced by: none (safe to delete).",
           ...(pinned ? ["Active session pin: rename and delete stay blocked until /freehand preset auto runs in pinned sessions."] : []),
@@ -6913,7 +7200,8 @@ function reclaimableSummary(s:State,edits?:Map<string,string>):ReclaimableSummar
   return rec;
 }
 
-function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,coldCache=false):{triggered:boolean;reason:"pressure"|"cold-cache"|"bloat"|null} {
+type PulseAlert = { triggered: boolean; reason: "pressure" | "cold-cache" | "bloat" | null };
+function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,coldCache=false):PulseAlert {
   const threshold=s.uiPrefs?.pressureThreshold??60;
   if(rec.eligibleCount===0||rec.reclaimableChars<2000)return {triggered:false,reason:null};
   if(threshold>0&&pressure!==null&&pressure>=threshold)return {triggered:true,reason:"pressure"};
@@ -6921,9 +7209,25 @@ function shouldAlertPulse(s:State,pressure:number|null,rec:ReclaimableSummary,co
   if(rec.reclaimableChars>=32000)return {triggered:true,reason:"bloat"};
   return {triggered:false,reason:null};
 }
-async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>}) {
-  let context:any;
+type PulseContext = { tokens?: unknown; percent?: unknown; contextWindow?: unknown };
+type PulseObservation = { context: PulseContext | null | undefined; pressure: number | null; rec: ReclaimableSummary; alert: PulseAlert; actionable: boolean };
+// One context read and one reclaimable scan for a whole delivery: the meter,
+// the pulse footer and the adaptive-reminder claim all judge the same state,
+// with the cold-cache flag as it stood when the delivery began.
+async function observePulse(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>}):Promise<PulseObservation> {
+  let context:PulseContext|null|undefined;
   try { context=await ctx.getContextUsage(); } catch { /* unavailable */ }
+  const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
+  const reportedPct=finite(context?.percent);
+  const pressure=reportedPct!==null?reportedPct:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
+  const rec=reclaimableSummary(s,opts?.edits);
+  const coldCache=!!opts?.coldCache;
+  const alert=shouldAlertPulse(s,pressure,rec,coldCache);
+  return {context,pressure,rec,alert,actionable:s.cues!=="off"&&alert.triggered};
+}
+async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<string,string>;observation?:PulseObservation}) {
+  const observation=opts?.observation??await observePulse(ctx,s,{coldCache:opts?.coldCache,edits:opts?.edits});
+  const context=observation.context;
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
   const ledger=resourceLedger(ctx);
   const recorded="recordedUSD" in ledger?ledger.recordedUSD?.total:null;
@@ -6936,10 +7240,7 @@ async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;edits?:Map<strin
   const base=s.meterStyle==="freehand"
     ? `[FH pulse] ${freehandMeterLine(ctx,s,context,{turn:s.observedTurns},"")}.`
     : `[FH pulse] ctx~${tokens??"?"}/${window??"?"} | recorded session cost~${cost} | cache~${share} | load elapsed=${elapsed}s | observed turns=${s.observedTurns}.`;
-  const reportedPct=finite(context?.percent);
-  const pressure=reportedPct!==null?reportedPct:tokens!==null&&window!==null&&window>0?(tokens/window)*100:null;
-  const rec=reclaimableSummary(s,opts?.edits);
-  const alert=shouldAlertPulse(s,pressure,rec,opts?.coldCache);
+  const {pressure,rec,alert}=observation;
   if(s.cues==="off")return base;
   if(!alert.triggered)return `${base} Estimates/partial ledger; no action needed.`;
   const topList=rec.top.map(r=>`${r.id}(${r.tool}:${r.chars})`).join(", ");
@@ -7014,9 +7315,9 @@ function freehandMeterLine(ctx:any,s:State,context:any,opts:{turn?:number;transc
   const line=`[harness] turn ${turn===null?"?":Math.floor(turn)} | context ${tokens===null?"?":commaCount(tokens)}${window===null?"":` / ${commaCount(window)}`} tokens | total in ${totalIn===null?"?":commaCount(totalIn)} (cached ${cacheRead===null?"?":commaCount(cacheRead)}) out ${out===null?"?":commaCount(out)}${cost===null?"":` | $${cost.toFixed(2)}`} | ${elapsed===null?"?":elapsed.toFixed(1)} min elapsed`;
   return status?`${line} | ${status}`:line;
 }
-async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:string|null}):Promise<string> {
-  let context:any;
-  try { context=await ctx?.getContextUsage?.(); } catch { /* unavailable */ }
+async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:string|null;observation?:PulseObservation}):Promise<string> {
+  let context:PulseContext|null|undefined=opts?.observation?.context;
+  if(!opts?.observation){try { context=await ctx?.getContextUsage?.(); } catch { /* unavailable */ }}
   const status=typeof opts?.transcriptStatus==="string"?opts.transcriptStatus.replace(/\s+/g," ").trim():"";
   if(s?.meterStyle==="freehand")return freehandMeterLine(ctx,s,context,opts,status);
   const tokens=finite(context?.tokens), window=finite(context?.contextWindow);
@@ -9305,7 +9606,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
   // Per-session runtime for the Freehand transcript file and meter. Not persisted:
   // adopted edits live in the branch journal; this only tracks the last written file.
-  type FileRuntime = {appliedToolEdits?:Map<string,string>;path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingTransaction?:{owner:string;id:string}; lastMeasurement?:ContextEditMeasurement&{transactionId?:string;source?:string;at?:number}; recoveryChecked?:boolean; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number};
+  type FileRuntime = {appliedToolEdits?:Map<string,string>;path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingTransaction?:{owner:string;id:string}; lastMeasurement?:ContextEditMeasurement&{transactionId?:string;source?:string;at?:number}; recoveryChecked?:boolean; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number; reminder?:FreehandReminderState; reminderSettings?:ResolvedReminderSettings; reminderBatch?:{key:string;result:Promise<{additionalContext:string}|undefined>}; footerActionable?:boolean};
   const runtimes = new WeakMap<State, FileRuntime>();
   const rt = (s: State): FileRuntime => { let r=runtimes.get(s); if(!r){r={};runtimes.set(s,r);} return r; };
   // Same cadence for tool-result meters and the post-final-reply delivery.
@@ -9320,6 +9621,33 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const content=message.content;
     return Array.isArray(content)&&content.some((part:any)=>part?.type==="toolCall"||part?.type==="tool_use"||part?.type==="functionCall");
   };
+  const reminderState = (s: State): FreehandReminderState => { const r = rt(s); return r.reminder ??= createFreehandReminderState(Date.now()); };
+  const reminderSettingsFor = (s: State): ResolvedReminderSettings => rt(s).reminderSettings ??= resolveReminderSettings(presetPreferences(s));
+  type ReminderPlan = { effective: ResolvedReminderSettings; contextMode: ResolvedReminderSettings["contextReminders"] };
+  const adaptiveAlertKeyOf = (obs: PulseObservation): string => `${obs.alert.reason}:${obs.rec.top.map(r => r.id).join(",")}:${Math.floor(obs.rec.reclaimableChars / 8000)}`;
+  function reminderPlan(ctx: AgentContext, s: State): ReminderPlan | undefined {
+    const settings = reminderSettingsFor(s);
+    const main = isMainAgent(ctx);
+    const progressOn = settings.progressUpdates === "on" && main && uiAvailable(ctx);
+    const contextMode = settings.contextReminders !== "off" && main && !s.editsPaused ? settings.contextReminders : "off";
+    if (!progressOn && contextMode === "off") return undefined;
+    return { effective: { ...settings, progressUpdates: progressOn ? "on" : "off", contextReminders: contextMode }, contextMode };
+  }
+  async function claimReminders(ctx: AgentContext & { getContextUsage?: () => unknown }, s: State, hasActionableCleanupHint: boolean, batchKey: string, observation: PulseObservation | undefined, plan: ReminderPlan | undefined): Promise<string | undefined> {
+    if (!plan) return undefined;
+    const { effective, contextMode } = plan;
+    let adaptiveAlertKey: string | null = null;
+    if (contextMode === "adaptive") {
+      const obs = observation ?? await observePulse(ctx, s, { coldCache: !!s.coldCachePending });
+      if (obs.alert.triggered) adaptiveAlertKey = adaptiveAlertKeyOf(obs);
+    }
+    const claim = claimFreehandReminders(reminderState(s), effective, { nowMs: Date.now(), batchKey, adaptiveAlertKey, hasActionableCleanupHint });
+    if (!claim) return undefined;
+    const texts: string[] = [];
+    if (claim.progress) texts.push(freehandProgressReminderText());
+    if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL)));
+    return texts.length ? texts.join("\n") : undefined;
+  }
   function applyMode(s: State, mode: ResolvedModeSettings) {
     s.cues=mode.cues;s.meter=mode.meter;s.contextAccess=mode.contextAccess;s.transcriptScope=mode.transcriptScope;
     s.compactionMode=mode.compactionMode;s.compactionReserve=mode.compactionReserve;s.promptProjectContext=mode.promptProjectContext;s.reminders=mode.reminders;
@@ -9894,6 +10222,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     s.skillMode=selected?.skillMode??"full";s.autoTelemetry=selected?.autoTelemetry??false;
     if(s.uiPrefs.uiTelemetry)s.autoTelemetry=false;
     applyMode(s,resolveModeSettings(pref,selected));
+    rt(s).reminderSettings = resolveReminderSettings(pref);
+    resetFreehandReminderState(reminderState(s), "all", Date.now());
+    rt(s).reminderBatch = undefined;
     // Apply session-only native overrides before the profile's setActiveTools
     // triggers a base-prompt rebuild, so skill/compaction policy is in force.
     const requestedProfile=selected?.profile??(saved?.onlyModel?"off":"context");
@@ -10057,6 +10388,8 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const s=get(ctx);
     if(!s) return;
     s.active=[];s.assistantRows=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined;s.cleanupOpportunityOpen=false;
+    resetFreehandReminderState(reminderState(s), "all", Date.now());
+    rt(s).reminderBatch = undefined;
     s.lastFooter=undefined;
     s.coldCachePending=undefined;
     s.lastAlertKey=undefined;
@@ -10505,8 +10838,27 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     const s=get(ctx);
     if(!s) return;
     const r=rt(s);
-    if(event.turnIndex===0){r.meterRun=(r.meterRun??0)+1;r.meterCache=undefined;}
+    if(event.turnIndex===0){r.meterRun=(r.meterRun??0)+1;r.meterCache=undefined;resetFreehandReminderState(reminderState(s),"progress",Date.now());}
     if(typeof event.turnIndex==="number"&&Number.isFinite(event.turnIndex))r.activeTurn=event.turnIndex;
+  });
+  // Finalized assistant replies (verified upstream field: event.message),
+  // observed ahead of tool dispatch: silent tool/thinking-only replies arm
+  // progress reminders, visible text resets them, and tool-bearing replies
+  // count as completed tool rounds. Only boolean presence is consumed; the
+  // message content itself is never retained. Delivery is passive via the
+  // next tool_result additionalContext only.
+  pi.on("assistant_message", (event, ctx) => {
+    const s = get(ctx);
+    if (!s || s.profile === "off" || !isMainAgent(ctx)) return;
+    const settings = reminderSettingsFor(s);
+    if (settings.progressUpdates === "off" && settings.contextReminders === "off") return;
+    const message = event.message;
+    if (!message || message.role !== "assistant") return;
+    if (message.stopReason === "error" || message.stopReason === "aborted") return;
+    const content = message.content;
+    const visible = Array.isArray(content) && content.some(part => part.type === "text" && part.text.trim().length > 0);
+    // Paused context edits stop tool-round accrual; progress keeps counting.
+    observeFreehandAssistantMessage(reminderState(s), { visible, toolRound: !s.editsPaused && hasToolCalls(message) }, Date.now());
   });
   pi.on("turn_end", async (event,ctx) => {
     const s=get(ctx);
@@ -10561,67 +10913,107 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
   // The tool-result hook runs before the next provider request. It returns passive
   // context, not a queued message. Report the previous completed turn explicitly.
   // Equal text within a batch is deduplicated by the host. No raw output is injected.
+  // One batch = one assistant turn's tool results. The key carries every session
+  // setting that changes what a batch delivers, so a telemetry, cue, pause or
+  // pressure change inside one observed count still takes effect.
+  const toolResultBatchKey = (s: State): string => {
+    const r = rt(s);
+    return [r.meterRun ?? 0, r.activeTurn ?? "", s.observedTurns, telemetryMode(s), s.uiPrefs?.telemetryInterval ?? "", s.uiPrefs?.pressureThreshold ?? "", s.cues ?? "", s.editsPaused ? 1 : 0].join("|");
+  };
   pi.on("tool_result", async (event,ctx) => {
     const s=get(ctx);
-    if(!s)return;
-    // A later tool result proves the request that carried the transaction was
-    // accepted. Settle before this event's own adoption can stage a new one.
-    if(s.profile!=="off")await settleTransaction(s,ctx);
-    if(s.profile==="off"||event.toolName===TOOL||event.parentToolCallId)return;
-    // telemetry=meter: one neutral line per interval, delivered as passive
-    // context and memoized so every tool_result of a turn returns the same
-    // string; the host deduplicates identical values to one developer message.
-    if (s.meter) {
-      const r=rt(s);
-      const turn=typeof r.activeTurn==="number"&&Number.isFinite(r.activeTurn)?r.activeTurn:s.observedTurns;
-      if(r.meterCache&&r.meterCache.turn===turn)return r.meterCache.text?{additionalContext:r.meterCache.text}:undefined;
-      if(!meterDue(s,r,turn)){r.meterCache={turn,text:null};return;}
-      // Adopt transcript edits made earlier in this turn before reporting status.
-      await adoptPending(s,ctx);
-      // Shown turn is cumulative and 1-based like FreeHand; host turnIndex restarts every run.
-      const text=await meterLine(ctx,s,{turn:s.observedTurns+1,transcriptStatus:r.status});
-      r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;r.lastMeterObservedTurn=s.observedTurns+1;r.lastMeterRun=r.meterRun;s.telemetryPrepared++;
-      return {additionalContext:text};
-    }
-    try {
-      const count=s.observedTurns;
-      if (s.autoTelemetry) {
-        // At most once per eight observed completed turns, plus the initial batch.
-        // Same-batch identical text lets native delivery deduplicate. No claim that
-        // the host discards old footers; cadence bounds new overhead.
-        if(s.lastFooter && s.lastFooter.turnCount!==count && count-s.lastFooter.turnCount<(s.uiPrefs?.telemetryInterval??8))return;
-        if (!s.lastFooter || s.lastFooter.turnCount!==count) {
-          // Store a promise-free snapshot; if parallel hooks race, the first completed
-          // snapshot wins and every hook returns the identical text for that batch.
-          const coldCache=!!s.coldCachePending;
-          const coldOpportunity=coldCache&&shouldAlertPulse(s,await contextPressure(ctx),reclaimableSummary(s),true).triggered;
-          const text=s.cues==="off"?await meterLine(ctx,s,{turn:count}):await footer(ctx,s,{coldCache});
-          if (!s.lastFooter || s.lastFooter.turnCount!==count) {
-            s.lastFooter={turnCount:count,text};
-            s.telemetryPrepared++;
-            if(coldOpportunity)observeCleanupOpportunity(s,true);
-            if(coldCache)s.coldCachePending=false;
+    if(!s||s.profile==="off")return;
+    if(event.toolName===TOOL||event.parentToolCallId){await settleTransaction(s,ctx);return;}
+    // Claimed synchronously, before any await: concurrent sibling results of one
+    // batch share the same in-flight delivery, including an undefined outcome.
+    const batch=rt(s);
+    const batchKey=toolResultBatchKey(s);
+    if(batch.reminderBatch?.key===batchKey)return await batch.reminderBatch.result;
+    const delivery=(async (): Promise<{additionalContext:string}|undefined> => {
+      // A later tool result proves the request that carried the transaction was
+      // accepted. Settle before this batch's own adoption can stage a new one.
+      await settleTransaction(s,ctx);
+      let existingText: string | undefined;
+      let cleanupHint = false;
+      let observation: PulseObservation | undefined;
+      const getObservation = async () => observation ??= await observePulse(ctx, s, { coldCache: !!s.coldCachePending });
+      let plan: ReminderPlan | undefined;
+      let planComputed = false;
+      const getPlan = () => { if (!planComputed) { plan = reminderPlan(ctx, s); planComputed = true; } return plan; };
+      if (s.meter) {
+        const r=rt(s);
+        const turn=typeof r.activeTurn==="number"&&Number.isFinite(r.activeTurn)?r.activeTurn:s.observedTurns;
+        if(!(r.meterCache&&r.meterCache.turn===turn)){
+          if(!meterDue(s,r,turn)){r.meterCache={turn,text:null};}
+          else {
+            await adoptPending(s,ctx);
+            const meterObservation = getPlan()?.contextMode === "adaptive" ? await getObservation() : undefined;
+            const text=await meterLine(ctx,s,{turn:s.observedTurns+1,transcriptStatus:r.status,observation:meterObservation});
+            r.status=null;r.meterCache={turn,text};r.lastMeterTurnIndex=turn;r.lastMeterObservedTurn=s.observedTurns+1;r.lastMeterRun=r.meterRun;s.telemetryPrepared++;
           }
         }
-        return {additionalContext:s.lastFooter.text};
+        existingText = r.meterCache?.text ?? undefined;
+      } else {
+        try {
+          const count=s.observedTurns;
+          if (s.autoTelemetry) {
+            const skipped = s.lastFooter && s.lastFooter.turnCount!==count && count-s.lastFooter.turnCount<(s.uiPrefs?.telemetryInterval??8);
+            if (!skipped) {
+              if (!s.lastFooter || s.lastFooter.turnCount!==count) {
+                const coldCache=!!s.coldCachePending;
+                const meterOnly=s.cues==="off"&&!coldCache&&getPlan()?.contextMode!=="adaptive";
+                const obs=meterOnly?undefined:await getObservation();
+                const coldOpportunity=coldCache&&!!obs?.alert.triggered;
+                const text=s.cues==="off"?await meterLine(ctx,s,{turn:count,observation:obs}):await footer(ctx,s,{observation:obs??await getObservation()});
+                if (!s.lastFooter || s.lastFooter.turnCount!==count) {
+                  s.lastFooter={turnCount:count,text};
+                  rt(s).footerActionable=obs?.actionable??false;
+                  s.telemetryPrepared++;
+                  if(coldOpportunity)observeCleanupOpportunity(s,true);
+                  if(coldCache)s.coldCachePending=false;
+                }
+              }
+              existingText = s.lastFooter.text;
+              cleanupHint = rt(s).footerActionable===true;
+            }
+          } else if (s.uiPrefs?.adaptiveTelemetry) {
+            if (s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey) {
+              existingText = s.lastFooter.text;
+              cleanupHint = rt(s).footerActionable===true;
+            } else {
+              const obs=await getObservation();
+              const {rec,alert}=obs;
+              if(!alert.triggered){s.lastAlertKey=undefined;}
+              else {
+                const alertKey=adaptiveAlertKeyOf(obs);
+                if(s.lastAlertKey!==alertKey){
+                  const text=await footer(ctx,s,{observation:obs});
+                  if (!(s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey)) {
+                    s.lastFooter={turnCount:count,text};
+                    rt(s).footerActionable=obs.actionable;
+                    s.lastAlertKey=alertKey;
+                    s.telemetryPrepared++;
+                    if(alert.reason==="cold-cache")observeCleanupOpportunity(s,true);
+                    s.coldCachePending=false;
+                  }
+                  existingText = s.lastFooter.text;
+                  cleanupHint = rt(s).footerActionable===true;
+                }
+              }
+            }
+          }
+        } catch { existingText = undefined; cleanupHint = false; }
       }
-      if (!s.uiPrefs?.adaptiveTelemetry) return;
-      if (s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey) return {additionalContext:s.lastFooter.text};
-      const rec=reclaimableSummary(s);
-      const pressure=await contextPressure(ctx);
-      const alert=shouldAlertPulse(s,pressure,rec,!!s.coldCachePending);
-      if(!alert.triggered){s.lastAlertKey=undefined;return;}
-      const alertKey=`${alert.reason}:${rec.top.map(r=>r.id).join(",")}:${Math.floor(rec.reclaimableChars/8000)}`;
-      if(s.lastAlertKey===alertKey)return;
-      const text=await footer(ctx,s,{coldCache:alert.reason==="cold-cache"});
-      if (s.lastFooter && s.lastFooter.turnCount===count && s.lastAlertKey) return {additionalContext:s.lastFooter.text};
-      s.lastFooter={turnCount:count,text};
-      s.lastAlertKey=alertKey;
-      s.telemetryPrepared++;
-      if(alert.reason==="cold-cache")observeCleanupOpportunity(s,true);
-      s.coldCachePending=false;
-      return {additionalContext:s.lastFooter.text};
-    } catch { return; }
+      const reminderText = await claimReminders(ctx, s, cleanupHint, batchKey, observation, getPlan());
+      const combined = existingText && reminderText ? `${existingText}\n${reminderText}` : existingText ?? reminderText;
+      return combined ? { additionalContext: combined } : undefined;
+    })();
+    batch.reminderBatch={key:batchKey,result:delivery};
+    const outcome = await delivery;
+    // An undefined outcome is shared only while in flight; it must not answer a
+    // later call in the same batch key after pressure or the clock changed.
+    if (outcome === undefined && batch.reminderBatch?.result === delivery) batch.reminderBatch = undefined;
+    return outcome;
   });
   pi.on("context", (event,ctx) => {
     const s=get(ctx);
@@ -10734,6 +11126,9 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     if (!s) return;
     refreshMeasurement(s,ctx);
     await refreshOmpNotes(s,ctx);
+    const modelAtStart = modelKey(ctx);
+    if (previousModel && modelAtStart && previousModel !== modelAtStart) resetFreehandReminderState(reminderState(s), "all", Date.now());
+    resetFreehandReminderState(reminderState(s), "progress", Date.now());
     const currentModel = modelKey(ctx);
     if (previousModel && currentModel && previousModel !== currentModel) s.coldCachePending = true;
     // A native prompt preparation may retry after setActiveTools changes the base.
@@ -11261,7 +11656,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
     if(cmd==="settings reload")return reloadPluginSettings(ctx,undefined);
     const prefs=await sessionPreferences(ctx);
     const target=stock.target;
-    if(cmd==="doctor"||cmd==="settings status")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:"stock",presetSource:target.source,presetRule:target.rule??null,agents:agentScopeLabel(effectiveAgentScope(prefs)),models:modelRulesLabel(effectiveModelRules(prefs)),routingWarnings:await diagnoseRules(ctx,prefs),nativeSettings:stock.snapshot??null},null,2),"info");
+    if(cmd==="doctor"||cmd==="settings status")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:"stock",presetSource:target.source,presetRule:target.rule??null,reminderSettings:resolveReminderSettings({...prefs,preset:"stock"}),agents:agentScopeLabel(effectiveAgentScope(prefs)),models:modelRulesLabel(effectiveModelRules(prefs)),routingWarnings:await diagnoseRules(ctx,prefs),nativeSettings:stock.snapshot??null},null,2),"info");
     return notifyUI(ctx,`Freehand: stock OMP for this ${ctx?.agent?.kind==="sub"?`${ctx.agent.name??"sub"} agent`:"session"} (model ${modelKey(ctx)??"unknown"}; agents=${agentScopeLabel(effectiveAgentScope(prefs))}; models=${modelRulesLabel(effectiveModelRules(prefs))}). Preset source: ${target.source}${target.rule?` (${target.rule})`:""}. Use /freehand guide to try a preset or /freehand explain to see why.`,"info");
   }
   async function handleCommand(args:string,ctx:any):Promise<unknown> {
@@ -11285,7 +11680,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
       }
       if (cmd === "status") return notifyUI(ctx,`Freehand ${VERSION}: ${s.profile}; preset=${s.preset??"inherit"}; agents=${agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences))}; models=${modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource??"global"}${s.presetRule?` (${s.presetRule})`:""}; prompt=${s.promptMode}; promptRouting=${promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${telemetryMode(s)}; effort=${effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
       if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
-      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,routingWarnings:await diagnoseRules(ctx,{...s.nativeSettings?.preferences,agents:agentScopeText(s.nativeSettings?.preferences),models:liveModelRules??s.nativeSettings?.preferences.models??""}),agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
+      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,reminderSettings:reminderSettingsFor(s),routingWarnings:await diagnoseRules(ctx,{...s.nativeSettings?.preferences,agents:agentScopeText(s.nativeSettings?.preferences),models:liveModelRules??s.nativeSettings?.preferences.models??""}),agents:agentScopeLabel(effectiveAgentScope(s.nativeSettings?.preferences)),models:modelRulesLabel(effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
       if(cmd==="perf") {
         const totalCalls=Object.values(s.perf?.actions??{}).reduce((a,b)=>a+b,0);
         return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,cleanupOpportunityOpen:!!s.cleanupOpportunityOpen,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
@@ -11346,6 +11741,7 @@ function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettin
         if(s.transcriptBusy)return notifyUI(ctx,"A context edit operation is in progress; try again when idle.","warning");
         try {discardTranscript(s);} catch {return notifyUI(ctx,"Temporary transcript cleanup failed; discard it before switching overlay mode.","warning");}
         s.editsPaused=cmd.endsWith("pause");
+        if(s.editsPaused)resetFreehandReminderState(reminderState(s),"context",Date.now());
         if(s.editsPaused){s.editedIds=undefined;s.cleanupOpportunityOpen=false;}
         return notifyUI(ctx,`Freehand context overlay ${s.editsPaused?"paused; original active messages will be used on subsequent requests":"resumed; saved edits apply on subsequent requests"}. No provider retry or history change triggered.`,"info");
       }
