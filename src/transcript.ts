@@ -17,7 +17,6 @@ const MAX_TRANSCRIPT_FILE_BYTES = 32 * 1024 * 1024;
 // existing BATCH_ENTRY journal so every saved change stays independently
 // reversible and compatible with existing overlays.
 export const TRANSCRIPT_ENTRY = "omp-freehand-transcript";
-export const TRANSCRIPT_ENTRY_TYPE = TRANSCRIPT_ENTRY;
 export const TRANSCRIPT_VERSION = 1;
 export type TranscriptScope = "safe" | "full";
 export type TranscriptRole = "user" | "assistant" | "toolResult" | "note";

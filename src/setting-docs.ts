@@ -301,12 +301,6 @@ export const SETTING_DOCS = {
 } as const satisfies Record<string,SettingDoc>;
 
 export type DocumentedSetting = keyof typeof SETTING_DOCS;
-// Help plus every choice's detail, as one plain-text paragraph.
-export function settingHelp(key:DocumentedSetting):string {
-  const doc:SettingDoc=SETTING_DOCS[key];
-  if(!doc.choices)return doc.help;
-  return `${doc.help} ${Object.values(doc.choices).map(choice=>`${choice.name}: ${choice.detail}`).join(" ")}`;
-}
 // The manifest description: help plus every value and what it changes.
 export function schemaDescription(key:DocumentedSetting):string {
   const doc:SettingDoc=SETTING_DOCS[key];
