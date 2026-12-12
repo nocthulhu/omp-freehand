@@ -168,8 +168,7 @@ export function createFreehandCommand(R: CommandDeps) {
   const UNHANDLED = Symbol("freehand-command-unhandled");
   type CmdCtx = { s: State; ctx: HookCtx; cmd: string; rawArgs: string; activeTarget: PresetTarget; profileLocation: { path: string | null; source: string } };
   const handleMenuStatus = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if(cmd==="menu")return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
-    void rawArgs;
+    const { s, ctx, cmd, activeTarget, profileLocation } = cc;      if(cmd==="menu")return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
       if(!cmd){
         if(uiAvailable(ctx)&&typeof ctx.ui.custom==="function"){
           await ctx.waitForIdle?.();
@@ -187,8 +186,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleConfigurationFamily = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if(isConfigurationCommand(cmd,ctx))return handleConfiguration(cmd,ctx,activeTarget,s.nativeSettings?.preferences??{},s);
-    void rawArgs;
+    const { s, ctx, cmd, activeTarget, profileLocation } = cc;      if(isConfigurationCommand(cmd,ctx))return handleConfiguration(cmd,ctx,activeTarget,s.nativeSettings?.preferences??{},s);
       if(cmd==="settings"||cmd==="settings status"){
         return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,agents:R.agentScopeLabel(R.effectiveAgentScope(s.nativeSettings?.preferences)),models:R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences)),prompt:s.promptMode,tools:s.profile,telemetry:R.telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"In the terminal, /freehand opens the settings workspace; /freehand menu opens the quick actions; /freehand explain shows the active settings; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control."},null,2),"info");
       }
@@ -210,8 +208,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleExploreFamily = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if(cmd==="statusbar on"||cmd==="statusbar off"){s.uiPrefs={...s.uiPrefs??effectiveUi({}),statusIndicator:cmd.endsWith("on")};return notifyUI(ctx,`Freehand status indicator ${cmd.endsWith("on")?"on":"off"} (session only).`,"info");}
-    void rawArgs; void activeTarget; void profileLocation;
+    const { s, ctx, cmd } = cc;      if(cmd==="statusbar on"||cmd==="statusbar off"){s.uiPrefs={...s.uiPrefs??effectiveUi({}),statusIndicator:cmd.endsWith("on")};return notifyUI(ctx,`Freehand status indicator ${cmd.endsWith("on")?"on":"off"} (session only).`,"info");}
       if(cmd.startsWith("telemetry interval ")){const n=Number(cmd.slice("telemetry interval ".length));if(!Number.isInteger(n)||n<1||n>128)return notifyUI(ctx,"Choose an integer 1–128.","warning");s.uiPrefs={...s.uiPrefs??effectiveUi({}),telemetryInterval:n};s.lastFooter=undefined;s.lastUiPulse=undefined;return notifyUI(ctx,`Telemetry interval ${n} observed turns (session only).`,"info");}
       if(cmd==="explore"){
         if(!uiAvailable(ctx)||typeof ctx.ui.select!=="function")return notifyUI(ctx,"Interactive UI unavailable. Use freehand_context history/groups/recall or native history://.","info");
@@ -246,8 +243,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleEditsAssistant = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if(cmd==="edits"||cmd==="edits status") return notifyUI(ctx,JSON.stringify({mode:s.editsPaused?"paused":"active",saved:readEdits(ctx.sessionManager.getBranch()).size,note:"Pause bypasses only Freehand context edits in this loaded session. No journal deletion, retry, or compaction. Restart resumes the overlay."},null,2),"info");
-    void rawArgs; void activeTarget; void profileLocation;
+    const { s, ctx, cmd } = cc;      if(cmd==="edits"||cmd==="edits status") return notifyUI(ctx,JSON.stringify({mode:s.editsPaused?"paused":"active",saved:readEdits(ctx.sessionManager.getBranch()).size,note:"Pause bypasses only Freehand context edits in this loaded session. No journal deletion, retry, or compaction. Restart resumes the overlay."},null,2),"info");
       if(cmd==="edits pause"||cmd==="edits resume") {
         if(s.transcriptBusy)return notifyUI(ctx,"A context edit operation is in progress; try again when idle.","warning");
         try {discardTranscript(s);} catch {return notifyUI(ctx,"Temporary transcript cleanup failed; discard it before switching overlay mode.","warning");}
@@ -267,8 +263,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleInterventionsCompaction = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if(cmd==="interventions"||cmd==="interventions status") {
-    void rawArgs; void activeTarget; void profileLocation;
+    const { s, ctx, cmd } = cc;      if(cmd==="interventions"||cmd==="interventions status") {
         let settings:Record<string,unknown>|null=null;
         let registryStatus="unavailable";
         try {
@@ -297,8 +292,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleProfileFamily = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if(cmd==="discovery"||cmd==="discovery status")return notifyUI(ctx,JSON.stringify({requestedLoadMode:R.registeredLoadMode,selected:pi.getActiveTools().includes(TOOL),nativeMode:"not-inspected",note:"Startup setting or OMP_FREEHAND_DISCOVERABLE=1/0. Native OMP determines presentation and approval; selection does not prove direct schema exposure. Restart required."},null,2),"info");
-    void rawArgs; void activeTarget; void profileLocation;
+    const { s, ctx, cmd, profileLocation } = cc;      if(cmd==="discovery"||cmd==="discovery status")return notifyUI(ctx,JSON.stringify({requestedLoadMode:R.registeredLoadMode,selected:pi.getActiveTools().includes(TOOL),nativeMode:"not-inspected",note:"Startup setting or OMP_FREEHAND_DISCOVERABLE=1/0. Native OMP determines presentation and approval; selection does not prove direct schema exposure. Restart required."},null,2),"info");
       if(cmd==="pulse")return notifyUI(ctx,await footer(ctx,s),"info");
       if(cmd==="resources") return notifyUI(ctx,JSON.stringify(resourceLedger(ctx),null,2),"info");
       if(cmd==="resources tree") return notifyUI(ctx,JSON.stringify(treeResources(ctx),null,2),"info");
@@ -341,8 +335,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleDynamicTools = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if(cmd==="dynamic"||cmd==="dynamic status")return notifyUI(ctx,JSON.stringify(R.dynamicStatus(s,ctx),null,2),"info");
-    void activeTarget; void profileLocation;
+    const { s, ctx, cmd, rawArgs } = cc;      if(cmd==="dynamic"||cmd==="dynamic status")return notifyUI(ctx,JSON.stringify(R.dynamicStatus(s,ctx),null,2),"info");
       if(cmd==="dynamic off") {
         try {await R.revokeDynamic(s);return notifyUI(ctx,"Dynamic tool grant revoked; session additions removed from native selection.","info");}
         catch(e){return notifyUI(ctx,`Dynamic revoke incomplete: ${String(e)}`,"warning");}
@@ -382,8 +375,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleMemoryEffort = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if (cmd === "memory") return notifyUI(ctx,JSON.stringify(R.memoryStatus(s),null,2),"info");
-    void rawArgs; void activeTarget; void profileLocation;
+    const { s, ctx, cmd } = cc;      if (cmd === "memory") return notifyUI(ctx,JSON.stringify(R.memoryStatus(s),null,2),"info");
       if (cmd === "memory native" || cmd === "memory lean") {
         const previous=s.memoryMode;
         s.memoryMode=cmd.endsWith("native")?"native":"lean";
@@ -407,8 +399,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleTelemetryCuesAccess = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if (cmd === "telemetry meter") {
-    void rawArgs; void activeTarget; void profileLocation;
+    const { s, ctx, cmd } = cc;      if (cmd === "telemetry meter") {
         s.meter=true;s.autoTelemetry=false;
         s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:false,adaptiveTelemetry:false,...(typeof s.nativeSettings?.preferences?.telemetryInterval!=="number"?{telemetryInterval:1}:{})};
         rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;s.lastFooter=undefined;s.lastAlertKey=undefined;resetUI(ctx,s,isMainAgent(ctx));
@@ -441,8 +432,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleTranscriptSkills = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if (cmd === "transcript edit") return R.transcriptEditCommand(s,ctx);
-    void activeTarget; void profileLocation;
+    const { s, ctx, cmd, rawArgs } = cc;      if (cmd === "transcript edit") return R.transcriptEditCommand(s,ctx);
       if (cmd === "transcript range" || cmd.startsWith("transcript range ")) return R.transcriptRangeCommand(s,ctx,rawArgs.slice("transcript range".length).trim());
       if (cmd === "transcript rollback") return R.transcriptRollbackCommand(s,ctx);
 
@@ -465,8 +455,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleModeSetters = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if (cmd === "reminders" || cmd === "reminders status") return notifyUI(ctx,`Freehand reminders: ${s.reminders??"native"}. native leaves OMP todo reminders and mid-run nudges on; off disables both for this session via native overrides.`,"info");
-    void rawArgs; void activeTarget; void profileLocation;
+    const { s, ctx, cmd } = cc;      if (cmd === "reminders" || cmd === "reminders status") return notifyUI(ctx,`Freehand reminders: ${s.reminders??"native"}. native leaves OMP todo reminders and mid-run nudges on; off disables both for this session via native overrides.`,"info");
       if (cmd === "reminders native" || cmd === "reminders off") {
         s.reminders=cmd.endsWith("off")?"off":"native";
         await R.syncNative(s,ctx);
@@ -509,8 +498,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handlePromptReset = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, rawArgs, activeTarget, profileLocation } = cc;      if (cmd === "prompt") return notifyUI(ctx,JSON.stringify(rt(s).descriptive??s.promptReport??{mode:s.skillMode,promptMode:s.promptMode,status:"not-prepared-yet"},null,2),"info");
-    void rawArgs; void activeTarget; void profileLocation;
+    const { s, ctx, cmd } = cc;      if (cmd === "prompt") return notifyUI(ctx,JSON.stringify(rt(s).descriptive??s.promptReport??{mode:s.skillMode,promptMode:s.promptMode,status:"not-prepared-yet"},null,2),"info");
       if (cmd === "prompt context on" || cmd === "prompt context off") {
         s.promptProjectContext=cmd.endsWith("on");
         return notifyUI(ctx,`Descriptive prompt project/user context: ${s.promptProjectContext?"kept":"omitted"}. Applies at next user prompt.`,"info");
