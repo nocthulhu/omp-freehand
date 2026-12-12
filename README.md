@@ -190,7 +190,7 @@ Defaults below are the schema defaults; most settings also accept `inherit`, whi
 Not needed at runtime:
 
 - `node scripts/freehand.mjs status|disable|enable|preset <name>`: recovery and saved-default changes (above).
-- `npm test`: test suite (Node 22+). `npm run bench:local`: synthetic local CPU numbers only; no token savings claimed.
+- `npm run bench:local`: synthetic local CPU numbers only; no token savings claimed.
 - `npm run bench:omp -- …` (`scripts/benchmark-omp.mjs`): external comparison runner. It prints a plan and spawns nothing by default; only an explicit `--execute` with `--model` makes model calls, in disposable profiles, with before/after hashes of your user config files, which it never writes.
 - `npm run check:result -- -- <command> [args...]` (`scripts/check-omp-result.mjs`): the completion-check validator as a standalone CLI; one JSON receipt, exit 0 pass / 1 fail / 124 timeout / 126 unsupported / 127 not found / 2 usage. The command runs directly, with no shell.
 - `node scripts/build-standalone.mjs`: build `dist/omp-freehand.ts` (generated, not committed), a single-file bundle generated from the same modules, for use as a standalone extension instead of a linked plugin (disable the plugin and remove other copies first; never load both). The bundle disables native plugin settings by default; the control center, cache, status and legacy profiles still work.
@@ -200,3 +200,22 @@ A legacy profile JSON in the active agent directory is still read when no native
 OMP owns model calls, permissions, compaction execution, subagents and rendering. Freehand builds on those native surfaces (prompt projection, reversible context overlays, the transcript file, reporting, optional reminders); it has no subagent budget, model router or UI engine of its own.
 
 For live checks against a real OMP install, see [docs/LIVE_TEST.md](docs/LIVE_TEST.md). Draft requests for upstream OMP contracts Freehand would use are in [docs/UPSTREAM.md](docs/UPSTREAM.md).
+
+## Development
+
+The plugin has no runtime dependencies. `npm install` only fetches the development tools (TypeScript and Prettier).
+
+- `npm test`: the test suite (Node 22+, no install needed).
+- `npm run typecheck`: strict `tsc` over `src/`. Host modules are declared in `types/omp-host.d.ts`.
+- `npm run format` / `npm run format:check`: Prettier.
+
+Sources use only erasable TypeScript syntax (no enums, namespaces or parameter properties) because OMP strips types instead of compiling them.
+
+Layout:
+
+- `src/index.ts`: plugin entry; wires host services into `src/core.ts`, which builds the runtime.
+- `src/runtime/`: session lifecycle, hooks, the `freehand_context` tool and the `/freehand` command. Each module exports a `createX(deps)` function; `runtime/context.ts` defines the shared runtime type.
+- `src/settings/`: preset tables, setting resolution, model and role routing, custom presets, native settings IO, and the settings workspace and config editor. `src/settings.ts` is its public entry.
+- `src/transcript/`: the editable transcript file: building, parsing, adopting edits and range replacement. `src/transcript.ts` is its public entry.
+- Other `src/*.ts` files are single-purpose modules: prompt rewriting (`prompt.ts`), context replay (`context.ts`), cache economics (`context-economics.ts`), reminders, telemetry and meter (`resources.ts`), UI dialogs (`ui.ts`), the host adapter (`native.ts`).
+- `tests/`: `node:test` files; `tests/helpers/freehand-host.mjs` is a fake host for end-to-end plugin tests. `tests/fixtures/` must stay byte-exact.
