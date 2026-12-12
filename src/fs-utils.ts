@@ -32,6 +32,10 @@ export function atomicWriteFileSync(path: string, content: string | Buffer, opts
     writeFileSync(temp, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
     renameSync(temp, path);
   } finally {
-    try { unlinkSync(temp); } catch (e) { if ((e as { code?: string } | null)?.code !== "ENOENT") throw e; }
+    try {
+      unlinkSync(temp);
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code !== "ENOENT") throw e;
+    }
   }
 }

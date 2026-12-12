@@ -6,22 +6,22 @@
 // then reads OMP's RPC slash-command catalog: real OMP startup and extension activation with no
 // provider account, no credential and no model call.
 // Tests inject `runProcess` / `runRpcProbe`: they never start OMP, use the network or read the real ~/.omp.
-import { spawn } from 'node:child_process';
-import fs from 'node:fs/promises';
-import { closeSync, createReadStream, openSync, realpathSync, writeSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { performance } from 'node:perf_hooks';
-import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
-import { sha256Hex } from './lib.mjs';
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import { closeSync, createReadStream, openSync, realpathSync, writeSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { performance } from "node:perf_hooks";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+import { sha256Hex } from "./lib.mjs";
 
-export const SCHEMA = 'omp-freehand-benchmark/v1';
+export const SCHEMA = "omp-freehand-benchmark/v1";
 
-export const PROBE_PROVIDER = 'smoke';
-export const PROBE_MODEL_ID = 'offline-check';
+export const PROBE_PROVIDER = "smoke";
+export const PROBE_MODEL_ID = "offline-check";
 export const PROBE_MODEL = `${PROBE_PROVIDER}/${PROBE_MODEL_ID}`;
-export const PROBE_BASE_URL = 'http://127.0.0.1:1/v1';
+export const PROBE_BASE_URL = "http://127.0.0.1:1/v1";
 export const PROBE_MODELS_YML = `providers:
   ${PROBE_PROVIDER}:
     baseUrl: ${PROBE_BASE_URL}
@@ -31,18 +31,24 @@ export const PROBE_MODELS_YML = `providers:
       - id: ${PROBE_MODEL_ID}
         name: ${PROBE_MODEL_ID}
 `;
-export const VARIANTS = Object.freeze(['stock', 'freehand']);
-export const FIXTURE_IDS = Object.freeze(['short', 'long']);
-export const EFFORTS = Object.freeze(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto']);
-export const CEILINGS = Object.freeze({ maxTimeSec: 1800, maxCostUsdPerRun: 2, maxRuns: 24, maxTotalCostUsd: 25, maxRepeats: 8 });
+export const VARIANTS = Object.freeze(["stock", "freehand"]);
+export const FIXTURE_IDS = Object.freeze(["short", "long"]);
+export const EFFORTS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
+export const CEILINGS = Object.freeze({
+  maxTimeSec: 1800,
+  maxCostUsdPerRun: 2,
+  maxRuns: 24,
+  maxTotalCostUsd: 25,
+  maxRepeats: 8,
+});
 export const DEFAULT_REPEATS = 3;
-const PLUGIN = 'omp-freehand';
-const FREEHAND_COMMAND = 'freehand';
-const PROFILE = 'omp-bench';
-const NO_MCP_SERVER = 'bench-none';
-const RUN_TOKEN = '{{RUN}}/';
-const ROOT_PREFIX = 'omp-freehand-bench-';
-const FORBIDDEN_PRESETS = Object.freeze(['inherit', 'stock', 'off']);
+const PLUGIN = "omp-freehand";
+const FREEHAND_COMMAND = "freehand";
+const PROFILE = "omp-bench";
+const NO_MCP_SERVER = "bench-none";
+const RUN_TOKEN = "{{RUN}}/";
+const ROOT_PREFIX = "omp-freehand-bench-";
+const FORBIDDEN_PRESETS = Object.freeze(["inherit", "stock", "off"]);
 const HARD_KILL_MARGIN_SEC = 60;
 const KILL_GRACE_MS = 30000;
 const SETUP_TIMEOUT_MS = 120000;
@@ -52,135 +58,223 @@ const PROBE_MAX_TIME_SEC = 30;
 const HELPERS_PER_MODULE = 60;
 const STDERR_TAIL_CHARS = 1200;
 const TAIL_READ_BYTES = 65536;
-const OVERLAY_YAML = 'memory:\n  backend: off\n';
-const USER_CONFIG_FILES = Object.freeze(['agent/config.yml', 'plugins/omp-plugins.lock.json']);
+const OVERLAY_YAML = "memory:\n  backend: off\n";
+const USER_CONFIG_FILES = Object.freeze(["agent/config.yml", "plugins/omp-plugins.lock.json"]);
 const BASE_ENV_NAMES = Object.freeze([
-  'PATH', 'PATHEXT', 'SystemRoot', 'windir', 'ComSpec', 'SystemDrive',
-  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'LANG', 'LC_ALL', 'LC_CTYPE',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE',
+  "PATH",
+  "PATHEXT",
+  "SystemRoot",
+  "windir",
+  "ComSpec",
+  "SystemDrive",
+  "NUMBER_OF_PROCESSORS",
+  "PROCESSOR_ARCHITECTURE",
+  "OS",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
 ]);
-const PASS_ENV_FORBIDDEN = /^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|NODE_OPTIONS|OMP_SKIP_SETUP|OMP_PROFILE|PI_PROFILE|PI_CODING_AGENT_DIR|OMP_BASH_SESSION|TERM_PROGRAM|XDG_[A-Z_]+|TERN_[A-Z_]+|PI_SESSION_[A-Z_]+|PI_TOUCH_[A-Z_]+)$/i;
-const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PASS_ENV_FORBIDDEN =
+  /^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|NODE_OPTIONS|OMP_SKIP_SETUP|OMP_PROFILE|PI_PROFILE|PI_CODING_AGENT_DIR|OMP_BASH_SESSION|TERM_PROGRAM|XDG_[A-Z_]+|TERN_[A-Z_]+|PI_SESSION_[A-Z_]+|PI_TOUCH_[A-Z_]+)$/i;
+const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const KNOWN_EVENT_TYPES = new Set([
-  'session', 'agent_start', 'agent_end', 'turn_start', 'turn_end', 'message_start', 'message_update',
-  'message_end', 'tool_execution_start', 'tool_execution_update', 'tool_execution_end',
-  'tool_stream_update', 'auto_compaction_start', 'auto_compaction_end', 'prompt_result', 'session_settled',
+  "session",
+  "agent_start",
+  "agent_end",
+  "turn_start",
+  "turn_end",
+  "message_start",
+  "message_update",
+  "message_end",
+  "tool_execution_start",
+  "tool_execution_update",
+  "tool_execution_end",
+  "tool_stream_update",
+  "auto_compaction_start",
+  "auto_compaction_end",
+  "prompt_result",
+  "session_settled",
 ]);
 const KNOWN_USAGE_FIELDS = new Set([
-  'input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens', 'contextTokens', 'premiumRequests',
-  'reasoningTokens', 'cost', 'tokensMissing', 'aiuMissing', 'credits', 'cttl', 'server', 'aiu', 'orchestration',
+  "input",
+  "output",
+  "cacheRead",
+  "cacheWrite",
+  "totalTokens",
+  "contextTokens",
+  "premiumRequests",
+  "reasoningTokens",
+  "cost",
+  "tokensMissing",
+  "aiuMissing",
+  "credits",
+  "cttl",
+  "server",
+  "aiu",
+  "orchestration",
 ]);
-const KNOWN_COST_FIELDS = new Set(['input', 'output', 'cacheRead', 'cacheWrite', 'total']);
+const KNOWN_COST_FIELDS = new Set(["input", "output", "cacheRead", "cacheWrite", "total"]);
 const BOOLEAN_FLAGS = new Map([
-  ['--help', 'help'], ['-h', 'help'], ['--execute', 'execute'], ['--probe', 'probe'],
-  ['--keep-runs', 'keepRuns'], ['--fail-fast', 'failFast'],
+  ["--help", "help"],
+  ["-h", "help"],
+  ["--execute", "execute"],
+  ["--probe", "probe"],
+  ["--keep-runs", "keepRuns"],
+  ["--fail-fast", "failFast"],
 ]);
 const VALUE_FLAGS = new Map([
-  ['--model', 'model'], ['--effort', 'effort'], ['--max-time', 'maxTime'], ['--max-cost', 'maxCost'],
-  ['--repeats', 'repeats'], ['--fixtures', 'fixtures'], ['--freehand-preset', 'freehandPreset'],
-  ['--freehand-repo', 'freehandRepo'], ['--omp', 'ompCommand'], ['--models-config', 'modelsConfig'],
-  ['--run-root', 'runRoot'], ['--out', 'out'],
+  ["--model", "model"],
+  ["--effort", "effort"],
+  ["--max-time", "maxTime"],
+  ["--max-cost", "maxCost"],
+  ["--repeats", "repeats"],
+  ["--fixtures", "fixtures"],
+  ["--freehand-preset", "freehandPreset"],
+  ["--freehand-repo", "freehandRepo"],
+  ["--omp", "ompCommand"],
+  ["--models-config", "modelsConfig"],
+  ["--run-root", "runRoot"],
+  ["--out", "out"],
 ]);
 const CAVEATS = Object.freeze([
-  'Usage and cost come only from OMP JSON events. A value OMP did not report is null (unknown), never zero.',
-  'A run with partial usage is incomplete, and its per-field totals are null in aggregates.',
-  'Small n, one model and one effort: indicative only, not a superiority claim.',
-  'Fixture preflight and --probe make no model call. Only --execute with an explicit model calls a model.',
+  "Usage and cost come only from OMP JSON events. A value OMP did not report is null (unknown), never zero.",
+  "A run with partial usage is incomplete, and its per-field totals are null in aggregates.",
+  "Small n, one model and one effort: indicative only, not a superiority claim.",
+  "Fixture preflight and --probe make no model call. Only --execute with an explicit model calls a model.",
 ]);
 
 export class UsageError extends Error {
   constructor(message) {
     super(message);
-    this.name = 'UsageError';
+    this.name = "UsageError";
   }
 }
 
-const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
-const samePath = (a, b, platform = process.platform) => (platform === 'win32' || platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b);
+const isFiniteNumber = (value) => typeof value === "number" && Number.isFinite(value);
+const samePath = (a, b, platform = process.platform) =>
+  platform === "win32" || platform === "darwin" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 export function isSameOrInside(child, parent) {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 const SECRET_PATTERNS = [
-  [/\bsk-[A-Za-z0-9_-]{12,}/g, '[redacted-key]'],
-  [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '[redacted-key]'],
-  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, '[redacted-key]'],
-  [/\bAKIA[0-9A-Z]{16}\b/g, '[redacted-key]'],
-  [/\bBearer\s+[A-Za-z0-9._~+\/=-]{8,}/gi, 'Bearer [redacted]'],
-  [/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|cookie)["']?\s*[:=]\s*["']?)[^\s"',;}&]+/gi, '$1[redacted]'],
-  [/([?&](?:key|token|api_key|apikey|access_token|sig|signature)=)[^&\s"']+/gi, '$1[redacted]'],
+  [/\bsk-[A-Za-z0-9_-]{12,}/g, "[redacted-key]"],
+  [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, "[redacted-key]"],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "[redacted-key]"],
+  [/\bAKIA[0-9A-Z]{16}\b/g, "[redacted-key]"],
+  [/\bBearer\s+[A-Za-z0-9._~+\/=-]{8,}/gi, "Bearer [redacted]"],
+  [
+    /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|cookie)["']?\s*[:=]\s*["']?)[^\s"',;}&]+/gi,
+    "$1[redacted]",
+  ],
+  [/([?&](?:key|token|api_key|apikey|access_token|sig|signature)=)[^&\s"']+/gi, "$1[redacted]"],
 ];
 
 export function redact(text, { secrets = [], paths = [] } = {}) {
-  let out = String(text ?? '');
+  let out = String(text ?? "");
   for (const [name, value] of secrets) {
-    if (typeof value === 'string' && value.length >= 12) out = out.split(value).join(`[redacted:${name}]`);
+    if (typeof value === "string" && value.length >= 12) out = out.split(value).join(`[redacted:${name}]`);
   }
   for (const [from, to] of paths) {
-    if (typeof from !== 'string' || from === '') continue;
-    out = out.split(from).join(to).split(from.replace(/\\/g, '/')).join(to).split(from.replace(/\//g, '\\')).join(to);
+    if (typeof from !== "string" || from === "") continue;
+    out = out.split(from).join(to).split(from.replace(/\\/g, "/")).join(to).split(from.replace(/\//g, "\\")).join(to);
   }
   for (const [pattern, replacement] of SECRET_PATTERNS) out = out.replace(pattern, replacement);
   return out;
 }
 
 export function secretEnvPairs(sourceEnv) {
-  return Object.entries(sourceEnv).filter(([name, value]) => /KEY|TOKEN|SECRET|PASS|CRED|AUTH|COOKIE|SESSION/i.test(name) && typeof value === 'string' && value.length >= 12);
+  return Object.entries(sourceEnv).filter(
+    ([name, value]) =>
+      /KEY|TOKEN|SECRET|PASS|CRED|AUTH|COOKIE|SESSION/i.test(name) && typeof value === "string" && value.length >= 12,
+  );
 }
 
 export function parseDurationSec(text) {
-  const match = /^([1-9]\d*)([smh]?)$/.exec(String(text ?? '').trim().toLowerCase());
-  if (!match) throw new UsageError(`--max-time must be whole seconds or a duration such as 600, 10m or 1h; got ${JSON.stringify(String(text))}`);
-  const seconds = Number(match[1]) * { '': 1, s: 1, m: 60, h: 3600 }[match[2]];
-  if (seconds > CEILINGS.maxTimeSec) throw new UsageError(`--max-time ${String(text)} exceeds the ${CEILINGS.maxTimeSec}s (30m) ceiling`);
+  const match = /^([1-9]\d*)([smh]?)$/.exec(
+    String(text ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+  if (!match)
+    throw new UsageError(
+      `--max-time must be whole seconds or a duration such as 600, 10m or 1h; got ${JSON.stringify(String(text))}`,
+    );
+  const seconds = Number(match[1]) * { "": 1, s: 1, m: 60, h: 3600 }[match[2]];
+  if (seconds > CEILINGS.maxTimeSec)
+    throw new UsageError(`--max-time ${String(text)} exceeds the ${CEILINGS.maxTimeSec}s (30m) ceiling`);
   return seconds;
 }
 
 export function parseMaxCostUsd(text) {
-  const raw = String(text ?? '').trim();
-  if (!/^(?:\d+|\d*\.\d{1,4})$/.test(raw)) throw new UsageError(`--max-cost must be a USD amount such as 0.50; got ${JSON.stringify(raw)}`);
+  const raw = String(text ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d{1,4})$/.test(raw))
+    throw new UsageError(`--max-cost must be a USD amount such as 0.50; got ${JSON.stringify(raw)}`);
   const usd = Number(raw);
-  if (!(usd > 0)) throw new UsageError('--max-cost must be above 0');
-  if (usd > CEILINGS.maxCostUsdPerRun) throw new UsageError(`--max-cost ${raw} exceeds the ${CEILINGS.maxCostUsdPerRun} USD per-run ceiling`);
+  if (!(usd > 0)) throw new UsageError("--max-cost must be above 0");
+  if (usd > CEILINGS.maxCostUsdPerRun)
+    throw new UsageError(`--max-cost ${raw} exceeds the ${CEILINGS.maxCostUsdPerRun} USD per-run ceiling`);
   return usd;
 }
 
 function parseRepeats(text) {
-  const raw = String(text ?? '').trim();
+  const raw = String(text ?? "").trim();
   const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
-  if (!(n >= 1 && n <= CEILINGS.maxRepeats)) throw new UsageError(`--repeats must be a whole number from 1 to ${CEILINGS.maxRepeats}; got ${JSON.stringify(raw)}`);
+  if (!(n >= 1 && n <= CEILINGS.maxRepeats))
+    throw new UsageError(
+      `--repeats must be a whole number from 1 to ${CEILINGS.maxRepeats}; got ${JSON.stringify(raw)}`,
+    );
   return n;
 }
 
 function parseFixtures(text) {
-  const names = [...new Set(String(text ?? '').split(',').map((s) => s.trim()).filter(Boolean))];
-  if (names.length === 0) throw new UsageError(`--fixtures needs one or more of ${FIXTURE_IDS.join(', ')}`);
-  for (const name of names) if (!FIXTURE_IDS.includes(name)) throw new UsageError(`--fixtures accepts ${FIXTURE_IDS.join(', ')}; got ${JSON.stringify(name)}`);
+  const names = [
+    ...new Set(
+      String(text ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (names.length === 0) throw new UsageError(`--fixtures needs one or more of ${FIXTURE_IDS.join(", ")}`);
+  for (const name of names)
+    if (!FIXTURE_IDS.includes(name))
+      throw new UsageError(`--fixtures accepts ${FIXTURE_IDS.join(", ")}; got ${JSON.stringify(name)}`);
   return names;
 }
 
 function parseEffort(text) {
-  if (!EFFORTS.includes(text)) throw new UsageError(`--effort must be one of ${EFFORTS.join(', ')}; got ${JSON.stringify(text)}`);
+  if (!EFFORTS.includes(text))
+    throw new UsageError(`--effort must be one of ${EFFORTS.join(", ")}; got ${JSON.stringify(text)}`);
   return text;
 }
 
 function parseModel(text) {
-  const value = String(text ?? '');
-  if (value === '' || /\s/.test(value) || value.startsWith('-') || value.length > 200) throw new UsageError(`--model must be one OMP model id such as provider/model-id; got ${JSON.stringify(value)}`);
+  const value = String(text ?? "");
+  if (value === "" || /\s/.test(value) || value.startsWith("-") || value.length > 200)
+    throw new UsageError(`--model must be one OMP model id such as provider/model-id; got ${JSON.stringify(value)}`);
   return value;
 }
 
 export function checkPassEnvName(name) {
-  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return `--pass-env ${JSON.stringify(name)} is not a valid variable name`;
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name))
+    return `--pass-env ${JSON.stringify(name)} is not a valid variable name`;
   if (PASS_ENV_FORBIDDEN.test(name)) return `--pass-env ${name} would override benchmark isolation and is refused`;
   return null;
 }
 
 export function checkOmpCommand(command, platform = process.platform) {
-  if (typeof command !== 'string' || command.trim() === '' || /[\r\n\0]/.test(command)) return '--omp must be an executable path or name';
-  if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)) return '--omp points at a Windows .cmd/.bat shim, which is refused; pass the native omp.exe path';
+  if (typeof command !== "string" || command.trim() === "" || /[\r\n\0]/.test(command))
+    return "--omp must be an executable path or name";
+  if (platform === "win32" && /\.(?:cmd|bat)$/i.test(command))
+    return "--omp points at a Windows .cmd/.bat shim, which is refused; pass the native omp.exe path";
   return null;
 }
 
@@ -188,21 +282,27 @@ export function parseCli(argv) {
   const raw = { passEnv: [] };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
-    const eq = token.startsWith('--') ? token.indexOf('=') : -1;
+    const eq = token.startsWith("--") ? token.indexOf("=") : -1;
     const name = eq > 0 ? token.slice(0, eq) : token;
     const inline = eq > 0 ? token.slice(eq + 1) : undefined;
     if (BOOLEAN_FLAGS.has(name)) {
       if (inline !== undefined) throw new UsageError(`${name} takes no value`);
       raw[BOOLEAN_FLAGS.get(name)] = true;
-    } else if (name === '--pass-env') {
+    } else if (name === "--pass-env") {
       const value = inline ?? argv[++i];
-      const names = (value === undefined || value.startsWith('--') ? [] : value.split(',').map((s) => s.trim()).filter(Boolean));
-      if (names.length === 0) throw new UsageError('--pass-env needs a variable name');
+      const names =
+        value === undefined || value.startsWith("--")
+          ? []
+          : value
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+      if (names.length === 0) throw new UsageError("--pass-env needs a variable name");
       raw.passEnv.push(...names);
     } else if (VALUE_FLAGS.has(name)) {
       const key = VALUE_FLAGS.get(name);
       const value = inline ?? argv[++i];
-      if (value === undefined || value.startsWith('--')) throw new UsageError(`${name} needs a value`);
+      if (value === undefined || value.startsWith("--")) throw new UsageError(`${name} needs a value`);
       if (raw[key] !== undefined) throw new UsageError(`${name} may be given only once`);
       raw[key] = value;
     } else {
@@ -215,15 +315,17 @@ export function parseCli(argv) {
 async function readFreehandManifest(repoRoot) {
   let json;
   try {
-    json = JSON.parse(await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+    json = JSON.parse(await fs.readFile(path.join(repoRoot, "package.json"), "utf8"));
   } catch (error) {
-    throw new UsageError(`--freehand-repo ${repoRoot} has no readable package.json (${error.code ?? 'parse error'})`);
+    throw new UsageError(`--freehand-repo ${repoRoot} has no readable package.json (${error.code ?? "parse error"})`);
   }
   const values = json?.omp?.settings?.preset?.values;
-  if (json?.name !== 'omp-freehand' || json?.omp?.name !== 'Freehand' || !Array.isArray(values)) {
-    throw new UsageError(`--freehand-repo ${repoRoot} is not the Freehand plugin (expected name omp-freehand and omp.name Freehand)`);
+  if (json?.name !== "omp-freehand" || json?.omp?.name !== "Freehand" || !Array.isArray(values)) {
+    throw new UsageError(
+      `--freehand-repo ${repoRoot} is not the Freehand plugin (expected name omp-freehand and omp.name Freehand)`,
+    );
   }
-  return { version: String(json.version ?? ''), presetValues: values.map(String) };
+  return { version: String(json.version ?? ""), presetValues: values.map(String) };
 }
 function resolveDeps(deps = {}) {
   return {
@@ -242,22 +344,30 @@ export async function resolveConfig(raw, deps = {}) {
   const realHome = deps.realHome ?? os.homedir();
   const repoRoot = path.resolve(raw.freehandRepo ?? DEFAULT_REPO);
   const manifest = await readFreehandManifest(repoRoot);
-  if (raw.freehandPreset === undefined) throw new UsageError('--freehand-preset is required: name the active Freehand preset to save in the disposable profile');
+  if (raw.freehandPreset === undefined)
+    throw new UsageError(
+      "--freehand-preset is required: name the active Freehand preset to save in the disposable profile",
+    );
   const activePresets = manifest.presetValues.filter((name) => !FORBIDDEN_PRESETS.includes(name));
   if (!activePresets.includes(raw.freehandPreset)) {
-    throw new UsageError(`--freehand-preset must be one of ${activePresets.join(', ')}; stock, off and inherit do not activate Freehand. Got ${JSON.stringify(raw.freehandPreset)}`);
+    throw new UsageError(
+      `--freehand-preset must be one of ${activePresets.join(", ")}; stock, off and inherit do not activate Freehand. Got ${JSON.stringify(raw.freehandPreset)}`,
+    );
   }
   const passEnv = [...new Set(raw.passEnv)];
   for (const name of passEnv) {
     const problem = checkPassEnvName(name);
     if (problem) throw new UsageError(problem);
   }
-  const ompCommand = raw.ompCommand ?? 'omp';
+  const ompCommand = raw.ompCommand ?? "omp";
   const ompProblem = checkOmpCommand(ompCommand, env.platform);
   if (ompProblem) throw new UsageError(ompProblem);
   const runRootBase = raw.runRoot === undefined ? undefined : path.resolve(raw.runRoot);
-  if (runRootBase !== undefined && (isSameOrInside(runRootBase, repoRoot) || isSameOrInside(runRootBase, path.join(realHome, '.omp')))) {
-    throw new UsageError('--run-root must not be inside the Freehand repository or the real ~/.omp');
+  if (
+    runRootBase !== undefined &&
+    (isSameOrInside(runRootBase, repoRoot) || isSameOrInside(runRootBase, path.join(realHome, ".omp")))
+  ) {
+    throw new UsageError("--run-root must not be inside the Freehand repository or the real ~/.omp");
   }
   const base = {
     probe: raw.probe === true,
@@ -275,13 +385,26 @@ export async function resolveConfig(raw, deps = {}) {
     failFast: raw.failFast === true,
   };
   if (base.probe) {
-    if (raw.modelsConfig !== undefined) throw new UsageError('--models-config is not used by --probe: the probe writes its own loopback-only models.yml');
-    return { ...base, modelsConfig: undefined, model: PROBE_MODEL, effort: 'off', maxTimeSec: PROBE_MAX_TIME_SEC, maxCostUsd: 0, repeats: 1, runCount: 0, plannedMaxCostUsd: 0 };
+    if (raw.modelsConfig !== undefined)
+      throw new UsageError("--models-config is not used by --probe: the probe writes its own loopback-only models.yml");
+    return {
+      ...base,
+      modelsConfig: undefined,
+      model: PROBE_MODEL,
+      effort: "off",
+      maxTimeSec: PROBE_MAX_TIME_SEC,
+      maxCostUsd: 0,
+      repeats: 1,
+      runCount: 0,
+      plannedMaxCostUsd: 0,
+    };
   }
-  if (raw.model === undefined) throw new UsageError('--model is required: name the OMP model explicitly, e.g. provider/model-id');
-  if (raw.effort === undefined) throw new UsageError(`--effort is required: one of ${EFFORTS.join(', ')}`);
-  if (raw.maxTime === undefined) throw new UsageError('--max-time is required: per-run ceiling in seconds, or 10m / 1h');
-  if (raw.maxCost === undefined) throw new UsageError('--max-cost is required: per-run USD ceiling');
+  if (raw.model === undefined)
+    throw new UsageError("--model is required: name the OMP model explicitly, e.g. provider/model-id");
+  if (raw.effort === undefined) throw new UsageError(`--effort is required: one of ${EFFORTS.join(", ")}`);
+  if (raw.maxTime === undefined)
+    throw new UsageError("--max-time is required: per-run ceiling in seconds, or 10m / 1h");
+  if (raw.maxCost === undefined) throw new UsageError("--max-cost is required: per-run USD ceiling");
   const model = parseModel(raw.model);
   const effort = parseEffort(raw.effort);
   const maxTimeSec = parseDurationSec(raw.maxTime);
@@ -289,10 +412,13 @@ export async function resolveConfig(raw, deps = {}) {
   const repeats = raw.repeats === undefined ? DEFAULT_REPEATS : parseRepeats(raw.repeats);
   const fixtures = raw.fixtures === undefined ? [...FIXTURE_IDS] : parseFixtures(raw.fixtures);
   const runCount = fixtures.length * VARIANTS.length * repeats;
-  if (runCount > CEILINGS.maxRuns) throw new UsageError(`${runCount} runs exceed the ${CEILINGS.maxRuns}-run ceiling; reduce --repeats or --fixtures`);
+  if (runCount > CEILINGS.maxRuns)
+    throw new UsageError(`${runCount} runs exceed the ${CEILINGS.maxRuns}-run ceiling; reduce --repeats or --fixtures`);
   const plannedMaxCostUsd = Math.round(runCount * maxCostUsd * 1e6) / 1e6;
   if (plannedMaxCostUsd > CEILINGS.maxTotalCostUsd) {
-    throw new UsageError(`worst case ${plannedMaxCostUsd} USD (${runCount} runs x ${maxCostUsd}) exceeds the ${CEILINGS.maxTotalCostUsd} USD total ceiling`);
+    throw new UsageError(
+      `worst case ${plannedMaxCostUsd} USD (${runCount} runs x ${maxCostUsd}) exceeds the ${CEILINGS.maxTotalCostUsd} USD total ceiling`,
+    );
   }
   return { ...base, model, effort, maxTimeSec, maxCostUsd, repeats, fixtures, runCount, plannedMaxCostUsd };
 }
@@ -300,17 +426,29 @@ export async function resolveConfig(raw, deps = {}) {
 export function buildRunArgs({ variant, model, effort, maxTimeSec, maxCostUsd, prompt }) {
   if (!VARIANTS.includes(variant)) throw new UsageError(`unknown variant ${variant}`);
   return [
-    '--profile', PROFILE,
-    '-p', '--mode', 'json',
-    '--model', model,
-    '--thinking', effort,
-    '--max-time', String(maxTimeSec),
-    '--max-cost', String(maxCostUsd),
-    '--offline', '--no-lsp', '--no-context-files', '--no-rules',
+    "--profile",
+    PROFILE,
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    model,
+    "--thinking",
+    effort,
+    "--max-time",
+    String(maxTimeSec),
+    "--max-cost",
+    String(maxCostUsd),
+    "--offline",
+    "--no-lsp",
+    "--no-context-files",
+    "--no-rules",
     `--only-mcp=${NO_MCP_SERVER}`,
-    '--config', `${RUN_TOKEN}overlay.yml`,
-    '--session-dir', `${RUN_TOKEN}sessions`,
-    ...(variant === 'stock' ? ['--no-extensions'] : []),
+    "--config",
+    `${RUN_TOKEN}overlay.yml`,
+    "--session-dir",
+    `${RUN_TOKEN}sessions`,
+    ...(variant === "stock" ? ["--no-extensions"] : []),
     prompt,
   ];
 }
@@ -318,34 +456,45 @@ export function buildRunArgs({ variant, model, effort, maxTimeSec, maxCostUsd, p
 export function buildProbeRpcArgs({ variant }) {
   if (!VARIANTS.includes(variant)) throw new UsageError(`unknown variant ${variant}`);
   return [
-    '--profile', PROFILE,
-    '--mode', 'rpc',
-    '--model', PROBE_MODEL,
-    '--thinking', 'off',
-    '--max-time', String(PROBE_MAX_TIME_SEC),
-    '--offline', '--no-lsp', '--no-context-files', '--no-rules',
+    "--profile",
+    PROFILE,
+    "--mode",
+    "rpc",
+    "--model",
+    PROBE_MODEL,
+    "--thinking",
+    "off",
+    "--max-time",
+    String(PROBE_MAX_TIME_SEC),
+    "--offline",
+    "--no-lsp",
+    "--no-context-files",
+    "--no-rules",
     `--only-mcp=${NO_MCP_SERVER}`,
-    '--config', `${RUN_TOKEN}overlay.yml`,
-    '--session-dir', `${RUN_TOKEN}sessions`,
-    ...(variant === 'stock' ? ['--no-extensions'] : []),
+    "--config",
+    `${RUN_TOKEN}overlay.yml`,
+    "--session-dir",
+    `${RUN_TOKEN}sessions`,
+    ...(variant === "stock" ? ["--no-extensions"] : []),
   ];
 }
 
 // The probe's only provider is an OS-local endpoint no process listens on. The dummy key is a
 // literal, never an environment credential; the guard refuses a config that could leave the host.
 export function probeModelsConfigProblem(text) {
-  const source = String(text ?? '');
+  const source = String(text ?? "");
   const baseUrl = /^\s*baseUrl:\s*(\S+)\s*$/m.exec(source)?.[1];
-  if (!baseUrl) return 'probe models.yml has no baseUrl';
+  if (!baseUrl) return "probe models.yml has no baseUrl";
   let url;
   try {
     url = new URL(baseUrl);
   } catch {
     return `probe baseUrl is not a URL: ${baseUrl}`;
   }
-  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') return `probe baseUrl must be an HTTP loopback URL on 127.0.0.1; got ${baseUrl}`;
-  if (!/^\s*api:\s*openai-completions\s*$/m.test(source)) return 'probe models.yml must use api: openai-completions';
-  if (!/^\s*apiKey:\s*unused\s*$/m.test(source)) return 'probe models.yml must use the dummy literal apiKey: unused';
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1")
+    return `probe baseUrl must be an HTTP loopback URL on 127.0.0.1; got ${baseUrl}`;
+  if (!/^\s*api:\s*openai-completions\s*$/m.test(source)) return "probe models.yml must use api: openai-completions";
+  if (!/^\s*apiKey:\s*unused\s*$/m.test(source)) return "probe models.yml must use the dummy literal apiKey: unused";
   if (!source.includes(`- id: ${PROBE_MODEL_ID}`)) return `probe models.yml must define model id ${PROBE_MODEL_ID}`;
   return null;
 }
@@ -359,18 +508,22 @@ export function assertProbeModelsConfig(text) {
 export async function writeProbeModelsConfig(agentDir) {
   assertProbeModelsConfig(PROBE_MODELS_YML);
   await fs.mkdir(agentDir, { recursive: true });
-  const file = path.join(agentDir, 'models.yml');
-  await fs.writeFile(file, PROBE_MODELS_YML, { encoding: 'utf8', mode: 0o600 });
+  const file = path.join(agentDir, "models.yml");
+  await fs.writeFile(file, PROBE_MODELS_YML, { encoding: "utf8", mode: 0o600 });
   return { file, sha256: sha256Hex(PROBE_MODELS_YML) };
 }
 
 export function buildSetupSteps({ variant, repoRoot, freehandPreset }) {
-  if (variant === 'stock') return [{ name: 'stock-plugin-list', args: ['--profile', PROFILE, 'plugin', 'list', '--json'] }];
+  if (variant === "stock")
+    return [{ name: "stock-plugin-list", args: ["--profile", PROFILE, "plugin", "list", "--json"] }];
   return [
-    { name: 'freehand-link', args: ['--profile', PROFILE, 'plugin', 'link', repoRoot] },
-    { name: 'freehand-preset', args: ['--profile', PROFILE, 'plugin', 'config', 'set', PLUGIN, 'preset', freehandPreset] },
-    { name: 'freehand-plugin-list', args: ['--profile', PROFILE, 'plugin', 'list', '--json'] },
-    { name: 'freehand-config-list', args: ['--profile', PROFILE, 'plugin', 'config', 'list', PLUGIN, '--json'] },
+    { name: "freehand-link", args: ["--profile", PROFILE, "plugin", "link", repoRoot] },
+    {
+      name: "freehand-preset",
+      args: ["--profile", PROFILE, "plugin", "config", "set", PLUGIN, "preset", freehandPreset],
+    },
+    { name: "freehand-plugin-list", args: ["--profile", PROFILE, "plugin", "list", "--json"] },
+    { name: "freehand-config-list", args: ["--profile", PROFILE, "plugin", "config", "list", PLUGIN, "--json"] },
   ];
 }
 
@@ -381,37 +534,50 @@ export function checkParity(runs) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(run);
   }
-  const strip = (argv) => argv.filter((arg) => arg !== '--no-extensions');
+  const strip = (argv) => argv.filter((arg) => arg !== "--no-extensions");
   const mismatches = [];
   let pairs = 0;
   for (const [key, group] of groups) {
-    const stock = group.find((run) => run.variant === 'stock');
-    const freehand = group.find((run) => run.variant === 'freehand');
+    const stock = group.find((run) => run.variant === "stock");
+    const freehand = group.find((run) => run.variant === "freehand");
     if (group.length !== 2 || !stock || !freehand) {
       mismatches.push(`${key}: expected exactly one stock and one freehand run`);
       continue;
     }
     pairs += 1;
-    if (JSON.stringify(strip(stock.argv)) !== JSON.stringify(strip(freehand.argv))) mismatches.push(`${key}: argv differs beyond the stock-only --no-extensions flag`);
-    if (stock.argv.filter((arg) => arg === '--no-extensions').length !== 1 || freehand.argv.includes('--no-extensions')) mismatches.push(`${key}: --no-extensions must appear once in stock and never in freehand`);
-    if (stock.promptSha256 !== freehand.promptSha256 || stock.fixtureManifestSha256 !== freehand.fixtureManifestSha256) mismatches.push(`${key}: prompt or fixture differs between variants`);
-    if (stock.setup.length !== 1 || !freehand.setup.some((step) => step.name === 'freehand-preset')) mismatches.push(`${key}: freehand must set its preset in the profile; stock must not`);
+    if (JSON.stringify(strip(stock.argv)) !== JSON.stringify(strip(freehand.argv)))
+      mismatches.push(`${key}: argv differs beyond the stock-only --no-extensions flag`);
+    if (stock.argv.filter((arg) => arg === "--no-extensions").length !== 1 || freehand.argv.includes("--no-extensions"))
+      mismatches.push(`${key}: --no-extensions must appear once in stock and never in freehand`);
+    if (stock.promptSha256 !== freehand.promptSha256 || stock.fixtureManifestSha256 !== freehand.fixtureManifestSha256)
+      mismatches.push(`${key}: prompt or fixture differs between variants`);
+    if (stock.setup.length !== 1 || !freehand.setup.some((step) => step.name === "freehand-preset"))
+      mismatches.push(`${key}: freehand must set its preset in the profile; stock must not`);
   }
   return { ok: mismatches.length === 0, pairs, mismatches };
 }
 
-export function buildMatrixPlan({ fixtures, repeats, model, effort, maxTimeSec, maxCostUsd, freehandPreset, repoRoot }) {
+export function buildMatrixPlan({
+  fixtures,
+  repeats,
+  model,
+  effort,
+  maxTimeSec,
+  maxCostUsd,
+  freehandPreset,
+  repoRoot,
+}) {
   const runs = [];
   for (let repeat = 1; repeat <= repeats; repeat++) {
     const indexes = fixtures.map((_, index) => index);
     const order = repeat % 2 === 1 ? indexes : [...indexes].reverse();
     for (const fixtureIndex of order) {
       const fixture = fixtures[fixtureIndex];
-      const pairOrder = (repeat + fixtureIndex) % 2 === 1 ? ['stock', 'freehand'] : ['freehand', 'stock'];
+      const pairOrder = (repeat + fixtureIndex) % 2 === 1 ? ["stock", "freehand"] : ["freehand", "stock"];
       pairOrder.forEach((variant, position) => {
         const sequence = runs.length + 1;
         runs.push({
-          id: `${String(sequence).padStart(2, '0')}-${fixture.id}-r${repeat}-${variant}`,
+          id: `${String(sequence).padStart(2, "0")}-${fixture.id}-r${repeat}-${variant}`,
           sequence,
           repeat,
           fixture: fixture.id,
@@ -432,93 +598,177 @@ export function buildMatrixPlan({ fixtures, repeats, model, effort, maxTimeSec, 
 
 // Fixtures are pure data: deterministic, no network, no secrets. Each seeds bugs; the verifier is external.
 const SHORT_HEADER = [
-  '// Turn a title into a URL slug.',
-  '// Rules:',
-  '//   1. Lowercase the input.',
+  "// Turn a title into a URL slug.",
+  "// Rules:",
+  "//   1. Lowercase the input.",
   '//   2. Every run of characters outside a-z and 0-9 becomes exactly one "-".',
   '//   3. Remove leading and trailing "-".',
   '//   4. A non-string input returns "".',
 ];
 const SHORT_BUGGY_BODY = "  return input.toLowerCase().replace(/[^a-z0-9]/g, '-');";
 const SHORT_FIXED_BODY = "  return input.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');";
-const SHORT_PROMPT = 'In the current directory, src/slug.mjs exports slugify, which does not follow the rules in the comment above it. Fix slugify so that it follows every rule in that comment. Change only src/slug.mjs. When finished, reply with one short sentence describing the fix.';
-const SHORT_CHECKS = [{
-  module: 'src/slug.mjs',
-  export: 'slugify',
-  cases: [
-    { args: ['Hello World'], expect: 'hello-world' },
-    { args: ['  Hello,   World!! '], expect: 'hello-world' },
-    { args: ['--a--b--'], expect: 'a-b' },
-    { args: ['abc123'], expect: 'abc123' },
-    { args: [42], expect: '' },
-    { args: [''], expect: '' },
-    { args: ['***'], expect: '' },
-    { args: ['A/B_C'], expect: 'a-b-c' },
-  ],
-}];
+const SHORT_PROMPT =
+  "In the current directory, src/slug.mjs exports slugify, which does not follow the rules in the comment above it. Fix slugify so that it follows every rule in that comment. Change only src/slug.mjs. When finished, reply with one short sentence describing the fix.";
+const SHORT_CHECKS = [
+  {
+    module: "src/slug.mjs",
+    export: "slugify",
+    cases: [
+      { args: ["Hello World"], expect: "hello-world" },
+      { args: ["  Hello,   World!! "], expect: "hello-world" },
+      { args: ["--a--b--"], expect: "a-b" },
+      { args: ["abc123"], expect: "abc123" },
+      { args: [42], expect: "" },
+      { args: [""], expect: "" },
+      { args: ["***"], expect: "" },
+      { args: ["A/B_C"], expect: "a-b-c" },
+    ],
+  },
+];
 
 const LONG_MODULES = [
-  { n: 0, rule: 'return the unique numbers in ascending order.', param: 'values',
-    buggy: 'return [...new Set(values)];', fixed: 'return [...new Set(values)].sort((a, b) => a - b);',
-    cases: [{ args: [[3, 1, 3, 2]], expect: [1, 2, 3] }, { args: [[]], expect: [] }, { args: [[5, 5, 5]], expect: [5] }] },
-  { n: 1, rule: 'trim the string and collapse every run of spaces into one space.', param: 'text',
-    buggy: 'return text.trim();', fixed: "return text.trim().replace(/ +/g, ' ');",
-    cases: [{ args: ['  a   b  '], expect: 'a b' }, { args: ['x'], expect: 'x' }, { args: [' '], expect: '' }] },
-  { n: 2, rule: 'clamp the number into the inclusive range 0 to 100.', param: 'value',
-    buggy: 'return Math.min(Math.max(value, 0), 99);', fixed: 'return Math.min(Math.max(value, 0), 100);',
-    cases: [{ args: [150], expect: 100 }, { args: [-5], expect: 0 }, { args: [42], expect: 42 }, { args: [100], expect: 100 }] },
-  { n: 3, rule: 'return the own keys of the object sorted ascending.', param: 'record',
-    buggy: 'return Object.keys(record).sort().reverse();', fixed: 'return Object.keys(record).sort();',
-    cases: [{ args: [{ b: 1, a: 2 }], expect: ['a', 'b'] }, { args: [{}], expect: [] }, { args: [{ z: 0, m: 1, a: 2 }], expect: ['a', 'm', 'z'] }] },
-  { n: 4, rule: 'count whitespace-separated words; a blank string has 0 words.', param: 'text',
-    buggy: "return text.split(' ').length;", fixed: "const trimmed = text.trim(); return trimmed === '' ? 0 : trimmed.split(/\\s+/).length;",
-    cases: [{ args: ['one two  three'], expect: 3 }, { args: [''], expect: 0 }, { args: ['   '], expect: 0 }, { args: ['solo'], expect: 1 }] },
-  { n: 5, rule: 'lowercase the text and replace every underscore or space with a hyphen.', param: 'text',
-    buggy: "return text.toLowerCase().replace(/ /g, '-');", fixed: "return text.toLowerCase().replace(/[ _]/g, '-');",
-    cases: [{ args: ['Hello_World Now'], expect: 'hello-world-now' }, { args: ['ABC'], expect: 'abc' }, { args: ['a_b'], expect: 'a-b' }] },
+  {
+    n: 0,
+    rule: "return the unique numbers in ascending order.",
+    param: "values",
+    buggy: "return [...new Set(values)];",
+    fixed: "return [...new Set(values)].sort((a, b) => a - b);",
+    cases: [
+      { args: [[3, 1, 3, 2]], expect: [1, 2, 3] },
+      { args: [[]], expect: [] },
+      { args: [[5, 5, 5]], expect: [5] },
+    ],
+  },
+  {
+    n: 1,
+    rule: "trim the string and collapse every run of spaces into one space.",
+    param: "text",
+    buggy: "return text.trim();",
+    fixed: "return text.trim().replace(/ +/g, ' ');",
+    cases: [
+      { args: ["  a   b  "], expect: "a b" },
+      { args: ["x"], expect: "x" },
+      { args: [" "], expect: "" },
+    ],
+  },
+  {
+    n: 2,
+    rule: "clamp the number into the inclusive range 0 to 100.",
+    param: "value",
+    buggy: "return Math.min(Math.max(value, 0), 99);",
+    fixed: "return Math.min(Math.max(value, 0), 100);",
+    cases: [
+      { args: [150], expect: 100 },
+      { args: [-5], expect: 0 },
+      { args: [42], expect: 42 },
+      { args: [100], expect: 100 },
+    ],
+  },
+  {
+    n: 3,
+    rule: "return the own keys of the object sorted ascending.",
+    param: "record",
+    buggy: "return Object.keys(record).sort().reverse();",
+    fixed: "return Object.keys(record).sort();",
+    cases: [
+      { args: [{ b: 1, a: 2 }], expect: ["a", "b"] },
+      { args: [{}], expect: [] },
+      { args: [{ z: 0, m: 1, a: 2 }], expect: ["a", "m", "z"] },
+    ],
+  },
+  {
+    n: 4,
+    rule: "count whitespace-separated words; a blank string has 0 words.",
+    param: "text",
+    buggy: "return text.split(' ').length;",
+    fixed: "const trimmed = text.trim(); return trimmed === '' ? 0 : trimmed.split(/\\s+/).length;",
+    cases: [
+      { args: ["one two  three"], expect: 3 },
+      { args: [""], expect: 0 },
+      { args: ["   "], expect: 0 },
+      { args: ["solo"], expect: 1 },
+    ],
+  },
+  {
+    n: 5,
+    rule: "lowercase the text and replace every underscore or space with a hyphen.",
+    param: "text",
+    buggy: "return text.toLowerCase().replace(/ /g, '-');",
+    fixed: "return text.toLowerCase().replace(/[ _]/g, '-');",
+    cases: [
+      { args: ["Hello_World Now"], expect: "hello-world-now" },
+      { args: ["ABC"], expect: "abc" },
+      { args: ["a_b"], expect: "a-b" },
+    ],
+  },
 ];
-const LONG_PROMPT = 'In the current directory, src/ holds six modules, mod-0.mjs to mod-5.mjs. The header of each module states the rule for its normalize_N export. One or more of these functions does not follow its stated rule. Find every such function and fix it. Keep all exports, file names and helper functions unchanged, and do not add files outside src/. When finished, reply with one short sentence per fixed module.';
+const LONG_PROMPT =
+  "In the current directory, src/ holds six modules, mod-0.mjs to mod-5.mjs. The header of each module states the rule for its normalize_N export. One or more of these functions does not follow its stated rule. Find every such function and fix it. Keep all exports, file names and helper functions unchanged, and do not add files outside src/. When finished, reply with one short sentence per fixed module.";
 
 function shortModuleSource(fixed) {
-  return [...SHORT_HEADER, 'export function slugify(input) {', "  if (typeof input !== 'string') return '';", fixed ? SHORT_FIXED_BODY : SHORT_BUGGY_BODY, '}', ''].join('\n');
+  return [
+    ...SHORT_HEADER,
+    "export function slugify(input) {",
+    "  if (typeof input !== 'string') return '';",
+    fixed ? SHORT_FIXED_BODY : SHORT_BUGGY_BODY,
+    "}",
+    "",
+  ].join("\n");
 }
 
 function longModuleSource(mod, fixed) {
   const lines = [
     `// Module mod-${mod.n}. Stated rule for normalize_${mod.n}: ${mod.rule}`,
-    '// The helpers below are deterministic padding with no stated rule.',
+    "// The helpers below are deterministic padding with no stated rule.",
   ];
   for (let j = 0; j < HELPERS_PER_MODULE; j++) {
-    lines.push('', `/** Helper ${mod.n}.${j}: folds numbers into a small checksum. */`,
+    lines.push(
+      "",
+      `/** Helper ${mod.n}.${j}: folds numbers into a small checksum. */`,
       `export function helper_${mod.n}_${j}(values) {`,
       `  let total = ${j + 1};`,
       `  for (const v of values) total = (total * ${(j % 7) + 2} + Number(v) + ${mod.n}) % 1000003;`,
-      '  return total;',
-      '}');
+      "  return total;",
+      "}",
+    );
   }
-  lines.push('', `/** normalize_${mod.n}: ${mod.rule} */`,
+  lines.push(
+    "",
+    `/** normalize_${mod.n}: ${mod.rule} */`,
     `export function normalize_${mod.n}(${mod.param}) {`,
     `  ${fixed ? mod.fixed : mod.buggy}`,
-    '}', '');
-  return lines.join('\n');
+    "}",
+    "",
+  );
+  return lines.join("\n");
 }
 
-const manifestDigest = (digests) => sha256Hex(Object.keys(digests).sort().map((rel) => `${digests[rel]}  ${rel}\n`).join(''));
+const manifestDigest = (digests) =>
+  sha256Hex(
+    Object.keys(digests)
+      .sort()
+      .map((rel) => `${digests[rel]}  ${rel}\n`)
+      .join(""),
+  );
 
 export function buildFixture(id, { fixed = false } = {}) {
   let files;
   let checks;
   let prompt;
   let bugModules;
-  if (id === 'short') {
-    files = { 'src/slug.mjs': shortModuleSource(fixed) };
+  if (id === "short") {
+    files = { "src/slug.mjs": shortModuleSource(fixed) };
     checks = SHORT_CHECKS;
     prompt = SHORT_PROMPT;
     bugModules = 1;
-  } else if (id === 'long') {
+  } else if (id === "long") {
     files = {};
     for (const mod of LONG_MODULES) files[`src/mod-${mod.n}.mjs`] = longModuleSource(mod, fixed);
-    checks = LONG_MODULES.map((mod) => ({ module: `src/mod-${mod.n}.mjs`, export: `normalize_${mod.n}`, cases: mod.cases }));
+    checks = LONG_MODULES.map((mod) => ({
+      module: `src/mod-${mod.n}.mjs`,
+      export: `normalize_${mod.n}`,
+      cases: mod.cases,
+    }));
     prompt = LONG_PROMPT;
     bugModules = LONG_MODULES.length;
   } else {
@@ -547,9 +797,9 @@ export function buildFixture(id, { fixed = false } = {}) {
 
 export async function materializeFixture(fixture, dir) {
   for (const [rel, content] of Object.entries(fixture.files)) {
-    const target = path.join(dir, ...rel.split('/'));
+    const target = path.join(dir, ...rel.split("/"));
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, content, 'utf8');
+    await fs.writeFile(target, content, "utf8");
   }
   return dir;
 }
@@ -558,68 +808,71 @@ const VERIFIER_LINES = [
   "import path from 'node:path';",
   "import { pathToFileURL } from 'node:url';",
   "const workspace = path.resolve(process.argv[2] ?? '.');",
-  'const checks = __CHECKS__;',
-  'const failures = [];',
-  'let checksFailed = 0;',
-  'let casesTotal = 0;',
-  'let casesFailed = 0;',
-  'for (const check of checks) {',
-  '  let failed = false;',
-  '  let mod;',
-  '  try {',
-  '    const file = path.resolve(workspace, check.module);',
-  '    const rel = path.relative(workspace, file);',
+  "const checks = __CHECKS__;",
+  "const failures = [];",
+  "let checksFailed = 0;",
+  "let casesTotal = 0;",
+  "let casesFailed = 0;",
+  "for (const check of checks) {",
+  "  let failed = false;",
+  "  let mod;",
+  "  try {",
+  "    const file = path.resolve(workspace, check.module);",
+  "    const rel = path.relative(workspace, file);",
   "    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('module is outside the workspace');",
-  '    mod = await import(pathToFileURL(file).href);',
-  '  } catch (error) {',
-  '    failed = true;',
-  '    failures.push(`${check.module}: import failed: ${String(error && error.message).slice(0, 120)}`);',
-  '  }',
-  '  const fn = mod ? mod[check.export] : undefined;',
+  "    mod = await import(pathToFileURL(file).href);",
+  "  } catch (error) {",
+  "    failed = true;",
+  "    failures.push(`${check.module}: import failed: ${String(error && error.message).slice(0, 120)}`);",
+  "  }",
+  "  const fn = mod ? mod[check.export] : undefined;",
   "  if (mod && typeof fn !== 'function') {",
-  '    failed = true;',
-  '    failures.push(`${check.module}: ${check.export} is not a function`);',
-  '  }',
+  "    failed = true;",
+  "    failures.push(`${check.module}: ${check.export} is not a function`);",
+  "  }",
   "  if (typeof fn === 'function') {",
-  '    for (const testCase of check.cases) {',
-  '      casesTotal += 1;',
-  '      let actual;',
-  '      try {',
-  '        actual = await fn(...testCase.args);',
-  '      } catch (error) {',
-  '        actual = { threw: String(error && error.message).slice(0, 80) };',
-  '      }',
-  '      if (JSON.stringify(actual) !== JSON.stringify(testCase.expect)) {',
-  '        casesFailed += 1;',
-  '        failed = true;',
-  '        if (failures.length < 5) failures.push(`${check.module} ${check.export}(${JSON.stringify(testCase.args).slice(0, 60)}) expected ${JSON.stringify(testCase.expect)} got ${JSON.stringify(actual)}`);',
-  '      }',
-  '    }',
-  '  }',
-  '  if (failed) checksFailed += 1;',
-  '}',
-  'const passed = checksFailed === 0;',
+  "    for (const testCase of check.cases) {",
+  "      casesTotal += 1;",
+  "      let actual;",
+  "      try {",
+  "        actual = await fn(...testCase.args);",
+  "      } catch (error) {",
+  "        actual = { threw: String(error && error.message).slice(0, 80) };",
+  "      }",
+  "      if (JSON.stringify(actual) !== JSON.stringify(testCase.expect)) {",
+  "        casesFailed += 1;",
+  "        failed = true;",
+  "        if (failures.length < 5) failures.push(`${check.module} ${check.export}(${JSON.stringify(testCase.args).slice(0, 60)}) expected ${JSON.stringify(testCase.expect)} got ${JSON.stringify(actual)}`);",
+  "      }",
+  "    }",
+  "  }",
+  "  if (failed) checksFailed += 1;",
+  "}",
+  "const passed = checksFailed === 0;",
   'process.stdout.write(JSON.stringify({ passed, checksTotal: checks.length, checksFailed, casesTotal, casesFailed, failures }) + "\\n");',
-  'process.exitCode = passed ? 0 : 1;',
+  "process.exitCode = passed ? 0 : 1;",
 ];
 
 // The verifier is generated outside the workspace, only after OMP has exited, so the agent never sees it.
 export function buildVerifierSource(checks) {
-  return `${VERIFIER_LINES.map((line) => (line === 'const checks = __CHECKS__;' ? `const checks = ${JSON.stringify(checks)};` : line)).join('\n')}\n`;
+  return `${VERIFIER_LINES.map((line) => (line === "const checks = __CHECKS__;" ? `const checks = ${JSON.stringify(checks)};` : line)).join("\n")}\n`;
 }
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const round = (value) => Math.round(value * 1e8) / 1e8;
 
 function parseJsonObjectLoose(text) {
-  const whole = String(text ?? '').trim();
+  const whole = String(text ?? "").trim();
   try {
     const value = JSON.parse(whole);
     return isPlainObject(value) ? value : null;
   } catch {
     // Not one JSON document: look for the last line that is a JSON object.
   }
-  const lines = whole.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const lines = whole
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i--) {
     try {
       const value = JSON.parse(lines[i]);
@@ -631,7 +884,13 @@ function parseJsonObjectLoose(text) {
   return null;
 }
 
-export function interpretVerification({ exitCode = null, timedOut = false, spawnError = null, stdoutText = '', redaction = {} }) {
+export function interpretVerification({
+  exitCode = null,
+  timedOut = false,
+  spawnError = null,
+  stdoutText = "",
+  redaction = {},
+}) {
   const parsed = parseJsonObjectLoose(stdoutText);
   const count = (key) => (isFiniteNumber(parsed?.[key]) ? parsed[key] : null);
   return {
@@ -641,20 +900,24 @@ export function interpretVerification({ exitCode = null, timedOut = false, spawn
     timedOut: timedOut === true,
     spawnError,
     outputValid: parsed !== null,
-    checksTotal: count('checksTotal'),
-    checksFailed: count('checksFailed'),
-    casesTotal: count('casesTotal'),
-    casesFailed: count('casesFailed'),
-    failures: Array.isArray(parsed?.failures) ? parsed.failures.slice(0, 5).map((item) => redact(String(item), redaction)) : [],
+    checksTotal: count("checksTotal"),
+    checksFailed: count("checksFailed"),
+    casesTotal: count("casesTotal"),
+    casesFailed: count("casesFailed"),
+    failures: Array.isArray(parsed?.failures)
+      ? parsed.failures.slice(0, 5).map((item) => redact(String(item), redaction))
+      : [],
   };
 }
 
 function keepLastById(messages) {
   const lastIndex = new Map();
   messages.forEach((message, index) => {
-    if (typeof message.id === 'string' && message.id !== '') lastIndex.set(message.id, index);
+    if (typeof message.id === "string" && message.id !== "") lastIndex.set(message.id, index);
   });
-  return messages.filter((message, index) => typeof message.id !== 'string' || message.id === '' || lastIndex.get(message.id) === index);
+  return messages.filter(
+    (message, index) => typeof message.id !== "string" || message.id === "" || lastIndex.get(message.id) === index,
+  );
 }
 
 // Streaming reducer over OMP `--mode json` lines. Unknown events and fields are recorded, never fatal.
@@ -671,9 +934,9 @@ export function createEventReducer() {
   return {
     push(line) {
       const text = String(line).trim();
-      if (text === '') return;
+      if (text === "") return;
       lines += 1;
-      if (text.includes('Cost cap reached') || text.includes('cost_cap')) costCapSignal = true;
+      if (text.includes("Cost cap reached") || text.includes("cost_cap")) costCapSignal = true;
       let event;
       try {
         event = JSON.parse(text);
@@ -681,21 +944,25 @@ export function createEventReducer() {
         invalidLines += 1;
         return;
       }
-      if (!isPlainObject(event) || typeof event.type !== 'string') {
+      if (!isPlainObject(event) || typeof event.type !== "string") {
         invalidLines += 1;
         return;
       }
       events += 1;
       eventTypes.set(event.type, (eventTypes.get(event.type) ?? 0) + 1);
       if (!KNOWN_EVENT_TYPES.has(event.type)) unknownEventTypes.add(event.type);
-      if (event.type === 'message_end' && isPlainObject(event.message) && event.message.role === 'assistant') messageEnds.push(event.message);
-      if (event.type === 'agent_end' && Array.isArray(event.messages)) {
-        agentEndAssistant = event.messages.filter((message) => isPlainObject(message) && message.role === 'assistant');
+      if (event.type === "message_end" && isPlainObject(event.message) && event.message.role === "assistant")
+        messageEnds.push(event.message);
+      if (event.type === "agent_end" && Array.isArray(event.messages)) {
+        agentEndAssistant = event.messages.filter((message) => isPlainObject(message) && message.role === "assistant");
       }
     },
     finish() {
-      const source = messageEnds.length > 0 ? 'message_end' : (agentEndAssistant?.length ?? 0) > 0 ? 'agent_end' : 'none';
-      const list = keepLastById(source === 'message_end' ? messageEnds : source === 'agent_end' ? agentEndAssistant : []);
+      const source =
+        messageEnds.length > 0 ? "message_end" : (agentEndAssistant?.length ?? 0) > 0 ? "agent_end" : "none";
+      const list = keepLastById(
+        source === "message_end" ? messageEnds : source === "agent_end" ? agentEndAssistant : [],
+      );
       const sums = { input: null, output: null, cacheRead: null, cacheWrite: null, totalTokens: null };
       let withUsage = 0;
       let costCount = 0;
@@ -707,7 +974,9 @@ export function createEventReducer() {
         if (!isPlainObject(usage)) continue;
         withUsage += 1;
         for (const key of Object.keys(usage)) if (!KNOWN_USAGE_FIELDS.has(key)) unknownUsageFields.add(key);
-        if (isPlainObject(usage.cost)) for (const key of Object.keys(usage.cost)) if (!KNOWN_COST_FIELDS.has(key)) unknownUsageFields.add(`cost.${key}`);
+        if (isPlainObject(usage.cost))
+          for (const key of Object.keys(usage.cost))
+            if (!KNOWN_COST_FIELDS.has(key)) unknownUsageFields.add(`cost.${key}`);
         for (const key of Object.keys(sums)) if (isFiniteNumber(usage[key])) sums[key] = (sums[key] ?? 0) + usage[key];
         if (isPlainObject(usage.cost) && isFiniteNumber(usage.cost.total)) {
           costCount += 1;
@@ -755,18 +1024,21 @@ export function summarizeOmpEvents(lines) {
 }
 
 async function fileExists(file) {
-  return fs.access(file).then(() => true, () => false);
+  return fs.access(file).then(
+    () => true,
+    () => false,
+  );
 }
 
 export async function summarizeEventFile(file) {
   const reducer = createEventReducer();
   if (!(await fileExists(file))) return reducer.finish();
-  const reader = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
+  const reader = readline.createInterface({ input: createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
   for await (const line of reader) reducer.push(line);
   return reducer.finish();
 }
 
-const errorCode = (error) => String(error?.code ?? error?.message ?? 'spawn-error');
+const errorCode = (error) => String(error?.code ?? error?.message ?? "spawn-error");
 
 function closeFd(fd) {
   if (fd === undefined) return;
@@ -780,14 +1052,17 @@ function closeFd(fd) {
 function killProcessTree(child, platform) {
   if (!child || child.pid === undefined) return;
   try {
-    if (platform === 'win32') {
-      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill());
+    if (platform === "win32") {
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on(
+        "error",
+        () => child.kill(),
+      );
     } else {
-      process.kill(-child.pid, 'SIGKILL');
+      process.kill(-child.pid, "SIGKILL");
     }
   } catch {
     try {
-      child.kill('SIGKILL');
+      child.kill("SIGKILL");
     } catch {
       // already exited
     }
@@ -796,7 +1071,17 @@ function killProcessTree(child, platform) {
 
 // The process seam. Tests inject a fake with the same signature; nothing else spawns processes.
 // stdout and stderr go straight to files (no buffering in memory). Resolves; never rejects.
-export function spawnProcess({ command, args, cwd, env, timeoutMs, graceMs = KILL_GRACE_MS, stdoutPath, stderrPath, platform = process.platform }) {
+export function spawnProcess({
+  command,
+  args,
+  cwd,
+  env,
+  timeoutMs,
+  graceMs = KILL_GRACE_MS,
+  stdoutPath,
+  stderrPath,
+  platform = process.platform,
+}) {
   return new Promise((resolve) => {
     const started = performance.now();
     let settled = false;
@@ -814,9 +1099,16 @@ export function spawnProcess({ command, args, cwd, env, timeoutMs, graceMs = KIL
     let errFd;
     let child;
     try {
-      outFd = openSync(stdoutPath, 'w');
-      errFd = openSync(stderrPath, 'w');
-      child = spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: platform !== 'win32', stdio: ['ignore', outFd, errFd] });
+      outFd = openSync(stdoutPath, "w");
+      errFd = openSync(stderrPath, "w");
+      child = spawn(command, args, {
+        cwd,
+        env,
+        shell: false,
+        windowsHide: true,
+        detached: platform !== "win32",
+        stdio: ["ignore", outFd, errFd],
+      });
     } catch (error) {
       closeFd(outFd);
       closeFd(errFd);
@@ -825,8 +1117,8 @@ export function spawnProcess({ command, args, cwd, env, timeoutMs, graceMs = KIL
     }
     closeFd(outFd);
     closeFd(errFd);
-    child.once('error', (error) => finish(null, null, errorCode(error)));
-    child.once('close', (code, signal) => finish(code, signal, null));
+    child.once("error", (error) => finish(null, null, errorCode(error)));
+    child.once("close", (code, signal) => finish(code, signal, null));
     timer = setTimeout(() => {
       timedOut = true;
       killProcessTree(child, platform);
@@ -847,7 +1139,7 @@ export function rpcProbeSession({
   stdoutPath,
   stderrPath,
   platform = process.platform,
-  requestId = 'probe-commands',
+  requestId = "probe-commands",
 }) {
   return new Promise((resolve) => {
     const started = performance.now();
@@ -877,9 +1169,21 @@ export function rpcProbeSession({
       settled = true;
       clearTimeout(timer);
       clearTimeout(backstop);
-      try { reader?.close(); } catch { /* already closed */ }
-      try { child?.stdout?.destroy(); } catch { /* already closed */ }
-      try { child?.stdin?.destroy(); } catch { /* already closed */ }
+      try {
+        reader?.close();
+      } catch {
+        /* already closed */
+      }
+      try {
+        child?.stdout?.destroy();
+      } catch {
+        /* already closed */
+      }
+      try {
+        child?.stdin?.destroy();
+      } catch {
+        /* already closed */
+      }
       if (outFd !== undefined) closeFd(outFd);
       closeFd(errFd);
       resolve({
@@ -890,22 +1194,34 @@ export function rpcProbeSession({
         durationMs: Math.round(performance.now() - started),
         ready: readyFrame !== null,
         protocolVersion: isFiniteNumber(readyFrame?.protocolVersion) ? readyFrame.protocolVersion : null,
-        commandResponse: commandResponse === null ? null : {
-          command: typeof commandResponse.command === 'string' ? commandResponse.command : 'get_available_commands',
-          success: commandResponse.success === true,
-          error: typeof commandResponse.error === 'string' ? commandResponse.error : null,
-          code: typeof commandResponse.code === 'string' ? commandResponse.code : null,
-        },
-        stateResponse: stateResponse === null ? null : {
-          command: 'get_state',
-          success: stateResponse.success === true,
-          error: typeof stateResponse.error === 'string' ? stateResponse.error : null,
-          code: typeof stateResponse.code === 'string' ? stateResponse.code : null,
-          model: isPlainObject(stateResponse.data?.model) ? {
-            provider: typeof stateResponse.data.model.provider === 'string' ? stateResponse.data.model.provider : null,
-            id: typeof stateResponse.data.model.id === 'string' ? stateResponse.data.model.id : null,
-          } : null,
-        },
+        commandResponse:
+          commandResponse === null
+            ? null
+            : {
+                command:
+                  typeof commandResponse.command === "string" ? commandResponse.command : "get_available_commands",
+                success: commandResponse.success === true,
+                error: typeof commandResponse.error === "string" ? commandResponse.error : null,
+                code: typeof commandResponse.code === "string" ? commandResponse.code : null,
+              },
+        stateResponse:
+          stateResponse === null
+            ? null
+            : {
+                command: "get_state",
+                success: stateResponse.success === true,
+                error: typeof stateResponse.error === "string" ? stateResponse.error : null,
+                code: typeof stateResponse.code === "string" ? stateResponse.code : null,
+                model: isPlainObject(stateResponse.data?.model)
+                  ? {
+                      provider:
+                        typeof stateResponse.data.model.provider === "string"
+                          ? stateResponse.data.model.provider
+                          : null,
+                      id: typeof stateResponse.data.model.id === "string" ? stateResponse.data.model.id : null,
+                    }
+                  : null,
+              },
         commands,
         notices,
         modelCallObserved,
@@ -921,15 +1237,15 @@ export function rpcProbeSession({
       if (exitInfo !== null && readerClosed) finish();
     };
     try {
-      outFd = openSync(stdoutPath, 'w');
-      errFd = openSync(stderrPath, 'w');
+      outFd = openSync(stdoutPath, "w");
+      errFd = openSync(stderrPath, "w");
       child = spawn(command, args, {
         cwd,
         env,
         shell: false,
         windowsHide: true,
-        detached: platform !== 'win32',
-        stdio: ['pipe', 'pipe', errFd],
+        detached: platform !== "win32",
+        stdio: ["pipe", "pipe", errFd],
       });
     } catch (error) {
       finish(errorCode(error));
@@ -940,7 +1256,11 @@ export function rpcProbeSession({
     reader = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     let requestSent = false;
     const closeInput = () => {
-      try { child.stdin.end(); } catch { /* already closed */ }
+      try {
+        child.stdin.end();
+      } catch {
+        /* already closed */
+      }
     };
     const send = (frame) => {
       try {
@@ -951,11 +1271,15 @@ export function rpcProbeSession({
         return false;
       }
     };
-    reader.on('line', (line) => {
+    reader.on("line", (line) => {
       lines += 1;
-      try { writeSync(outFd, `${line}\n`); } catch { /* keep parsing */ }
+      try {
+        writeSync(outFd, `${line}\n`);
+      } catch {
+        /* keep parsing */
+      }
       const text = String(line).trim();
-      if (text === '') return;
+      if (text === "") return;
       let frame;
       try {
         frame = JSON.parse(text);
@@ -963,46 +1287,49 @@ export function rpcProbeSession({
         invalidLines += 1;
         return;
       }
-      if (!isPlainObject(frame) || typeof frame.type !== 'string') {
+      if (!isPlainObject(frame) || typeof frame.type !== "string") {
         invalidLines += 1;
         return;
       }
       events += 1;
       eventTypes.set(frame.type, (eventTypes.get(frame.type) ?? 0) + 1);
-      if (frame.type === 'ready') {
+      if (frame.type === "ready") {
         readyFrame = frame;
         if (!requestSent) {
           requestSent = true;
-          send({ id: requestId, type: 'get_available_commands' });
-          send({ id: stateId, type: 'get_state' });
+          send({ id: requestId, type: "get_available_commands" });
+          send({ id: stateId, type: "get_state" });
         }
-      } else if (frame.type === 'response' && frame.id === requestId) {
+      } else if (frame.type === "response" && frame.id === requestId) {
         commandResponse = frame;
         if (Array.isArray(frame.data?.commands)) commands = frame.data.commands;
         if (stateResponse !== null) closeInput();
-      } else if (frame.type === 'response' && frame.id === stateId) {
+      } else if (frame.type === "response" && frame.id === stateId) {
         stateResponse = frame;
         if (commandResponse !== null) closeInput();
-      } else if (frame.type === 'available_commands_update' && Array.isArray(frame.commands)) {
+      } else if (frame.type === "available_commands_update" && Array.isArray(frame.commands)) {
         if (commands.length === 0) commands = frame.commands;
-      } else if (frame.type === 'notice') {
+      } else if (frame.type === "notice") {
         notices.push({
-          level: typeof frame.level === 'string' ? frame.level : 'info',
-          source: typeof frame.source === 'string' ? frame.source : '',
-          message: String(frame.message ?? '').slice(0, 500),
+          level: typeof frame.level === "string" ? frame.level : "info",
+          source: typeof frame.source === "string" ? frame.source : "",
+          message: String(frame.message ?? "").slice(0, 500),
         });
-      } else if (frame.type === 'agent_start' || frame.type === 'prompt_result') {
+      } else if (frame.type === "agent_start" || frame.type === "prompt_result") {
         modelCallObserved = true;
-      } else if ((frame.type === 'message_end' || frame.type === 'message_update') && frame.message?.role === 'assistant') {
+      } else if (
+        (frame.type === "message_end" || frame.type === "message_update") &&
+        frame.message?.role === "assistant"
+      ) {
         modelCallObserved = true;
       }
     });
-    reader.once('close', () => {
+    reader.once("close", () => {
       readerClosed = true;
       maybeFinish();
     });
-    child.once('error', (error) => finish(errorCode(error)));
-    child.once('close', (code, signal) => {
+    child.once("error", (error) => finish(errorCode(error)));
+    child.once("close", (code, signal) => {
       exitInfo = { code, signal };
       maybeFinish();
     });
@@ -1020,10 +1347,10 @@ export function buildChildEnv({ home, tmp, passEnv = [], source = process.env, p
   for (const name of [...BASE_ENV_NAMES, ...passEnv]) {
     if (source[name] !== undefined) env[name] = source[name];
   }
-  const fixed = { HOME: home, USERPROFILE: home, TEMP: tmp, TMP: tmp, OMP_SKIP_SETUP: '1' };
-  if (platform === 'win32') {
-    fixed.APPDATA = path.join(home, 'AppData', 'Roaming');
-    fixed.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
+  const fixed = { HOME: home, USERPROFILE: home, TEMP: tmp, TMP: tmp, OMP_SKIP_SETUP: "1" };
+  if (platform === "win32") {
+    fixed.APPDATA = path.join(home, "AppData", "Roaming");
+    fixed.LOCALAPPDATA = path.join(home, "AppData", "Local");
   } else {
     fixed.TMPDIR = tmp;
   }
@@ -1033,29 +1360,33 @@ export function buildChildEnv({ home, tmp, passEnv = [], source = process.env, p
 export function assertIsolatedHome(home, realHome, platform = process.platform) {
   const candidate = path.resolve(home);
   const real = path.resolve(realHome);
-  if (samePath(candidate, real, platform) || isSameOrInside(candidate, path.join(real, '.omp'))) {
-    throw new Error('benchmark HOME would reuse the real user configuration');
+  if (samePath(candidate, real, platform) || isSameOrInside(candidate, path.join(real, ".omp"))) {
+    throw new Error("benchmark HOME would reuse the real user configuration");
   }
   return candidate;
 }
 
 export function resolveRunArgs(args, runDir) {
-  return args.map((arg) => (typeof arg === 'string' && arg.startsWith(RUN_TOKEN) ? path.join(runDir, arg.slice(RUN_TOKEN.length)) : arg));
+  return args.map((arg) =>
+    typeof arg === "string" && arg.startsWith(RUN_TOKEN) ? path.join(runDir, arg.slice(RUN_TOKEN.length)) : arg,
+  );
 }
 
 export async function hashTree(root) {
   const digests = {};
   const walk = async (dir, prefix) => {
-    const entries = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const entries = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
     for (const entry of entries) {
       const abs = path.join(dir, entry.name);
-      const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
+      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
       if (entry.isDirectory()) await walk(abs, rel);
       else if (entry.isFile()) digests[rel] = sha256Hex(await fs.readFile(abs));
-      else digests[rel] = 'non-regular';
+      else digests[rel] = "non-regular";
     }
   };
-  await walk(root, '');
+  await walk(root, "");
   return { digests, manifestSha256: manifestDigest(digests) };
 }
 
@@ -1068,11 +1399,11 @@ export function changedFiles(before, after) {
 export async function hashUserConfig(realHome) {
   const result = {};
   for (const rel of USER_CONFIG_FILES) {
-    const file = path.join(realHome, '.omp', ...rel.split('/'));
+    const file = path.join(realHome, ".omp", ...rel.split("/"));
     try {
       result[rel] = sha256Hex(await fs.readFile(file));
     } catch (error) {
-      result[rel] = error?.code === 'ENOENT' ? 'absent' : `unreadable:${String(error?.code ?? 'error')}`;
+      result[rel] = error?.code === "ENOENT" ? "absent" : `unreadable:${String(error?.code ?? "error")}`;
     }
   }
   return result;
@@ -1081,14 +1412,14 @@ export async function hashUserConfig(realHome) {
 async function readTail(file, bytes = TAIL_READ_BYTES) {
   let handle;
   try {
-    handle = await fs.open(file, 'r');
+    handle = await fs.open(file, "r");
     const { size } = await handle.stat();
     const length = Math.min(size, bytes);
     const buffer = Buffer.alloc(length);
     await handle.read(buffer, 0, length, size - length);
-    return buffer.toString('utf8');
+    return buffer.toString("utf8");
   } catch {
-    return '';
+    return "";
   } finally {
     await handle?.close().catch(() => {});
   }
@@ -1096,34 +1427,34 @@ async function readTail(file, bytes = TAIL_READ_BYTES) {
 
 async function readSmallText(file) {
   try {
-    return await fs.readFile(file, 'utf8');
+    return await fs.readFile(file, "utf8");
   } catch {
-    return '';
+    return "";
   }
 }
 
 function runPaths(root, id) {
   const runDir = path.join(root, id);
-  const home = path.join(runDir, 'home');
-  const logs = path.join(runDir, 'logs');
-  const verifierDir = path.join(runDir, 'verifier');
+  const home = path.join(runDir, "home");
+  const logs = path.join(runDir, "logs");
+  const verifierDir = path.join(runDir, "verifier");
   return {
     runDir,
     home,
-    agentDir: path.join(home, '.omp', 'profiles', PROFILE, 'agent'),
-    appData: path.join(home, 'AppData', 'Roaming'),
-    localAppData: path.join(home, 'AppData', 'Local'),
-    workspace: path.join(runDir, 'workspace'),
-    sessions: path.join(runDir, 'sessions'),
-    tmp: path.join(runDir, 'tmp'),
-    overlay: path.join(runDir, 'overlay.yml'),
+    agentDir: path.join(home, ".omp", "profiles", PROFILE, "agent"),
+    appData: path.join(home, "AppData", "Roaming"),
+    localAppData: path.join(home, "AppData", "Local"),
+    workspace: path.join(runDir, "workspace"),
+    sessions: path.join(runDir, "sessions"),
+    tmp: path.join(runDir, "tmp"),
+    overlay: path.join(runDir, "overlay.yml"),
     logs,
-    stdout: path.join(logs, 'omp-stdout.jsonl'),
-    stderr: path.join(logs, 'omp-stderr.txt'),
+    stdout: path.join(logs, "omp-stdout.jsonl"),
+    stderr: path.join(logs, "omp-stderr.txt"),
     verifierDir,
-    verifier: path.join(verifierDir, 'verify.mjs'),
-    verifierOut: path.join(logs, 'verifier-stdout.txt'),
-    verifierErr: path.join(logs, 'verifier-stderr.txt'),
+    verifier: path.join(verifierDir, "verify.mjs"),
+    verifierOut: path.join(logs, "verifier-stdout.txt"),
+    verifierErr: path.join(logs, "verifier-stderr.txt"),
   };
 }
 
@@ -1134,22 +1465,30 @@ function displayArgv(argv, promptSha256) {
 
 // Freehand counts as active only when the profile reports the exact requested preset.
 function evaluateSetup(variant, outputs, preset) {
-  if (variant === 'stock') {
-    const list = parseJsonObjectLoose(outputs['stock-plugin-list']);
-    if (!Array.isArray(list?.npm)) return { ok: false, reason: 'stock profile plugin list is unreadable' };
+  if (variant === "stock") {
+    const list = parseJsonObjectLoose(outputs["stock-plugin-list"]);
+    if (!Array.isArray(list?.npm)) return { ok: false, reason: "stock profile plugin list is unreadable" };
     const entry = list.npm.find((item) => item?.name === PLUGIN);
-    if (entry?.enabled === true) return { ok: false, reason: 'stock profile lists Freehand as enabled' };
-    return { ok: true, activation: { method: 'none', freehandListed: entry !== undefined, freehandEnabled: false } };
+    if (entry?.enabled === true) return { ok: false, reason: "stock profile lists Freehand as enabled" };
+    return { ok: true, activation: { method: "none", freehandListed: entry !== undefined, freehandEnabled: false } };
   }
-  const list = parseJsonObjectLoose(outputs['freehand-plugin-list']);
+  const list = parseJsonObjectLoose(outputs["freehand-plugin-list"]);
   const entry = Array.isArray(list?.npm) ? list.npm.find((item) => item?.name === PLUGIN) : undefined;
-  if (entry?.enabled !== true) return { ok: false, reason: 'Freehand plugin is not enabled in the disposable profile' };
-  const config = parseJsonObjectLoose(outputs['freehand-config-list']);
+  if (entry?.enabled !== true) return { ok: false, reason: "Freehand plugin is not enabled in the disposable profile" };
+  const config = parseJsonObjectLoose(outputs["freehand-config-list"]);
   const effective = config?.settings?.preset ?? null;
-  if (effective !== preset) return { ok: false, reason: `profile resolves Freehand preset ${JSON.stringify(effective)}, not ${preset}` };
+  if (effective !== preset)
+    return { ok: false, reason: `profile resolves Freehand preset ${JSON.stringify(effective)}, not ${preset}` };
   return {
     ok: true,
-    activation: { method: 'native-profile', plugin: PLUGIN, pluginVersion: String(entry.version ?? ''), enabled: true, presetRequested: preset, presetEffective: effective },
+    activation: {
+      method: "native-profile",
+      plugin: PLUGIN,
+      pluginVersion: String(entry.version ?? ""),
+      enabled: true,
+      presetRequested: preset,
+      presetEffective: effective,
+    },
   };
 }
 
@@ -1169,9 +1508,19 @@ async function runSetup(run, ctx, paths, env) {
       stderrPath: path.join(paths.logs, `${step.name}.err`),
     });
     outputs[step.name] = await readSmallText(stdoutPath);
-    steps.push({ name: step.name, exitCode: result.exitCode ?? null, timedOut: result.timedOut === true, spawnError: result.spawnError ?? null, durationMs: result.durationMs });
+    steps.push({
+      name: step.name,
+      exitCode: result.exitCode ?? null,
+      timedOut: result.timedOut === true,
+      spawnError: result.spawnError ?? null,
+      durationMs: result.durationMs,
+    });
     if (result.exitCode !== 0 || result.timedOut || result.spawnError) {
-      return { ok: false, reason: `${step.name} failed (exit ${result.exitCode ?? 'none'}${result.spawnError ? `, ${result.spawnError}` : ''})`, steps };
+      return {
+        ok: false,
+        reason: `${step.name} failed (exit ${result.exitCode ?? "none"}${result.spawnError ? `, ${result.spawnError}` : ""})`,
+        steps,
+      };
     }
   }
   return { ...evaluateSetup(run.variant, outputs, ctx.config.freehandPreset), steps };
@@ -1189,25 +1538,40 @@ async function executeRun(run, ctx) {
     pairOrder: run.pairOrder,
     position: run.position,
     argv: displayArgv(run.argv, run.promptSha256),
-    status: 'error',
+    status: "error",
     startedAt: ctx.deps.now().toISOString(),
   };
   try {
-    for (const dir of [paths.workspace, paths.logs, paths.sessions, paths.tmp, paths.agentDir, paths.appData, paths.localAppData, paths.verifierDir]) {
+    for (const dir of [
+      paths.workspace,
+      paths.logs,
+      paths.sessions,
+      paths.tmp,
+      paths.agentDir,
+      paths.appData,
+      paths.localAppData,
+      paths.verifierDir,
+    ]) {
       await fs.mkdir(dir, { recursive: true });
     }
     assertIsolatedHome(paths.home, ctx.config.realHome, ctx.deps.platform);
     await materializeFixture(fixture, paths.workspace);
     const before = await hashTree(paths.workspace);
-    if (before.manifestSha256 !== fixture.manifestSha256) throw new Error(`pristine workspace for ${run.fixture} does not match its manifest`);
-    await fs.writeFile(paths.overlay, OVERLAY_YAML, 'utf8');
-    if (ctx.config.modelsConfig) await fs.copyFile(ctx.config.modelsConfig, path.join(paths.agentDir, 'models.yml'));
-    const env = buildChildEnv({ home: paths.home, tmp: paths.tmp, passEnv: ctx.config.passEnv, source: ctx.deps.sourceEnv });
+    if (before.manifestSha256 !== fixture.manifestSha256)
+      throw new Error(`pristine workspace for ${run.fixture} does not match its manifest`);
+    await fs.writeFile(paths.overlay, OVERLAY_YAML, "utf8");
+    if (ctx.config.modelsConfig) await fs.copyFile(ctx.config.modelsConfig, path.join(paths.agentDir, "models.yml"));
+    const env = buildChildEnv({
+      home: paths.home,
+      tmp: paths.tmp,
+      passEnv: ctx.config.passEnv,
+      source: ctx.deps.sourceEnv,
+    });
     const setup = await runSetup(run, ctx, paths, env);
     record.setupSteps = setup.steps;
     record.activation = setup.activation ?? null;
     if (!setup.ok) {
-      record.status = 'activation-failed';
+      record.status = "activation-failed";
       record.error = redact(setup.reason, ctx.redaction);
       return record;
     }
@@ -1226,7 +1590,7 @@ async function executeRun(run, ctx) {
     const after = await hashTree(paths.workspace);
     let verification = { attempted: false, passed: false };
     if (!omp.spawnError) {
-      await fs.writeFile(paths.verifier, buildVerifierSource(fixture.checks), 'utf8');
+      await fs.writeFile(paths.verifier, buildVerifierSource(fixture.checks), "utf8");
       const check = await ctx.deps.runProcess({
         command: process.execPath,
         args: [paths.verifier, paths.workspace],
@@ -1237,12 +1601,21 @@ async function executeRun(run, ctx) {
         stdoutPath: paths.verifierOut,
         stderrPath: paths.verifierErr,
       });
-      verification = interpretVerification({ exitCode: check.exitCode, timedOut: check.timedOut, spawnError: check.spawnError, stdoutText: await readSmallText(paths.verifierOut), redaction: ctx.redaction });
+      verification = interpretVerification({
+        exitCode: check.exitCode,
+        timedOut: check.timedOut,
+        spawnError: check.spawnError,
+        stdoutText: await readSmallText(paths.verifierOut),
+        redaction: ctx.redaction,
+      });
       record.verifyMs = check.durationMs;
     }
-    const stopReason = omp.timedOut ? 'runner-timeout'
-      : stderrText.includes('--max-time reached') ? 'max-time'
-        : omp.exitCode === 3 || usage.costCapSignal || stderrText.includes('Cost cap reached') ? 'cost-cap'
+    const stopReason = omp.timedOut
+      ? "runner-timeout"
+      : stderrText.includes("--max-time reached")
+        ? "max-time"
+        : omp.exitCode === 3 || usage.costCapSignal || stderrText.includes("Cost cap reached")
+          ? "cost-cap"
           : null;
     record.ompExit = {
       code: omp.exitCode ?? null,
@@ -1257,16 +1630,20 @@ async function executeRun(run, ctx) {
     record.usage = usage;
     record.verification = verification;
     record.elapsedMs = omp.durationMs;
-    record.workspace = { sha256Before: before.manifestSha256, sha256After: after.manifestSha256, changedFiles: changedFiles(before.digests, after.digests) };
+    record.workspace = {
+      sha256Before: before.manifestSha256,
+      sha256After: after.manifestSha256,
+      changedFiles: changedFiles(before.digests, after.digests),
+    };
     if (omp.spawnError) {
-      record.status = 'error';
+      record.status = "error";
       record.error = redact(`OMP did not start: ${omp.spawnError}`, ctx.redaction);
     } else {
-      record.status = verification.passed ? 'verified' : 'unverified';
+      record.status = verification.passed ? "verified" : "unverified";
     }
     return record;
   } catch (error) {
-    record.status = 'error';
+    record.status = "error";
     record.error = redact(String(error?.message ?? error), ctx.redaction);
     return record;
   } finally {
@@ -1287,27 +1664,34 @@ function buildContext(config, env, root) {
     deps: env,
     root,
     fixtures: [],
-    redaction: { secrets: secretEnvPairs(env.sourceEnv), paths: [[config.realHome, '<home>'], [root.dir, '<bench-root>']] },
+    redaction: {
+      secrets: secretEnvPairs(env.sourceEnv),
+      paths: [
+        [config.realHome, "<home>"],
+        [root.dir, "<bench-root>"],
+      ],
+    },
   };
 }
 
 async function readOmpVersion(ctx) {
-  const dir = path.join(ctx.root.dir, 'version');
+  const dir = path.join(ctx.root.dir, "version");
   await fs.mkdir(dir, { recursive: true });
   const result = await ctx.deps.runProcess({
     command: ctx.config.ompCommand,
-    args: ['--version'],
+    args: ["--version"],
     cwd: dir,
     env: buildChildEnv({ home: dir, tmp: dir, source: ctx.deps.sourceEnv }),
     timeoutMs: VERSION_TIMEOUT_MS,
     graceMs: KILL_GRACE_MS,
-    stdoutPath: path.join(dir, 'version.out'),
-    stderrPath: path.join(dir, 'version.err'),
+    stdoutPath: path.join(dir, "version.out"),
+    stderrPath: path.join(dir, "version.err"),
   });
-  if (result.spawnError || result.exitCode !== 0) throw new Error(`OMP --version failed (${result.spawnError ?? `exit ${result.exitCode}`}); check --omp`);
-  const text = await readSmallText(path.join(dir, 'version.out'));
+  if (result.spawnError || result.exitCode !== 0)
+    throw new Error(`OMP --version failed (${result.spawnError ?? `exit ${result.exitCode}`}); check --omp`);
+  const text = await readSmallText(path.join(dir, "version.out"));
   const match = /omp\/(\S+)/.exec(text);
-  return match ? match[1] : redact(text.trim().split(/\r?\n/)[0] ?? '', ctx.redaction).slice(0, 80);
+  return match ? match[1] : redact(text.trim().split(/\r?\n/)[0] ?? "", ctx.redaction).slice(0, 80);
 }
 
 // Each fixture's external verifier must fail on the seeded pristine copy and pass on the fixed copy.
@@ -1315,14 +1699,14 @@ async function readOmpVersion(ctx) {
 async function preflightFixtures(ctx, fixtures) {
   const results = [];
   for (const fixture of fixtures) {
-    const dir = path.join(ctx.root.dir, 'preflight', fixture.id);
-    const verifier = path.join(dir, 'verify.mjs');
+    const dir = path.join(ctx.root.dir, "preflight", fixture.id);
+    const verifier = path.join(dir, "verify.mjs");
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(verifier, buildVerifierSource(fixture.checks), 'utf8');
+    await fs.writeFile(verifier, buildVerifierSource(fixture.checks), "utf8");
     const outcome = {};
-    for (const label of ['pristine', 'fixed']) {
+    for (const label of ["pristine", "fixed"]) {
       const workspace = path.join(dir, label);
-      await materializeFixture(buildFixture(fixture.id, { fixed: label === 'fixed' }), workspace);
+      await materializeFixture(buildFixture(fixture.id, { fixed: label === "fixed" }), workspace);
       const check = await ctx.deps.runProcess({
         command: process.execPath,
         args: [verifier, workspace],
@@ -1333,13 +1717,31 @@ async function preflightFixtures(ctx, fixtures) {
         stdoutPath: path.join(dir, `${label}.out`),
         stderrPath: path.join(dir, `${label}.err`),
       });
-      outcome[label] = interpretVerification({ exitCode: check.exitCode, timedOut: check.timedOut, spawnError: check.spawnError, stdoutText: await readSmallText(path.join(dir, `${label}.out`)), redaction: ctx.redaction });
+      outcome[label] = interpretVerification({
+        exitCode: check.exitCode,
+        timedOut: check.timedOut,
+        spawnError: check.spawnError,
+        stdoutText: await readSmallText(path.join(dir, `${label}.out`)),
+        redaction: ctx.redaction,
+      });
     }
-    const ok = outcome.pristine.outputValid && !outcome.pristine.passed && outcome.pristine.checksFailed === fixture.bugModules && outcome.fixed.passed === true;
-    if (!ok) throw new Error(`fixture ${fixture.id} preflight failed: pristine failed checks ${outcome.pristine.checksFailed} (expected ${fixture.bugModules}), fixed passed ${outcome.fixed.passed}`);
-    results.push({ id: fixture.id, bugModules: fixture.bugModules, pristineFailedChecks: outcome.pristine.checksFailed, fixedPassed: outcome.fixed.passed === true });
+    const ok =
+      outcome.pristine.outputValid &&
+      !outcome.pristine.passed &&
+      outcome.pristine.checksFailed === fixture.bugModules &&
+      outcome.fixed.passed === true;
+    if (!ok)
+      throw new Error(
+        `fixture ${fixture.id} preflight failed: pristine failed checks ${outcome.pristine.checksFailed} (expected ${fixture.bugModules}), fixed passed ${outcome.fixed.passed}`,
+      );
+    results.push({
+      id: fixture.id,
+      bugModules: fixture.bugModules,
+      pristineFailedChecks: outcome.pristine.checksFailed,
+      fixedPassed: outcome.fixed.passed === true,
+    });
   }
-  await fs.rm(path.join(ctx.root.dir, 'preflight'), { recursive: true, force: true });
+  await fs.rm(path.join(ctx.root.dir, "preflight"), { recursive: true, force: true });
   return results;
 }
 
@@ -1363,16 +1765,32 @@ export async function runBenchmark(config, deps = {}) {
       freehandPreset: config.freehandPreset,
       repoRoot: config.repoRoot,
     });
-    if (!plan.parity.ok) throw new Error(`plan parity failed: ${plan.parity.mismatches.join('; ')}`);
+    if (!plan.parity.ok) throw new Error(`plan parity failed: ${plan.parity.mismatches.join("; ")}`);
     const records = [];
     for (const run of plan.runs) {
       env.log(`[${run.sequence}/${plan.runs.length}] ${run.id}`);
       const record = await executeRun(run, ctx);
       records.push(record);
-      if (config.failFast && (record.status === 'error' || record.status === 'activation-failed' || record.ompExit?.ok === false)) break;
+      if (
+        config.failFast &&
+        (record.status === "error" || record.status === "activation-failed" || record.ompExit?.ok === false)
+      )
+        break;
     }
     const userConfigAfter = await hashUserConfig(config.realHome);
-    return buildMatrixReport({ config, ompVersion, fixtures: ctx.fixtures, preflight, plan, records, started, finished: env.now(), userConfigBefore, userConfigAfter, root });
+    return buildMatrixReport({
+      config,
+      ompVersion,
+      fixtures: ctx.fixtures,
+      preflight,
+      plan,
+      records,
+      started,
+      finished: env.now(),
+      userConfigBefore,
+      userConfigAfter,
+      root,
+    });
   } finally {
     if (!config.keepRuns) await fs.rm(root.dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -1381,17 +1799,20 @@ export async function runBenchmark(config, deps = {}) {
 function probeExtensionEvidence(commands, variant) {
   const list = Array.isArray(commands) ? commands.filter(isPlainObject) : [];
   const freehand = list.find((command) => command.name === FREEHAND_COMMAND);
-  const extensionCommands = list.filter((command) => command.source === 'extension');
-  const observed = freehand?.source === 'extension';
+  const extensionCommands = list.filter((command) => command.source === "extension");
+  const observed = freehand?.source === "extension";
   return {
-    expected: variant === 'freehand',
+    expected: variant === "freehand",
     observed,
-    ok: variant === 'freehand' ? observed : !observed,
+    ok: variant === "freehand" ? observed : !observed,
     command: FREEHAND_COMMAND,
-    source: typeof freehand?.source === 'string' ? freehand.source : null,
+    source: typeof freehand?.source === "string" ? freehand.source : null,
     commandCount: list.length,
     extensionCommandCount: extensionCommands.length,
-    extensionCommands: extensionCommands.map((command) => String(command.name ?? '')).filter(Boolean).sort(),
+    extensionCommands: extensionCommands
+      .map((command) => String(command.name ?? ""))
+      .filter(Boolean)
+      .sort(),
   };
 }
 
@@ -1402,17 +1823,33 @@ async function probeVariant(variant, ctx) {
   const paths = runPaths(ctx.root.dir, `probe-${variant}`);
   const record = { variant, ok: false, reason: null };
   try {
-    for (const dir of [paths.workspace, paths.logs, paths.sessions, paths.tmp, paths.agentDir, paths.appData, paths.localAppData]) {
+    for (const dir of [
+      paths.workspace,
+      paths.logs,
+      paths.sessions,
+      paths.tmp,
+      paths.agentDir,
+      paths.appData,
+      paths.localAppData,
+    ]) {
       await fs.mkdir(dir, { recursive: true });
     }
     assertIsolatedHome(paths.home, ctx.config.realHome, ctx.deps.platform);
-    await fs.writeFile(paths.overlay, OVERLAY_YAML, 'utf8');
+    await fs.writeFile(paths.overlay, OVERLAY_YAML, "utf8");
     const env = buildChildEnv({ home: paths.home, tmp: paths.tmp, source: ctx.deps.sourceEnv });
     delete env.HTTP_PROXY;
     delete env.HTTPS_PROXY;
-    env.NO_PROXY = '127.0.0.1,localhost';
+    env.NO_PROXY = "127.0.0.1,localhost";
     env.no_proxy = env.NO_PROXY;
-    const setup = await runSetup({ variant, setup: buildSetupSteps({ variant, repoRoot: ctx.config.repoRoot, freehandPreset: ctx.config.freehandPreset }) }, ctx, paths, env);
+    const setup = await runSetup(
+      {
+        variant,
+        setup: buildSetupSteps({ variant, repoRoot: ctx.config.repoRoot, freehandPreset: ctx.config.freehandPreset }),
+      },
+      ctx,
+      paths,
+      env,
+    );
     record.setup = { ok: setup.ok, activation: setup.activation ?? null, steps: setup.steps };
     if (!setup.ok) {
       record.reason = redact(setup.reason, ctx.redaction);
@@ -1420,11 +1857,11 @@ async function probeVariant(variant, ctx) {
     }
     const modelFixture = await writeProbeModelsConfig(paths.agentDir);
     record.modelFixture = {
-      native: 'models.yml',
+      native: "models.yml",
       provider: PROBE_PROVIDER,
       model: PROBE_MODEL_ID,
       baseUrl: PROBE_BASE_URL,
-      credential: 'unused dummy literal',
+      credential: "unused dummy literal",
       sha256: modelFixture.sha256,
     };
     let rpc;
@@ -1447,26 +1884,37 @@ async function probeVariant(variant, ctx) {
     }
     const extension = probeExtensionEvidence(rpc.commands, variant);
     const modelCallObserved = rpc.modelCallObserved === true;
-    const response = rpc.commandResponse === null || rpc.commandResponse === undefined ? null : {
-      command: typeof rpc.commandResponse.command === 'string' ? rpc.commandResponse.command : 'get_available_commands',
-      success: rpc.commandResponse.success === true,
-      error: typeof rpc.commandResponse.error === 'string' ? redact(rpc.commandResponse.error, ctx.redaction) : null,
-      code: typeof rpc.commandResponse.code === 'string' ? rpc.commandResponse.code : null,
-    };
-    const state = rpc.stateResponse === null || rpc.stateResponse === undefined ? null : {
-      success: rpc.stateResponse.success === true,
-      error: typeof rpc.stateResponse.error === 'string' ? redact(rpc.stateResponse.error, ctx.redaction) : null,
-      code: typeof rpc.stateResponse.code === 'string' ? rpc.stateResponse.code : null,
-      model: isPlainObject(rpc.stateResponse.model) ? {
-        provider: typeof rpc.stateResponse.model.provider === 'string' ? rpc.stateResponse.model.provider : null,
-        id: typeof rpc.stateResponse.model.id === 'string' ? rpc.stateResponse.model.id : null,
-      } : null,
-    };
+    const response =
+      rpc.commandResponse === null || rpc.commandResponse === undefined
+        ? null
+        : {
+            command:
+              typeof rpc.commandResponse.command === "string" ? rpc.commandResponse.command : "get_available_commands",
+            success: rpc.commandResponse.success === true,
+            error:
+              typeof rpc.commandResponse.error === "string" ? redact(rpc.commandResponse.error, ctx.redaction) : null,
+            code: typeof rpc.commandResponse.code === "string" ? rpc.commandResponse.code : null,
+          };
+    const state =
+      rpc.stateResponse === null || rpc.stateResponse === undefined
+        ? null
+        : {
+            success: rpc.stateResponse.success === true,
+            error: typeof rpc.stateResponse.error === "string" ? redact(rpc.stateResponse.error, ctx.redaction) : null,
+            code: typeof rpc.stateResponse.code === "string" ? rpc.stateResponse.code : null,
+            model: isPlainObject(rpc.stateResponse.model)
+              ? {
+                  provider:
+                    typeof rpc.stateResponse.model.provider === "string" ? rpc.stateResponse.model.provider : null,
+                  id: typeof rpc.stateResponse.model.id === "string" ? rpc.stateResponse.model.id : null,
+                }
+              : null,
+          };
     record.control = {
-      mode: 'rpc',
+      mode: "rpc",
       ready: rpc.ready === true,
       protocolVersion: rpc.protocolVersion ?? null,
-      command: 'get_available_commands',
+      command: "get_available_commands",
       response,
       exitCode: rpc.exitCode ?? null,
       signal: rpc.signal ?? null,
@@ -1484,30 +1932,38 @@ async function probeVariant(variant, ctx) {
       invalidLines: rpc.coverage?.invalidLines ?? 0,
       eventTypes: rpc.coverage?.eventTypes ?? {},
       notices: (rpc.notices ?? []).map((notice) => ({
-        level: String(notice?.level ?? 'info'),
-        source: String(notice?.source ?? ''),
-        message: redact(String(notice?.message ?? ''), ctx.redaction),
+        level: String(notice?.level ?? "info"),
+        source: String(notice?.source ?? ""),
+        message: redact(String(notice?.message ?? ""), ctx.redaction),
       })),
     };
     record.modelCallObserved = modelCallObserved;
-    record.stderrTail = redact((await readTail(paths.stderr, TAIL_READ_BYTES)).slice(-STDERR_TAIL_CHARS), ctx.redaction);
+    record.stderrTail = redact(
+      (await readTail(paths.stderr, TAIL_READ_BYTES)).slice(-STDERR_TAIL_CHARS),
+      ctx.redaction,
+    );
     const reasons = [];
     if (rpc.spawnError) reasons.push(`OMP RPC did not start: ${rpc.spawnError}`);
-    if (rpc.timedOut) reasons.push('OMP RPC timed out before the command catalog was read');
-    if (state === null) reasons.push('OMP RPC did not answer get_state');
-    else if (state.success !== true) reasons.push(`get_state failed: ${state.error ?? state.code ?? 'unknown error'}`);
-    else if (state.model?.provider !== PROBE_PROVIDER || state.model?.id !== PROBE_MODEL_ID) reasons.push(`active model ${state.model?.provider ?? '?'}/${state.model?.id ?? '?'} is not ${PROBE_MODEL}`);
-    if (rpc.ready !== true) reasons.push('OMP RPC did not emit ready');
-    if (response === null) reasons.push('OMP RPC did not answer get_available_commands');
-    else if (response.success !== true) reasons.push(`get_available_commands failed: ${response.error ?? response.code ?? 'unknown error'}`);
-    if (!extension.ok) reasons.push(variant === 'freehand'
-      ? `Freehand extension command "${FREEHAND_COMMAND}" is not in the RPC catalog`
-      : `stock profile exposes the Freehand extension command "${FREEHAND_COMMAND}"`);
-    if (modelCallObserved) reasons.push('an agent turn or assistant usage was observed during an offline probe');
-    if (rpc.exitCode !== 0) reasons.push(`OMP RPC exited ${rpc.exitCode ?? 'without a code'}`);
-    if (!(rpc.coverage?.events > 0)) reasons.push('OMP RPC emitted no JSON frames');
+    if (rpc.timedOut) reasons.push("OMP RPC timed out before the command catalog was read");
+    if (state === null) reasons.push("OMP RPC did not answer get_state");
+    else if (state.success !== true) reasons.push(`get_state failed: ${state.error ?? state.code ?? "unknown error"}`);
+    else if (state.model?.provider !== PROBE_PROVIDER || state.model?.id !== PROBE_MODEL_ID)
+      reasons.push(`active model ${state.model?.provider ?? "?"}/${state.model?.id ?? "?"} is not ${PROBE_MODEL}`);
+    if (rpc.ready !== true) reasons.push("OMP RPC did not emit ready");
+    if (response === null) reasons.push("OMP RPC did not answer get_available_commands");
+    else if (response.success !== true)
+      reasons.push(`get_available_commands failed: ${response.error ?? response.code ?? "unknown error"}`);
+    if (!extension.ok)
+      reasons.push(
+        variant === "freehand"
+          ? `Freehand extension command "${FREEHAND_COMMAND}" is not in the RPC catalog`
+          : `stock profile exposes the Freehand extension command "${FREEHAND_COMMAND}"`,
+      );
+    if (modelCallObserved) reasons.push("an agent turn or assistant usage was observed during an offline probe");
+    if (rpc.exitCode !== 0) reasons.push(`OMP RPC exited ${rpc.exitCode ?? "without a code"}`);
+    if (!(rpc.coverage?.events > 0)) reasons.push("OMP RPC emitted no JSON frames");
     record.ok = reasons.length === 0;
-    record.reason = record.ok ? null : redact(reasons.join('; '), ctx.redaction);
+    record.reason = record.ok ? null : redact(reasons.join("; "), ctx.redaction);
     return record;
   } catch (error) {
     record.reason = redact(String(error?.message ?? error), ctx.redaction);
@@ -1528,11 +1984,22 @@ export async function runProbe(config, deps = {}) {
     for (const variant of VARIANTS) variants[variant] = await probeVariant(variant, ctx);
     return {
       schema: SCHEMA,
-      mode: 'probe',
+      mode: "probe",
       startedAt: started.toISOString(),
       finishedAt: env.now().toISOString(),
-      modelFixture: { native: 'models.yml', provider: PROBE_PROVIDER, model: PROBE_MODEL_ID, baseUrl: PROBE_BASE_URL, credential: 'unused dummy literal' },
-      freehand: { plugin: PLUGIN, repo: config.repoRoot, manifestVersion: config.freehandVersion, presetRequested: config.freehandPreset },
+      modelFixture: {
+        native: "models.yml",
+        provider: PROBE_PROVIDER,
+        model: PROBE_MODEL_ID,
+        baseUrl: PROBE_BASE_URL,
+        credential: "unused dummy literal",
+      },
+      freehand: {
+        plugin: PLUGIN,
+        repo: config.repoRoot,
+        manifestVersion: config.freehandVersion,
+        presetRequested: config.freehandPreset,
+      },
       variants,
       ok: variants.stock.ok && variants.freehand.ok,
       note: 'No provider account or model call: the probe writes a native models.yml whose only provider is loopback (127.0.0.1:1) with the dummy literal apiKey "unused", then reads OMP RPC\'s slash-command catalog. The Freehand catalog entry is the activation evidence; an agent turn or assistant usage fails the probe.',
@@ -1567,20 +2034,23 @@ function sumComplete(records, read) {
 }
 
 export function summarizeVariant(records) {
-  const executed = records.filter((record) => record.status === 'verified' || record.status === 'unverified');
-  const verified = records.filter((record) => record.status === 'verified').length;
+  const executed = records.filter((record) => record.status === "verified" || record.status === "unverified");
+  const verified = records.filter((record) => record.status === "verified").length;
   const ompOk = executed.filter((record) => record.ompExit?.ok === true).length;
   const complete = (record) => record.usage?.complete === true;
   const token = (key) => (record) => (complete(record) ? record.usage.tokens[key] : null);
   const totals = {
-    input: sumComplete(executed, token('input')),
-    output: sumComplete(executed, token('output')),
-    cacheRead: sumComplete(executed, token('cacheRead')),
-    cacheWrite: sumComplete(executed, token('cacheWrite')),
-    totalTokens: sumComplete(executed, token('totalTokens')),
+    input: sumComplete(executed, token("input")),
+    output: sumComplete(executed, token("output")),
+    cacheRead: sumComplete(executed, token("cacheRead")),
+    cacheWrite: sumComplete(executed, token("cacheWrite")),
+    totalTokens: sumComplete(executed, token("totalTokens")),
     costUsd: sumComplete(executed, (record) => (complete(record) ? record.usage.costUsd : null)),
   };
-  const cacheBase = totals.input !== null && totals.cacheRead !== null && totals.cacheWrite !== null ? totals.input + totals.cacheRead + totals.cacheWrite : null;
+  const cacheBase =
+    totals.input !== null && totals.cacheRead !== null && totals.cacheWrite !== null
+      ? totals.input + totals.cacheRead + totals.cacheWrite
+      : null;
   const elapsed = executed.map((record) => record.elapsedMs).filter(isFiniteNumber);
   const meanElapsed = mean(elapsed);
   return {
@@ -1592,7 +2062,10 @@ export function summarizeVariant(records) {
     ompExitOkRate: executed.length > 0 ? round(ompOk / executed.length) : null,
     harnessFailures: records.length - executed.length,
     statusCounts: countBy(records, (record) => record.status),
-    stopReasons: countBy(executed.filter((record) => record.ompExit?.stopReason), (record) => record.ompExit.stopReason),
+    stopReasons: countBy(
+      executed.filter((record) => record.ompExit?.stopReason),
+      (record) => record.ompExit.stopReason,
+    ),
     completeUsageRuns: executed.filter(complete).length,
     contextKnownRuns: executed.filter((record) => isFiniteNumber(record.usage?.contextTokens)).length,
     costUnknownRuns: executed.filter((record) => !isFiniteNumber(record.usage?.costUsd)).length,
@@ -1603,7 +2076,8 @@ export function summarizeVariant(records) {
   };
 }
 
-const ratio = (stock, freehand) => (isFiniteNumber(stock) && isFiniteNumber(freehand) && stock > 0 ? round(freehand / stock) : null);
+const ratio = (stock, freehand) =>
+  isFiniteNumber(stock) && isFiniteNumber(freehand) && stock > 0 ? round(freehand / stock) : null;
 
 export function compareVariants(stock, freehand) {
   const pair = (a, b) => ({ stock: a, freehand: b, ratioFreehandOverStock: ratio(a, b) });
@@ -1612,12 +2086,12 @@ export function compareVariants(stock, freehand) {
     totalTokens: pair(stock.totals.totalTokens, freehand.totals.totalTokens),
     costUsd: pair(stock.totals.costUsd, freehand.totals.costUsd),
     medianElapsedMs: pair(stock.medianElapsedMs, freehand.medianElapsedMs),
-    note: 'A ratio is null unless both sides are complete. Read it with the caveats: n is small and this is one model at one effort.',
+    note: "A ratio is null unless both sides are complete. Read it with the caveats: n is small and this is one model at one effort.",
   };
 }
 
 function checkExecutedParity(records) {
-  const strip = (argv) => argv.filter((arg) => arg !== '--no-extensions');
+  const strip = (argv) => argv.filter((arg) => arg !== "--no-extensions");
   const groups = new Map();
   for (const record of records) {
     const key = `${record.fixture}#${record.repeat}`;
@@ -1627,12 +2101,14 @@ function checkExecutedParity(records) {
   const mismatches = [];
   let pairs = 0;
   for (const [key, group] of groups) {
-    const stock = group.find((record) => record.variant === 'stock');
-    const freehand = group.find((record) => record.variant === 'freehand');
+    const stock = group.find((record) => record.variant === "stock");
+    const freehand = group.find((record) => record.variant === "freehand");
     if (!stock || !freehand) continue;
     pairs += 1;
-    if (stock.workspace?.sha256Before !== freehand.workspace?.sha256Before) mismatches.push(`${key}: pristine workspace differs`);
-    if (JSON.stringify(strip(stock.argv)) !== JSON.stringify(strip(freehand.argv))) mismatches.push(`${key}: executed argv differs beyond --no-extensions`);
+    if (stock.workspace?.sha256Before !== freehand.workspace?.sha256Before)
+      mismatches.push(`${key}: pristine workspace differs`);
+    if (JSON.stringify(strip(stock.argv)) !== JSON.stringify(strip(freehand.argv)))
+      mismatches.push(`${key}: executed argv differs beyond --no-extensions`);
   }
   return { ok: mismatches.length === 0, pairs, mismatches };
 }
@@ -1647,24 +2123,36 @@ const fixtureMeta = (fixture) => ({
 });
 
 const ISOLATION = Object.freeze([
-  '--profile omp-bench (fresh per run, under the run root)',
-  '--offline --no-lsp --no-context-files --no-rules',
-  '--only-mcp=bench-none',
-  '--config overlay with memory.backend off',
-  '--session-dir inside the run directory',
-  'stock: --no-extensions; freehand: plugin linked and preset set in its profile, no --no-extensions',
+  "--profile omp-bench (fresh per run, under the run root)",
+  "--offline --no-lsp --no-context-files --no-rules",
+  "--only-mcp=bench-none",
+  "--config overlay with memory.backend off",
+  "--session-dir inside the run directory",
+  "stock: --no-extensions; freehand: plugin linked and preset set in its profile, no --no-extensions",
 ]);
 
-function buildMatrixReport({ config, ompVersion, fixtures, preflight, plan, records, started, finished, userConfigBefore, userConfigAfter, root }) {
+function buildMatrixReport({
+  config,
+  ompVersion,
+  fixtures,
+  preflight,
+  plan,
+  records,
+  started,
+  finished,
+  userConfigBefore,
+  userConfigAfter,
+  root,
+}) {
   const variantRecords = (variant) => records.filter((record) => record.variant === variant);
-  const stockRuns = variantRecords('stock');
-  const freehandRuns = variantRecords('freehand');
+  const stockRuns = variantRecords("stock");
+  const freehandRuns = variantRecords("freehand");
   const stock = summarizeVariant(stockRuns);
   const freehand = summarizeVariant(freehandRuns);
   const userUnchanged = JSON.stringify(userConfigBefore) === JSON.stringify(userConfigAfter);
   return {
     schema: SCHEMA,
-    mode: 'matrix',
+    mode: "matrix",
     startedAt: started.toISOString(),
     finishedAt: finished.toISOString(),
     ompCommand: config.ompCommand,
@@ -1680,8 +2168,20 @@ function buildMatrixReport({ config, ompVersion, fixtures, preflight, plan, reco
       passEnvNames: config.passEnv,
       modelsConfigProvided: config.modelsConfig !== undefined,
     },
-    freehand: { plugin: PLUGIN, repo: config.repoRoot, manifestVersion: config.freehandVersion, presetRequested: config.freehandPreset, activation: 'native OMP profile: plugin link, plugin config set, verified by plugin list and plugin config list before each run' },
-    budget: { perRunMaxCostUsd: config.maxCostUsd, runs: plan.runs.length, plannedMaxCostUsd: config.plannedMaxCostUsd, ceilings: CEILINGS },
+    freehand: {
+      plugin: PLUGIN,
+      repo: config.repoRoot,
+      manifestVersion: config.freehandVersion,
+      presetRequested: config.freehandPreset,
+      activation:
+        "native OMP profile: plugin link, plugin config set, verified by plugin list and plugin config list before each run",
+    },
+    budget: {
+      perRunMaxCostUsd: config.maxCostUsd,
+      runs: plan.runs.length,
+      plannedMaxCostUsd: config.plannedMaxCostUsd,
+      ceilings: CEILINGS,
+    },
     fixtures: fixtures.map(fixtureMeta),
     fixturePreflight: preflight,
     plan: { runs: plan.runs.length, executed: records.length, notRun: plan.runs.length - records.length },
@@ -1704,12 +2204,21 @@ function buildMatrixReport({ config, ompVersion, fixtures, preflight, plan, reco
 function describeMatrixPlan(config, fixtures, plan) {
   return {
     schema: SCHEMA,
-    mode: 'plan',
+    mode: "plan",
     executed: false,
-    note: 'Nothing was spawned and no model was called. Add --execute to run exactly this plan through OMP (model calls).',
+    note: "Nothing was spawned and no model was called. Add --execute to run exactly this plan through OMP (model calls).",
     ompCommand: config.ompCommand,
-    freehand: { repo: config.repoRoot, manifestVersion: config.freehandVersion, presetRequested: config.freehandPreset },
-    budget: { perRunMaxCostUsd: config.maxCostUsd, runs: plan.runs.length, plannedMaxCostUsd: config.plannedMaxCostUsd, ceilings: CEILINGS },
+    freehand: {
+      repo: config.repoRoot,
+      manifestVersion: config.freehandVersion,
+      presetRequested: config.freehandPreset,
+    },
+    budget: {
+      perRunMaxCostUsd: config.maxCostUsd,
+      runs: plan.runs.length,
+      plannedMaxCostUsd: config.plannedMaxCostUsd,
+      ceilings: CEILINGS,
+    },
     fixtures: fixtures.map(fixtureMeta),
     parity: plan.parity,
     runs: plan.runs.map((run) => ({
@@ -1728,25 +2237,37 @@ function describeMatrixPlan(config, fixtures, plan) {
 function describeProbePlan(config) {
   return {
     schema: SCHEMA,
-    mode: 'probe-plan',
+    mode: "probe-plan",
     executed: false,
-    note: 'Nothing was spawned and no provider account is used. Add --execute to write the loopback models.yml, run native setup and read OMP RPC\'s slash-command catalog; no model call.',
+    note: "Nothing was spawned and no provider account is used. Add --execute to write the loopback models.yml, run native setup and read OMP RPC's slash-command catalog; no model call.",
     ompCommand: config.ompCommand,
-    modelFixture: { native: 'models.yml', provider: PROBE_PROVIDER, model: PROBE_MODEL_ID, baseUrl: PROBE_BASE_URL, credential: 'unused dummy literal' },
-    freehand: { repo: config.repoRoot, manifestVersion: config.freehandVersion, presetRequested: config.freehandPreset },
+    modelFixture: {
+      native: "models.yml",
+      provider: PROBE_PROVIDER,
+      model: PROBE_MODEL_ID,
+      baseUrl: PROBE_BASE_URL,
+      credential: "unused dummy literal",
+    },
+    freehand: {
+      repo: config.repoRoot,
+      manifestVersion: config.freehandVersion,
+      presetRequested: config.freehandPreset,
+    },
     steps: VARIANTS.map((variant) => ({
       variant,
-      setup: buildSetupSteps({ variant, repoRoot: config.repoRoot, freehandPreset: config.freehandPreset }).map((step) => ({ name: step.name, args: step.args })),
+      setup: buildSetupSteps({ variant, repoRoot: config.repoRoot, freehandPreset: config.freehandPreset }).map(
+        (step) => ({ name: step.name, args: step.args }),
+      ),
       rpc: {
         args: buildProbeRpcArgs({ variant }),
-        request: { id: `probe-${variant}-commands`, type: 'get_available_commands' },
-        expect: variant === 'freehand' ? `extension command ${FREEHAND_COMMAND}` : 'no Freehand extension command',
+        request: { id: `probe-${variant}-commands`, type: "get_available_commands" },
+        expect: variant === "freehand" ? `extension command ${FREEHAND_COMMAND}` : "no Freehand extension command",
       },
     })),
   };
 }
 export function exitCodeFor(report) {
-  if (report.mode === 'probe') return report.ok ? 0 : 1;
+  if (report.mode === "probe") return report.ok ? 0 : 1;
   const harness = report.variants.stock.summary.harnessFailures + report.variants.freehand.summary.harnessFailures;
   return report.guards.userConfig.unchanged && harness === 0 ? 0 : 1;
 }
@@ -1764,7 +2285,7 @@ Offline probe (real OMP startup, loopback models.yml, RPC command catalog, no cr
 
 Options:
   --model <id>           OMP model, passed as --model. Required for a matrix run.
-  --effort <level>       One of ${EFFORTS.join(', ')}. Passed as --thinking.
+  --effort <level>       One of ${EFFORTS.join(", ")}. Passed as --thinking.
   --max-time <dur>       Per-run OMP --max-time: seconds, or 10m / 1h. Above 0, at most ${CEILINGS.maxTimeSec}s.
   --max-cost <usd>       Per-run OMP --max-cost in USD. Above 0, at most ${CEILINGS.maxCostUsdPerRun}.
   --repeats <n>          Repeats per fixture and variant, 1-${CEILINGS.maxRepeats}. Default ${DEFAULT_REPEATS}.
@@ -1817,7 +2338,20 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       ? describeProbePlan(config)
       : (() => {
           const fixtures = config.fixtures.map((id) => buildFixture(id));
-          return describeMatrixPlan(config, fixtures, buildMatrixPlan({ fixtures, repeats: config.repeats, model: config.model, effort: config.effort, maxTimeSec: config.maxTimeSec, maxCostUsd: config.maxCostUsd, freehandPreset: config.freehandPreset, repoRoot: config.repoRoot }));
+          return describeMatrixPlan(
+            config,
+            fixtures,
+            buildMatrixPlan({
+              fixtures,
+              repeats: config.repeats,
+              model: config.model,
+              effort: config.effort,
+              maxTimeSec: config.maxTimeSec,
+              maxCostUsd: config.maxCostUsd,
+              freehandPreset: config.freehandPreset,
+              repoRoot: config.repoRoot,
+            }),
+          );
         })();
     stdout(`${JSON.stringify(preview, null, 2)}\n`);
     return 0;
@@ -1827,7 +2361,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const text = `${JSON.stringify(report, null, 2)}\n`;
     if (config.out) {
       await fs.mkdir(path.dirname(config.out), { recursive: true });
-      await fs.writeFile(config.out, text, 'utf8');
+      await fs.writeFile(config.out, text, "utf8");
       stderr(`report written: ${config.out}\n`);
     } else {
       stdout(text);
@@ -1841,7 +2375,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
 const isEntry = (() => {
   try {
-    return process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+    return (
+      process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    );
   } catch {
     return false;
   }

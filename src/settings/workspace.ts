@@ -1,16 +1,67 @@
 // Settings workspace state machine and rendering; row model lives in workspace-rows.ts.
-import {configuredTargetIds, getTargetConfig, presetReferences, targetDefaultDraft} from "../settings.ts";
-import type {ConfigTarget} from "../settings.ts";
-import {clipConfigText, configOverlayOptions, configSectionStrip, createConfigEditorComponent, createTerminalInputParser, followListCursor, padConfigText, settingsViewport, visibleTextWidth, wrapConfigLines, wrapConfigText} from "../config-editor.ts";
-import type {ConfigEditorComponent, ConfigEditorHost, ConfigEditorOptions, ConfigEditorTheme} from "./config-editor-types.ts";
-import type {ConfigEditorContext} from "./config-editor.ts";
-import {PRESET_SECTIONS, buildTargetReviewLines, configEditorField} from "../ui.ts";
-import {modelKey} from "../common.ts";
-import {plural, singleLineText} from "../format.ts";
-import type {PresetDraft} from "../ui.ts";
-import type {WorkspaceAction, WorkspaceActionOptions, WorkspaceTab, SettingsWorkspaceComponent, SwScope, SwListKey, SwMode, SwRow, SwConfirm, SwWorkspaceUi, SwPreset} from "./workspace-types.ts";
-import {swTabs, swTabLabels, swPresetsTab, swConfigTab, swKindWords, swMinColumns, swMinRows, swWideColumns, swOnboardingHint, swBuiltinLockedNotice} from "./workspace-types.ts";
-import {swCycle, swListContentWidth, swReadOnlyReason, swEffectiveSourceLine, swLiveBanner, swSelectedLine, swBuildModelRows, swBuildRoleRows, swBuildPresetRows, swBuildAdvancedRows} from "./workspace-rows.ts";
+import { configuredTargetIds, getTargetConfig, presetReferences, targetDefaultDraft } from "../settings.ts";
+import type { ConfigTarget } from "../settings.ts";
+import {
+  clipConfigText,
+  configOverlayOptions,
+  configSectionStrip,
+  createConfigEditorComponent,
+  createTerminalInputParser,
+  followListCursor,
+  padConfigText,
+  settingsViewport,
+  visibleTextWidth,
+  wrapConfigLines,
+  wrapConfigText,
+} from "../config-editor.ts";
+import type {
+  ConfigEditorComponent,
+  ConfigEditorHost,
+  ConfigEditorOptions,
+  ConfigEditorTheme,
+} from "./config-editor-types.ts";
+import type { ConfigEditorContext } from "./config-editor.ts";
+import { PRESET_SECTIONS, buildTargetReviewLines, configEditorField } from "../ui.ts";
+import { modelKey } from "../common.ts";
+import { plural, singleLineText } from "../format.ts";
+import type { PresetDraft } from "../ui.ts";
+import type {
+  WorkspaceAction,
+  WorkspaceActionOptions,
+  WorkspaceTab,
+  SettingsWorkspaceComponent,
+  SwScope,
+  SwListKey,
+  SwMode,
+  SwRow,
+  SwConfirm,
+  SwWorkspaceUi,
+  SwPreset,
+} from "./workspace-types.ts";
+import {
+  swTabs,
+  swTabLabels,
+  swPresetsTab,
+  swConfigTab,
+  swKindWords,
+  swMinColumns,
+  swMinRows,
+  swWideColumns,
+  swOnboardingHint,
+  swBuiltinLockedNotice,
+} from "./workspace-types.ts";
+import {
+  swCycle,
+  swListContentWidth,
+  swReadOnlyReason,
+  swEffectiveSourceLine,
+  swLiveBanner,
+  swSelectedLine,
+  swBuildModelRows,
+  swBuildRoleRows,
+  swBuildPresetRows,
+  swBuildAdvancedRows,
+} from "./workspace-rows.ts";
 export function createSettingsWorkspaceComponent(
   options: WorkspaceActionOptions,
   currentModel: string | null,
@@ -37,7 +88,10 @@ export function createSettingsWorkspaceComponent(
   };
 
   let selectedTarget: ConfigTarget = { kind: "role", id: "default" };
-  let tabIndex = Math.max(0, swTabs.findIndex((tab) => tab.id === (options.initialTab ?? "targets")));
+  let tabIndex = Math.max(
+    0,
+    swTabs.findIndex((tab) => tab.id === (options.initialTab ?? "targets")),
+  );
   let scope: SwScope = "roles";
   const cursor: Record<SwListKey, number> = { models: 0, roles: 0, presets: 0, advanced: 0 };
   const listOffsets = { ...cursor };
@@ -113,7 +167,8 @@ export function createSettingsWorkspaceComponent(
       enablePresetKey: false,
       supportsInheritance: true,
       supportsSnapshot: true,
-      reviewLines: (next) => buildTargetReviewLines(prefs, target, before, defaults, next, options.inventory.roleModels),
+      reviewLines: (next) =>
+        buildTargetReviewLines(prefs, target, before, defaults, next, options.inventory.roleModels),
       topTabs: {
         labels: swTabLabels,
         active: swConfigTab,
@@ -204,7 +259,10 @@ export function createSettingsWorkspaceComponent(
         }
         openConfirm(
           "Confirm reset · all model & role configs",
-          [...row.detailLines, "This cannot be undone from here. Press Enter to reset every model and role config, or Esc to go back."],
+          [
+            ...row.detailLines,
+            "This cannot be undone from here. Press Enter to reset every model and role config, or Esc to go back.",
+          ],
           { kind: "reset-all-targets" },
         );
         return;
@@ -245,9 +303,15 @@ export function createSettingsWorkspaceComponent(
   };
 
   const fit = (text: string, width: number) => clipConfigText(text, Math.max(1, width));
-  const selectedBanner = (width: number) => theme.bold(theme.fg("accent", fit(swSelectedLine(prefs, selectedTarget), width)));
+  const selectedBanner = (width: number) =>
+    theme.bold(theme.fg("accent", fit(swSelectedLine(prefs, selectedTarget), width)));
 
-  const renderOverlay = (view: { title: string; lines: string[]; scroll: number }, footer: string, cols: number, rows: number): string[] => {
+  const renderOverlay = (
+    view: { title: string; lines: string[]; scroll: number },
+    footer: string,
+    cols: number,
+    rows: number,
+  ): string[] => {
     const { width: viewportWidth, padding } = settingsViewport(cols);
     const W = viewportWidth - 4;
     const inner = Math.max(1, W - 2);
@@ -321,26 +385,37 @@ export function createSettingsWorkspaceComponent(
     const sub: string[] = [];
     if (tab === "targets") {
       const scopeText = scope === "roles" ? "[Roles] / Models" : "Roles / [Models]";
-      sub.push(theme.fg("accent", fit(`Scope: ${scopeText}  ·  ${list.length} listed  ·  r Roles · m Models · ←/→ or Space switch`, W)));
+      sub.push(
+        theme.fg(
+          "accent",
+          fit(`Scope: ${scopeText}  ·  ${list.length} listed  ·  r Roles · m Models · ←/→ or Space switch`, W),
+        ),
+      );
       if (noConfigs) sub.push(theme.fg("warning", fit(swOnboardingHint, W)));
     } else if (tab === "presets") {
       sub.push(theme.fg("accent", fit("Preset preview → 3 Config for the selected target", W)));
     }
-    const actions = tab === "targets"
-      ? "Enter select → 2 Presets · ←/→ scope · / search · ? details"
-      : tab === "presets"
-        ? "Enter → 3 Config · r rename · d/x delete · / search · ? details"
-        : "Enter run · ? details";
+    const actions =
+      tab === "targets"
+        ? "Enter select → 2 Presets · ←/→ scope · / search · ? details"
+        : tab === "presets"
+          ? "Enter → 3 Config · r rename · d/x delete · / search · ? details"
+          : "Enter run · ? details";
     const nav = `↑/↓ move · Tab/1-4 tabs · ${wide ? "[/] scroll · " : ""}Esc close`;
     const foot: string[] = [theme.fg("muted", "─".repeat(W))];
     if (notice) foot.push(theme.fg("warning", fit(`! ${notice}`, W)));
     const navRows = Math.max(0, rows - header.length - sub.length - foot.length - 1);
-    foot.push(...wrapConfigText(`${actions} · ${nav}`, W, 2).slice(0, navRows).map((line) => theme.fg("muted", line)));
+    foot.push(
+      ...wrapConfigText(`${actions} · ${nav}`, W, 2)
+        .slice(0, navRows)
+        .map((line) => theme.fg("muted", line)),
+    );
     const bodyHeight = rows - header.length - sub.length - foot.length;
     const sel = currentRowIndex();
 
     const renderList = (listWidth: number, cap: number): string[] => {
-      if (!list.length) return [theme.fg("muted", fit("Nothing to show here. Press → for Roles or Esc to close.", listWidth))];
+      if (!list.length)
+        return [theme.fg("muted", fit("Nothing to show here. Press → for Roles or Esc to close.", listWidth))];
       const key = listKey();
       const start = followListCursor(listOffsets[key], sel, cap, list.length);
       listOffsets[key] = start;
@@ -356,7 +431,9 @@ export function createSettingsWorkspaceComponent(
         const badge = item.badge ? ` ${item.badge}` : "";
         const budget = Math.max(4, listWidth - visibleTextWidth(prefix) - visibleTextWidth(badge));
         const line = padConfigText(`${prefix}${clipConfigText(item.label, budget)}${badge}`, listWidth);
-        out.push(active ? theme.bold(theme.fg("accent", clipConfigText(line, listWidth))) : clipConfigText(line, listWidth));
+        out.push(
+          active ? theme.bold(theme.fg("accent", clipConfigText(line, listWidth))) : clipConfigText(line, listWidth),
+        );
       }
       return out;
     };
@@ -402,13 +479,17 @@ export function createSettingsWorkspaceComponent(
       if (lastTooSmall) {
         return [
           theme.bold(theme.fg("warning", fit("Freehand settings", cols))),
-          theme.fg("muted", fit(`Resize terminal to at least ${swMinColumns}x${swMinRows} (now ${cols}x${rows}).`, cols)),
+          theme.fg(
+            "muted",
+            fit(`Resize terminal to at least ${swMinColumns}x${swMinRows} (now ${cols}x${rows}).`, cols),
+          ),
           theme.fg("muted", fit("Esc to close", cols)),
         ].slice(0, rows);
       }
       if (embedded) return embedded.render(cols);
       if (mode?.kind === "detail") return renderOverlay(mode, "↑/↓/PgUp/PgDn scroll · ? or Esc back", cols, rows);
-      if (mode?.kind === "confirm") return renderOverlay(mode.confirm, "↑/↓/PgUp/PgDn scroll · Enter confirm · Esc back", cols, rows);
+      if (mode?.kind === "confirm")
+        return renderOverlay(mode.confirm, "↑/↓/PgUp/PgDn scroll · Enter confirm · Esc back", cols, rows);
       if (mode?.kind === "search") return renderSearch(mode, cols, rows);
       return renderBrowse(cols, rows);
     },
@@ -466,7 +547,9 @@ export function createSettingsWorkspaceComponent(
           if (key === "escape") {
             mode = undefined;
           } else if (key === "backspace") {
-            mode = mode.query ? { kind: "search", query: Array.from(mode.query).slice(0, -1).join(""), index: 0 } : undefined;
+            mode = mode.query
+              ? { kind: "search", query: Array.from(mode.query).slice(0, -1).join(""), index: 0 }
+              : undefined;
           } else if ((key === "up" || key === "down") && matches.length > 0) {
             mode.index = swCycle(mode.index, key === "up" ? -1 : 1, matches.length);
           } else if (key === "enter") {

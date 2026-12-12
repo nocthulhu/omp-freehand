@@ -43,7 +43,8 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
   entries.forEach((entry, index) => {
     indexById.set(entry.id, index);
     const group = indexByGroup.get(entry.group);
-    if (group) group.push(index); else indexByGroup.set(entry.group, [index]);
+    if (group) group.push(index);
+    else indexByGroup.set(entry.group, [index]);
   });
   const indexes: number[] = [];
   for (const edit of input.changes.toolEdits) {
@@ -84,9 +85,10 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
     const index = indexById.get(edit.id);
     if (index !== undefined) removeFrom(index, textTokens(entries[index]!.text) - textTokens(edit.replacement));
   }
-  for (const group of input.changes.omitGroups) for (const index of indexByGroup.get(group) ?? []) removeFrom(index, textTokens(entries[index]!.text));
+  for (const group of input.changes.omitGroups)
+    for (const index of indexByGroup.get(group) ?? []) removeFrom(index, textTokens(entries[index]!.text));
   if (input.changes.notesChanged) {
-    const current = new Map(input.changes.notes.filter(note => note.id).map(note => [note.id!, note.text]));
+    const current = new Map(input.changes.notes.filter((note) => note.id).map((note) => [note.id!, note.text]));
     entries.forEach((entry, index) => {
       if (entry.role !== "note") return;
       const next = current.get(entry.id);
@@ -107,14 +109,32 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
       if (index > earliest) tailTokens += Math.max(0, tokens - (removedByIndex.get(index) ?? 0));
     }
   }
-  const prices = cachePrices({ input: input.inputCost, cacheRead: input.cacheReadCost, cacheWrite: input.cacheWriteCost });
-  const cold = cacheIsCold({ model: input.model, lastModel: input.lastModel, lastRequestAt: input.lastRequestAt, now: input.now });
-  const economics = assessCleanupEconomics({ removedTokens, tailTokens, prices, cold, requestsSoFar: input.requestsSoFar });
+  const prices = cachePrices({
+    input: input.inputCost,
+    cacheRead: input.cacheReadCost,
+    cacheWrite: input.cacheWriteCost,
+  });
+  const cold = cacheIsCold({
+    model: input.model,
+    lastModel: input.lastModel,
+    lastRequestAt: input.lastRequestAt,
+    now: input.now,
+  });
+  const economics = assessCleanupEconomics({
+    removedTokens,
+    tailTokens,
+    prices,
+    cold,
+    requestsSoFar: input.requestsSoFar,
+  });
   const reason: CacheEditDecision["reason"] =
-    economics.reason === "cold-cache" ? "cold-cache"
-    : economics.reason === "tail-small" ? "last-8k"
-    : economics.reason === "not-yet" ? "deferred"
-    : "break-even";
+    economics.reason === "cold-cache"
+      ? "cold-cache"
+      : economics.reason === "tail-small"
+        ? "last-8k"
+        : economics.reason === "not-yet"
+          ? "deferred"
+          : "break-even";
   return {
     apply: economics.pays,
     breakEvenCalls: economics.breakEvenRequests,

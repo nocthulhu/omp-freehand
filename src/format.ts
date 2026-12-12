@@ -38,10 +38,14 @@ export function plural(n: number, word: string): string {
 
 // Strip control characters (except tab/newline) and slice by code units.
 export function safeText(v: unknown, max = 320): string {
-  return String(v ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").slice(0, max);
+  return String(v ?? "")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
+    .slice(0, max);
 }
 
 // safeText plus collapse CR/LF/tab runs to one space and trim: one line.
 export function singleLineText(text: unknown, max = 320): string {
-  return safeText(text, max).replace(/[\r\n\t]+/g, " ").trim();
+  return safeText(text, max)
+    .replace(/[\r\n\t]+/g, " ")
+    .trim();
 }

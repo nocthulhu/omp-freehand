@@ -97,6 +97,6 @@ declare module "@oh-my-pi/pi-coding-agent/internal-urls/local-root" {
       getArtifactsDir?: () => string | null;
       getSessionId?: () => string | null;
     },
-    platform?: string
+    platform?: string,
   ): string;
 }

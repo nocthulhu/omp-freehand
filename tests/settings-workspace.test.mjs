@@ -50,7 +50,8 @@ function mountWorkspace(overrides = {}, { columns = 132, rows = 36, currentModel
     active: { preset: "freehand", source: "global" },
     liveAgents: null,
     liveModels: null,
-    explain: "Line 1: Active preset freehand\nLine 2: Tools bash+coordination\nLine 3: Compaction last-resort\nLine 4: End of explanation",
+    explain:
+      "Line 1: Active preset freehand\nLine 2: Tools bash+coordination\nLine 3: Compaction last-resort\nLine 4: End of explanation",
   };
   const options = {
     ...base,
@@ -66,31 +67,54 @@ function mountWorkspace(overrides = {}, { columns = 132, rows = 36, currentModel
   let size = { columns, rows };
   let renders = 0;
   let result;
-  const host = { size: () => size, requestRender: () => { renders++; } };
-  const component = createSettingsWorkspaceComponent(options, currentModel, host, plainTheme, (action) => { result = action; });
+  const host = {
+    size: () => size,
+    requestRender: () => {
+      renders++;
+    },
+  };
+  const component = createSettingsWorkspaceComponent(options, currentModel, host, plainTheme, (action) => {
+    result = action;
+  });
   return {
     component,
     frame: (width = size.columns) => component.render(width),
-    press: (...keys) => { for (const key of keys) component.handleInput(key); },
-    resize: (nextColumns, nextRows) => { size = { columns: nextColumns, rows: nextRows }; },
-    get result() { return result; },
-    get renders() { return renders; },
+    press: (...keys) => {
+      for (const key of keys) component.handleInput(key);
+    },
+    resize: (nextColumns, nextRows) => {
+      size = { columns: nextColumns, rows: nextRows };
+    },
+    get result() {
+      return result;
+    },
+    get renders() {
+      return renders;
+    },
   };
 }
 
 function customDriver(columns = 120, rows = 34) {
   const driver = { component: undefined, result: undefined };
-  driver.ready = new Promise((resolve) => { driver.opened = resolve; });
-  driver.custom = (factory) => new Promise((resolve) => {
-    driver.component = factory(
-      { size: () => ({ columns, rows }), requestRender: () => {} },
-      plainTheme,
-      {},
-      (action) => { driver.result = action; resolve(action); },
-    );
-    driver.opened(driver.component);
+  driver.ready = new Promise((resolve) => {
+    driver.opened = resolve;
   });
-  driver.press = (...keys) => { for (const key of keys) driver.component.handleInput(key); };
+  driver.custom = (factory) =>
+    new Promise((resolve) => {
+      driver.component = factory(
+        { size: () => ({ columns, rows }), requestRender: () => {} },
+        plainTheme,
+        {},
+        (action) => {
+          driver.result = action;
+          resolve(action);
+        },
+      );
+      driver.opened(driver.component);
+    });
+  driver.press = (...keys) => {
+    for (const key of keys) driver.component.handleInput(key);
+  };
   driver.frame = () => driver.component.render(columns);
   return driver;
 }
@@ -104,12 +128,23 @@ function assertWidth(lines, width, label) {
 async function coreHost(t, opt = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fh-ws-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const zNode = { optional() { return this; } };
+  const zNode = {
+    optional() {
+      return this;
+    },
+  };
   const z = new Proxy({}, { get: () => () => zNode });
   const model = opt.model ?? { provider: "test", id: "model", api: "anthropic-messages" };
   let config = { ...(opt.config ?? {}) };
   let selection = ["bash", "read", "grep", "task", "write", "edit"];
-  const events = {}, commands = {}, tools = {}, notifications = [], dialogs = [], writes = [], queue = [], confirmQueue = [];
+  const events = {},
+    commands = {},
+    tools = {},
+    notifications = [],
+    dialogs = [],
+    writes = [],
+    queue = [],
+    confirmQueue = [];
   const ctx = {
     agent: opt.agent ?? { kind: "main" },
     cwd: dir,
@@ -122,7 +157,15 @@ async function coreHost(t, opt = {}) {
     sessionManager: {
       getSessionId: () => opt.sessionId ?? "root",
       getBranch: () => [],
-      getUsageStatistics: () => ({ cost: 0, subagentCost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 }),
+      getUsageStatistics: () => ({
+        cost: 0,
+        subagentCost: 0,
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+      }),
     },
     ui: {
       notify: (x, type) => notifications.push({ x, type }),
@@ -146,28 +189,38 @@ async function coreHost(t, opt = {}) {
   };
   const pi = {
     zod: z,
-    on: (name, fn) => { events[name] = fn; },
-    registerTool: (definition) => { tools[definition.name] = definition; },
-    registerCommand: (name, definition) => { commands[name] = definition; },
+    on: (name, fn) => {
+      events[name] = fn;
+    },
+    registerTool: (definition) => {
+      tools[definition.name] = definition;
+    },
+    registerCommand: (name, definition) => {
+      commands[name] = definition;
+    },
     getActiveTools: () => selection.slice(),
     getAllTools: () => [...new Set([...selection, ...Object.keys(tools)])].map((name) => ({ name })),
-    setActiveTools: async (names) => { selection = names.slice(); },
+    setActiveTools: async (names) => {
+      selection = names.slice();
+    },
     getThinkingLevel: () => "high",
     setThinkingLevel: () => {},
     appendEntry: async () => {},
   };
   const readSettings = opt.readSettings ?? (async () => ({ ...config }));
-  const writeSetting = opt.writeSetting ?? (async (_name, _cwd, key, value) => {
-    writes.push({ key, value });
-    config = { ...config, [key]: value };
-  });
+  const writeSetting =
+    opt.writeSetting ??
+    (async (_name, _cwd, key, value) => {
+      writes.push({ key, value });
+      config = { ...config, [key]: value };
+    });
   const host = opt.host ?? {
     routingInventory: async () => ({
       roles: ["default", "task", "scout"],
       roleModels: { default: "test/model", task: "test/other" },
       models: ["test/model", "test/other"],
     }),
-    matchedRoles: (_ctx, roles) => roles.includes("default") ? ["default"] : [],
+    matchedRoles: (_ctx, roles) => (roles.includes("default") ? ["default"] : []),
   };
   freehand(pi, {
     nativeSettings: true,
@@ -177,7 +230,11 @@ async function coreHost(t, opt = {}) {
     host,
   });
   await events.session_start({}, ctx);
-  t.after(async () => { try { await events.session_shutdown?.({}, ctx); } catch {} });
+  t.after(async () => {
+    try {
+      await events.session_shutdown?.({}, ctx);
+    } catch {}
+  });
   return {
     ctx,
     notifications,
@@ -185,9 +242,16 @@ async function coreHost(t, opt = {}) {
     writes,
     queue,
     confirmQueue,
-    get config() { return config; },
-    setConfig: (next) => { config = next; },
-    run: async (command) => { await commands.freehand.handler(command, ctx); return notifications.at(-1)?.x ?? ""; },
+    get config() {
+      return config;
+    },
+    setConfig: (next) => {
+      config = next;
+    },
+    run: async (command) => {
+      await commands.freehand.handler(command, ctx);
+      return notifications.at(-1)?.x ?? "";
+    },
   };
 }
 
@@ -238,13 +302,15 @@ test("four tabs, persistent target/session headers, Tab/backtab, digits 1–4, a
     assert.ok(text.includes("Selected: Role default"), `${initialTab} starts on the default OMP role`);
     if (initialTab === "targets") assert.ok(text.includes("Scope: [Roles] / Models"));
   }
-
 });
 test("wide, narrow, and compact viewports stay within width and expose the expected detail flow", () => {
   const ws = mountWorkspace();
   ws.press("m", KEY.enter, "1");
   const wide = ws.frame(120);
-  assert.ok(wide.some((line) => line.includes("│")), "wide viewport uses a two-pane split");
+  assert.ok(
+    wide.some((line) => line.includes("│")),
+    "wide viewport uses a two-pane split",
+  );
   assertWidth(wide, 120, "wide");
 
   ws.resize(64, 20);
@@ -253,7 +319,10 @@ test("wide, narrow, and compact viewports stay within width and expose the expec
   assertWidth(narrow, 64, "narrow");
   ws.press("?");
   const detail = ws.frame(64);
-  assert.ok(detail.some((line) => line.includes("Model · test/model")), "? opens the scrollable detail view");
+  assert.ok(
+    detail.some((line) => line.includes("Model · test/model")),
+    "? opens the scrollable detail view",
+  );
   assertWidth(detail, 64, "narrow detail");
   ws.press(KEY.esc);
   assert.equal(ws.result, undefined);
@@ -268,7 +337,10 @@ test("wide, narrow, and compact viewports stay within width and expose the expec
 
   ws.resize(36, 10);
   const compact = ws.frame(36);
-  assert.ok(compact.some((line) => line.includes("Resize terminal")), "compact view requests a resize");
+  assert.ok(
+    compact.some((line) => line.includes("Resize terminal")),
+    "compact view requests a resize",
+  );
   assertWidth(compact, 36, "compact");
   ws.press(KEY.enter, "4", "/");
   assert.equal(ws.result, undefined, "non-Esc keys are ignored below the minimum size");
@@ -307,8 +379,12 @@ test("bracketed paste is ignored outside search; search accepts isolated paste i
   const advanced = mountWorkspace({ initialTab: "advanced", explain: unsafeExplain });
   advanced.press(KEY.enter);
   const sanitized = advanced.frame().join("\n");
-  for (const line of advanced.frame()) assert.ok(!/[\x00-\x1f\x7f-\x9f]/.test(line), "rendered details contain no ANSI/control characters");
-  assert.ok(sanitized.includes("Injected [31mRED[0m text  more"), "unsafe control bytes are removed without losing adjacent text");
+  for (const line of advanced.frame())
+    assert.ok(!/[\x00-\x1f\x7f-\x9f]/.test(line), "rendered details contain no ANSI/control characters");
+  assert.ok(
+    sanitized.includes("Injected [31mRED[0m text  more"),
+    "unsafe control bytes are removed without losing adjacent text",
+  );
   assertWidth(advanced.frame(), 132, "sanitized detail");
 });
 
@@ -333,10 +409,16 @@ test("Roles are the initial target scope; Models and Roles shortcuts preserve or
   const defaultRole = frame.indexOf("▸ default [inherit]");
   const unlistedRole = frame.indexOf("orphan [Guided OMP] [unlisted]");
   const discoveredRole = frame.indexOf("scout [inherit]");
-  assert.ok(defaultRole >= 0 && unlistedRole > defaultRole && discoveredRole > unlistedRole, "default role precedes configured-unlisted and discovered roles");
+  assert.ok(
+    defaultRole >= 0 && unlistedRole > defaultRole && discoveredRole > unlistedRole,
+    "default role precedes configured-unlisted and discovered roles",
+  );
   assert.ok(!frame.includes("default [inherit] [default]"), "default role has no redundant default badge");
   ws.press("?");
-  assert.ok(ws.frame().join("\n").includes("Default is OMP's default model role"), "details explain the default OMP role");
+  assert.ok(
+    ws.frame().join("\n").includes("Default is OMP's default model role"),
+    "details explain the default OMP role",
+  );
   ws.press(KEY.esc);
 
   ws.press("m");
@@ -345,7 +427,10 @@ test("Roles are the initial target scope; Models and Roles shortcuts preserve or
   const current = frame.indexOf("test/model [inherit]");
   const unlisted = frame.indexOf("test/unlisted [Guided OMP]");
   const discovered = frame.indexOf("test/discovered [inherit]");
-  assert.ok(current >= 0 && unlisted > current && discovered > unlisted, "current model precedes configured-unlisted and discovered models");
+  assert.ok(
+    current >= 0 && unlisted > current && discovered > unlisted,
+    "current model precedes configured-unlisted and discovered models",
+  );
   assert.ok(frame.includes("[unlisted]"));
 
   ws.press(KEY.right);
@@ -363,12 +448,18 @@ test("Roles are the initial target scope; Models and Roles shortcuts preserve or
 test("wide target pane adapts to long labels and badges with a stable bounded divider", () => {
   const longRole = `plugin-${"operations-".repeat(3)}role-id`;
   const cappedRole = `extension-${"segment-".repeat(5)}role`;
-  const ws = mountWorkspace({
-    snapshot: { preferences: { targetConfigs: targetConfigs({}, { [longRole]: "guided", [cappedRole]: "guided" }) } },
-    inventory: { roles: ["default", longRole] },
-  }, { columns: 160 });
+  const ws = mountWorkspace(
+    {
+      snapshot: { preferences: { targetConfigs: targetConfigs({}, { [longRole]: "guided", [cappedRole]: "guided" }) } },
+      inventory: { roles: ["default", longRole] },
+    },
+    { columns: 160 },
+  );
   const initial = ws.frame(160);
-  assert.ok(initial.some((line) => line.includes(`${longRole} [Guided OMP]`)), "the pane expands beyond the former 54-column cap");
+  assert.ok(
+    initial.some((line) => line.includes(`${longRole} [Guided OMP]`)),
+    "the pane expands beyond the former 54-column cap",
+  );
   const firstDivider = initial.find((line) => line.includes("│"));
   assert.ok(firstDivider);
   const padding = firstDivider.match(/^ */)?.[0].length ?? 0;
@@ -382,7 +473,11 @@ test("wide target pane adapts to long labels and badges with a stable bounded di
   const moved = ws.frame(160);
   const movedDivider = moved.find((line) => line.includes("│"));
   assert.ok(movedDivider);
-  assert.equal(visibleTextWidth(movedDivider.slice(0, movedDivider.indexOf("│"))), firstColumn, "selection does not move the divider");
+  assert.equal(
+    visibleTextWidth(movedDivider.slice(0, movedDivider.indexOf("│"))),
+    firstColumn,
+    "selection does not move the divider",
+  );
   assertWidth(moved, 160, "wide moved long-role list");
 });
 
@@ -404,17 +499,21 @@ test("Targets show inherit, built-in, custom, override-count and Full OMP preset
   });
   ws.press("m");
   const frame = ws.frame().join("\n");
-  for (const badge of ["[inherit]", "[Unchained]", "[Pure Freehand]", "[my-preset]", "[Pure Freehand +2]", "[Full OMP]"]) {
+  for (const badge of [
+    "[inherit]",
+    "[Unchained]",
+    "[Pure Freehand]",
+    "[my-preset]",
+    "[Pure Freehand +2]",
+    "[Full OMP]",
+  ]) {
     assert.ok(frame.includes(badge), `missing target badge ${badge}`);
   }
 });
 
 test("bare model IDs warn toward Advanced; role bindings show Model > Role and shared-role shadowing", () => {
   const prefs = {
-    targetConfigs: targetConfigs(
-      { "test/model": "guided" },
-      { default: "balanced", scout: "freehand" },
-    ),
+    targetConfigs: targetConfigs({ "test/model": "guided" }, { default: "balanced", scout: "freehand" }),
   };
   const inventory = {
     models: ["test/model", "bare-only-id"],
@@ -586,7 +685,11 @@ test("Presets shows each built-in’s practical and technical paragraphs once, w
     const [name, base] = builtins[index];
     const doc = SETTING_DOCS.preset.choices[base];
     const checkParagraphs = (rows) => {
-      const paragraphs = rows.map((row) => row.trim()).join("\n").trim().split(/\n{2,}/)
+      const paragraphs = rows
+        .map((row) => row.trim())
+        .join("\n")
+        .trim()
+        .split(/\n{2,}/)
         .map((paragraph) => paragraph.replace(/\n/g, " "));
       assert.deepEqual(paragraphs.slice(0, 2), [doc.practical, doc.detail], name);
       assert.equal(paragraphs.filter((paragraph) => paragraph === doc.practical).length, 1, name);
@@ -594,7 +697,10 @@ test("Presets shows each built-in’s practical and technical paragraphs once, w
       assert.ok(paragraphs[2]?.startsWith(base === "stock" ? "Policy:" : "Progress updates:"), name);
     };
     if (index) ws.press(KEY.down);
-    const pane = ws.frame().filter((line) => line.includes("│")).map((line) => line.split("│")[1]);
+    const pane = ws
+      .frame()
+      .filter((line) => line.includes("│"))
+      .map((line) => line.split("│")[1]);
     checkParagraphs(pane.slice(1));
     ws.press("?");
     const frame = ws.frame();
@@ -608,7 +714,11 @@ test("Presets shows each built-in’s practical and technical paragraphs once, w
       const valueSection = detail.slice(detail.lastIndexOf("Effective feature values:"));
       assert.ok(valueSection.includes("Effective feature values:"), `${name} lacks effective feature values`);
       assert.match(valueSection, /• .+:/, `${name} has no rendered effective feature value`);
-      assert.doesNotMatch(valueSection, /• (Progress updates|Silent responses|Silent seconds|Max progress reminders|Context reminders|Context reminder interval|Context access|Transcript scope|Edit timing|Context edits):/, `${name} repeats summarized policy in the long list`);
+      assert.doesNotMatch(
+        valueSection,
+        /• (Progress updates|Silent responses|Silent seconds|Max progress reminders|Context reminders|Context reminder interval|Context access|Transcript scope|Edit timing|Context edits):/,
+        `${name} repeats summarized policy in the long list`,
+      );
     }
     ws.press(KEY.esc);
   }
@@ -625,49 +735,148 @@ test("Presets preview summarizes effective reminder and model-edit policy for a 
     ws.press(KEY.esc);
     return text.replace(/\s+/g, " ");
   };
-  const userOnly = "4 Advanced · On demand: meter details, transcript editor/range/rollback, image staging. Completion check requires separate approval.";
+  const userOnly =
+    "4 Advanced · On demand: meter details, transcript editor/range/rollback, image staging. Completion check requires separate approval.";
 
   const custom = mountWorkspace({
     initialTab: "presets",
-    snapshot: { preferences: { customPresets: "periodic_one=native+contextReminders:periodic+contextReminderInterval:7+contextEditing:paused" } },
+    snapshot: {
+      preferences: {
+        customPresets: "periodic_one=native+contextReminders:periodic+contextReminderInterval:7+contextEditing:paused",
+      },
+    },
   });
   custom.press(KEY.down);
   const customText = modalText(custom);
   assert.ok(customText.includes("Progress updates: Off"), "periodic custom resolves progress from its native base");
-  assert.ok(customText.includes("Context reminders: Periodic — every 7 completed tool rounds (suppressed while context edits are paused)"), "periodic custom shows its overridden interval and paused suppression");
-  assert.ok(customText.includes("Model can edit context: Tool (no transcript file)"), "periodic custom shows native model-edit access");
-  assert.ok(customText.includes("context edits Paused — saved edits held, original history sent"), "periodic custom shows paused context edits");
+  assert.ok(
+    customText.includes(
+      "Context reminders: Periodic — every 7 completed tool rounds (suppressed while context edits are paused)",
+    ),
+    "periodic custom shows its overridden interval and paused suppression",
+  );
+  assert.ok(
+    customText.includes("Model can edit context: Tool (no transcript file)"),
+    "periodic custom shows native model-edit access",
+  );
+  assert.ok(
+    customText.includes("context edits Paused — saved edits held, original history sent"),
+    "periodic custom shows paused context edits",
+  );
   assert.ok(customText.includes(userOnly), "custom preview separates user-only Advanced actions");
   custom.press(KEY.enter);
   assert.ok(custom.frame().join("\n").includes("loaded periodic_one"), "periodic custom still loads into Config");
   custom.press("s", KEY.enter);
-  assert.deepEqual(custom.result?.result?.config, { base: "native", overrides: { contextReminders: "periodic", contextReminderInterval: 7, contextEditing: "paused" } }, "periodic custom draft stays intact by value");
+  assert.deepEqual(
+    custom.result?.result?.config,
+    {
+      base: "native",
+      overrides: { contextReminders: "periodic", contextReminderInterval: 7, contextEditing: "paused" },
+    },
+    "periodic custom draft stays intact by value",
+  );
 
   const ws = mountWorkspace({ initialTab: "presets" });
   const expectations = [
-    [2, "Unchained", ["Progress updates: Off", "Context reminders: Off", "Model can edit context: Transcript file (transcript scope Full); timing Immediate"]],
-    [3, "Pure Freehand", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Transcript file (transcript scope Safe); timing Immediate"]],
-    [4, "Freehand + Basic Tools", ["Model can edit context: Tool + file (transcript scope Safe)", "Hybrid profile memory tools: Lean — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled)"]],
-    [5, "Freehand + OMP Tools", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool + file (transcript scope Safe); timing Cache-aware"]],
-    [8, "Headless / Automation", ["Progress updates: Off", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file); timing Cache-aware"]],
-    [11, "Balanced", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file); timing Cache-aware"]],
-    [12, "Guided OMP", ["Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)", "Context reminders: Adaptive", "Model can edit context: Tool (no transcript file)"]],
-    [14, "Full OMP", ["Policy: Full OMP (stock) bypass — no progress or context reminders, no model context edits, and Freehand stays out completely."]],
+    [
+      2,
+      "Unchained",
+      [
+        "Progress updates: Off",
+        "Context reminders: Off",
+        "Model can edit context: Transcript file (transcript scope Full); timing Immediate",
+      ],
+    ],
+    [
+      3,
+      "Pure Freehand",
+      [
+        "Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)",
+        "Context reminders: Adaptive",
+        "Model can edit context: Transcript file (transcript scope Safe); timing Immediate",
+      ],
+    ],
+    [
+      4,
+      "Freehand + Basic Tools",
+      [
+        "Model can edit context: Tool + file (transcript scope Safe)",
+        "Hybrid profile memory tools: Lean — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled)",
+      ],
+    ],
+    [
+      5,
+      "Freehand + OMP Tools",
+      [
+        "Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)",
+        "Context reminders: Adaptive",
+        "Model can edit context: Tool + file (transcript scope Safe); timing Cache-aware",
+      ],
+    ],
+    [
+      8,
+      "Headless / Automation",
+      [
+        "Progress updates: Off",
+        "Context reminders: Adaptive",
+        "Model can edit context: Tool (no transcript file); timing Cache-aware",
+      ],
+    ],
+    [
+      11,
+      "Balanced",
+      [
+        "Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)",
+        "Context reminders: Adaptive",
+        "Model can edit context: Tool (no transcript file); timing Cache-aware",
+      ],
+    ],
+    [
+      12,
+      "Guided OMP",
+      [
+        "Progress updates: On — 5 silent responses OR 60s silent (cap 3 per silence streak)",
+        "Context reminders: Adaptive",
+        "Model can edit context: Tool (no transcript file)",
+      ],
+    ],
+    [
+      14,
+      "Full OMP",
+      [
+        "Policy: Full OMP (stock) bypass — no progress or context reminders, no model context edits, and Freehand stays out completely.",
+      ],
+    ],
   ];
   let cursor = 0;
   for (const [row, name, fragments] of expectations) {
-    while (cursor < row) { ws.press(KEY.down); cursor++; }
+    while (cursor < row) {
+      ws.press(KEY.down);
+      cursor++;
+    }
     const text = modalText(ws);
     for (const fragment of fragments) assert.ok(text.includes(fragment), `${name} preview is missing: ${fragment}`);
     if (name === "Full OMP") {
-      assert.doesNotMatch(text, /Effective feature values:/, "stock keeps the bypass instead of an effective-value list");
+      assert.doesNotMatch(
+        text,
+        /Effective feature values:/,
+        "stock keeps the bypass instead of an effective-value list",
+      );
       assert.doesNotMatch(text, /Progress updates: On/, "stock never shows progress reminders on");
-      assert.doesNotMatch(text, /4 Advanced · On demand|transcript editor|Completion check requires/, "stock does not promise bypassed session commands");
+      assert.doesNotMatch(
+        text,
+        /4 Advanced · On demand|transcript editor|Completion check requires/,
+        "stock does not promise bypassed session commands",
+      );
     }
     if (name === "Balanced") {
       const valueSection = text.slice(text.lastIndexOf("Effective feature values:"));
       assert.match(valueSection, /• .+:/, "Balanced still lists remaining effective values");
-      assert.doesNotMatch(valueSection, /• (Progress updates|Context reminders|Context access|Edit timing):/, "Balanced does not repeat summarized policy in the long list");
+      assert.doesNotMatch(
+        valueSection,
+        /• (Progress updates|Context reminders|Context access|Edit timing):/,
+        "Balanced does not repeat summarized policy in the long list",
+      );
     }
   }
 });
@@ -755,7 +964,10 @@ test("built-ins reject rename/delete permanently; custom rename and delete respe
   assert.deepEqual(pinned.result, { kind: "preset-action", name: "free_one", action: "rename" });
 
   const readOnly = mountWorkspace({
-    snapshot: { ignored: ["customPresets"], preferences: { customPresets: "free_one=guided", targetConfigs: emptyTargets() } },
+    snapshot: {
+      ignored: ["customPresets"],
+      preferences: { customPresets: "free_one=guided", targetConfigs: emptyTargets() },
+    },
     initialTab: "presets",
   });
   readOnly.press(KEY.down, "r");
@@ -778,8 +990,14 @@ test("Advanced explain is scrollable; live reset rows are conditional and requir
   assert.ok(noLive.frame().join("\n").includes("Active source:"));
   noLive.press(KEY.esc);
 
-  const longExplain = Array.from({ length: 40 }, (_, index) => `Explain row ${index + 1}: full configuration detail`).join("\n");
-  const live = mountWorkspace({ initialTab: "advanced", liveAgents: "main=guided", liveModels: null, explain: longExplain }, { columns: 120, rows: 18 });
+  const longExplain = Array.from(
+    { length: 40 },
+    (_, index) => `Explain row ${index + 1}: full configuration detail`,
+  ).join("\n");
+  const live = mountWorkspace(
+    { initialTab: "advanced", liveAgents: "main=guided", liveModels: null, explain: longExplain },
+    { columns: 120, rows: 18 },
+  );
   live.press(KEY.enter);
   assert.ok(live.frame().join("\n").includes("Explain row 1:"));
   live.press(KEY.pgdn, KEY.pgdn, KEY.pgdn, KEY.pgdn, KEY.pgdn);
@@ -841,7 +1059,10 @@ test("Advanced diagnostics/edit/reload/reset-all actions and reset-all guard beh
   reload.press(KEY.end, KEY.up, KEY.enter);
   assert.deepEqual(reload.result, { kind: "reload" });
 
-  const empty = mountWorkspace({ initialTab: "advanced", snapshot: { preferences: { targetConfigs: emptyTargets() } } });
+  const empty = mountWorkspace({
+    initialTab: "advanced",
+    snapshot: { preferences: { targetConfigs: emptyTargets() } },
+  });
   empty.press(KEY.end, KEY.enter);
   assert.equal(empty.result, undefined);
   assert.ok(empty.frame().join("\n").includes("There are no model or role configs to reset"));
@@ -918,10 +1139,19 @@ test("Enter on every session command finishes its exact freehand-command action 
 test("session command details state ownership and safety limits", () => {
   const expectations = [
     ["Meter details", [/on-demand/i, /no model text|never added to model text/i, /nothing is collected/i]],
-    ["Edit transcript", [/native editor/i, /reversible Freehand overlay/i, /preview before commit/i, /originals? .*intact/i]],
-    ["Summarize transcript range", [/exact group range/i, /reversible Freehand overlay/i, /preview/i, /originals? .*intact/i]],
+    [
+      "Edit transcript",
+      [/native editor/i, /reversible Freehand overlay/i, /preview before commit/i, /originals? .*intact/i],
+    ],
+    [
+      "Summarize transcript range",
+      [/exact group range/i, /reversible Freehand overlay/i, /preview/i, /originals? .*intact/i],
+    ],
     ["Review transcript rollback", [/review and confirm/i, /never automatic/i, /resumed or unproven edits/i]],
-    ["Completion check", [/default off/i, /explicit argv/i, /one native continuation/i, /one recheck/i, /session-only/i]],
+    [
+      "Completion check",
+      [/default off/i, /explicit argv/i, /one native continuation/i, /one recheck/i, /session-only/i],
+    ],
     ["Attach image", [/user-selected path/i, /OMP's native composer/i, /never reads the file/i, /model message/i]],
   ];
   expectations.forEach(([name, patterns], index) => {
@@ -937,8 +1167,11 @@ test("session command details state ownership and safety limits", () => {
 test("openSettingsWorkspace returns undefined when custom UI is absent or explicitly declines", async () => {
   const options = {
     snapshot: { status: "native", preferences: {}, ignored: [] },
-    inventory: {}, active: { preset: "freehand", source: "global" },
-    liveAgents: null, liveModels: null, explain: "ok",
+    inventory: {},
+    active: { preset: "freehand", source: "global" },
+    liveAgents: null,
+    liveModels: null,
+    explain: "ok",
   };
   assert.equal(await openSettingsWorkspace({ ui: {} }, options), undefined);
   assert.equal(await openSettingsWorkspace({ ui: { custom: async () => undefined } }, options), undefined);
@@ -979,7 +1212,12 @@ test("bare /freehand opens Targets for stock and active sessions; RPC and menu k
   }
 
   let customCalls = 0;
-  const rpc = await coreHost(t, { config: { preset: "freehand" }, custom: async () => { customCalls++; } });
+  const rpc = await coreHost(t, {
+    config: { preset: "freehand" },
+    custom: async () => {
+      customCalls++;
+    },
+  });
   await rpc.run("");
   assert.equal(customCalls, 1);
   assert.ok(rpc.dialogs.at(-1)?.options.includes("Configure session"));
@@ -999,11 +1237,23 @@ test("RPC fallback when custom UI returns undefined opens native Targets dialogs
   );
   h.confirmQueue.push(true);
   await h.run("settings");
-  assert.ok(h.dialogs.some((dialog) => dialog.kind === "select" && dialog.options.some((item) => item.startsWith("Targets — configure"))));
+  assert.ok(
+    h.dialogs.some(
+      (dialog) => dialog.kind === "select" && dialog.options.some((item) => item.startsWith("Targets — configure")),
+    ),
+  );
   assert.ok(h.dialogs.some((dialog) => dialog.kind === "select" && dialog.options.includes("Apply a preset")));
   assert.ok(h.writes.some((write) => write.key === "targetConfigs"));
-  assert.equal(getTargetConfig({ targetConfigs: h.config.targetConfigs }, { kind: "model", id: "test/model" })?.base, "unchained");
-  assert.ok(!h.dialogs.some((dialog) => dialog.kind === "select" && /My config|my-config/i.test(dialog.title + " " + (dialog.options ?? []).join(" "))));
+  assert.equal(
+    getTargetConfig({ targetConfigs: h.config.targetConfigs }, { kind: "model", id: "test/model" })?.base,
+    "unchained",
+  );
+  assert.ok(
+    !h.dialogs.some(
+      (dialog) =>
+        dialog.kind === "select" && /My config|my-config/i.test(dialog.title + " " + (dialog.options ?? []).join(" ")),
+    ),
+  );
 });
 
 test("workspace commit rejects an external targetConfigs change made while the draft is open", async (t) => {
@@ -1025,7 +1275,10 @@ test("workspace commit rejects an external targetConfigs change made while the d
 });
 
 test("manager writes are hard-blocked when customPresets or targetConfigs is invalid/ignored", async (t) => {
-  for (const [key, value] of [["customPresets", "not valid ==="], ["targetConfigs", "not-json"]]) {
+  for (const [key, value] of [
+    ["customPresets", "not valid ==="],
+    ["targetConfigs", "not-json"],
+  ]) {
     const driver = customDriver();
     const h = await coreHost(t, { config: { [key]: value }, custom: driver.custom });
     const run = h.run("settings");
@@ -1077,7 +1330,12 @@ test("partial multi-step rename reports recovery guidance after the ordered writ
   const driver = customDriver();
   let writeCount = 0;
   const h = await coreHost(t, {
-    config: { preset: "inherit", agents: "main=old_name", customPresets: "old_name=balanced", targetConfigs: emptyTargets() },
+    config: {
+      preset: "inherit",
+      agents: "main=old_name",
+      customPresets: "old_name=balanced",
+      targetConfigs: emptyTargets(),
+    },
     custom: driver.custom,
     writeSetting: async (_name, _cwd, key, value) => {
       writeCount++;

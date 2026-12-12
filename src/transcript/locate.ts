@@ -43,14 +43,27 @@ export function protectedAssistant(message: any): boolean {
 }
 
 function entryKey(message: unknown): string | null {
-  try { return JSON.stringify(message); } catch { return null; }
+  try {
+    return JSON.stringify(message);
+  } catch {
+    return null;
+  }
 }
-const messageKeyCache = new WeakMap<object, { role: unknown; content: unknown; stopReason: unknown; key: string | null }>();
+const messageKeyCache = new WeakMap<
+  object,
+  { role: unknown; content: unknown; stopReason: unknown; key: string | null }
+>();
 function cachedEntryKey(message: unknown): string | null {
   if (!message || typeof message !== "object") return entryKey(message);
   const record = message as { role?: unknown; content?: unknown; stopReason?: unknown };
   const cached = messageKeyCache.get(message);
-  if (cached && cached.role === record.role && cached.content === record.content && cached.stopReason === record.stopReason) return cached.key;
+  if (
+    cached &&
+    cached.role === record.role &&
+    cached.content === record.content &&
+    cached.stopReason === record.stopReason
+  )
+    return cached.key;
   const key = entryKey(message);
   messageKeyCache.set(message, { role: record.role, content: record.content, stopReason: record.stopReason, key });
   return key;
@@ -69,7 +82,9 @@ function branchEntries(branch: readonly any[]): { entries: BranchEntry[]; counts
 }
 
 export function branchMessageList(branch: readonly any[]): any[] {
-  return branch.filter(e => e?.type === "message" && e.message && typeof e.message === "object").map(e => e.message);
+  return branch
+    .filter((e) => e?.type === "message" && e.message && typeof e.message === "object")
+    .map((e) => e.message);
 }
 
 export function locateMessages(messages: readonly any[], branch: readonly any[]): Located[] {
@@ -77,7 +92,8 @@ export function locateMessages(messages: readonly any[], branch: readonly any[])
   const byObject = new Map<any, BranchEntry[]>();
   for (const entry of entries) {
     const list = byObject.get(entry.message);
-    if (list) list.push(entry); else byObject.set(entry.message, [entry]);
+    if (list) list.push(entry);
+    else byObject.set(entry.message, [entry]);
   }
   // Key matching is only needed for cloned messages. Build it on the first
   // miss so a normal append-only request never re-serializes history.
@@ -86,10 +102,11 @@ export function locateMessages(messages: readonly any[], branch: readonly any[])
     if (byKey) return byKey;
     byKey = new Map();
     for (const entry of entries) {
-      const key = entry.key ??= cachedEntryKey(entry.message);
+      const key = (entry.key ??= cachedEntryKey(entry.message));
       if (!key) continue;
       const list = byKey.get(key);
-      if (list) list.push(entry); else byKey.set(key, [entry]);
+      if (list) list.push(entry);
+      else byKey.set(key, [entry]);
     }
     return byKey;
   };
@@ -106,12 +123,16 @@ export function locateMessages(messages: readonly any[], branch: readonly any[])
         if (key) for (const entry of keyIndex().get(key) ?? []) candidates.push(entry);
       }
     }
-    const unused = candidates.filter(entry => !used.has(entry) && counts.get(entry.id) === 1);
-    if (unused.length === 1) { chosen = unused[0]!; used.add(chosen); }
+    const unused = candidates.filter((entry) => !used.has(entry) && counts.get(entry.id) === 1);
+    if (unused.length === 1) {
+      chosen = unused[0]!;
+      used.add(chosen);
+    }
     const realId = chosen?.id ?? null;
-    const entryId = isResult(message) && typeof message.toolCallId === "string" && message.toolCallId.length
-      ? message.toolCallId
-      : realId ?? `pos:${index}`;
+    const entryId =
+      isResult(message) && typeof message.toolCallId === "string" && message.toolCallId.length
+        ? message.toolCallId
+        : (realId ?? `pos:${index}`);
     rows.push({
       index,
       message,
@@ -142,13 +163,21 @@ export function locateMessages(messages: readonly any[], branch: readonly any[])
 
   const activeToolCounts = new Map<string, number>();
   const branchToolCounts = new Map<string, number>();
-  for (const message of messages) if (isResult(message)) activeToolCounts.set(message.toolCallId, (activeToolCounts.get(message.toolCallId) ?? 0) + 1);
-  for (const message of branchMessageList(branch)) if (isResult(message)) branchToolCounts.set(message.toolCallId, (branchToolCounts.get(message.toolCallId) ?? 0) + 1);
+  for (const message of messages)
+    if (isResult(message))
+      activeToolCounts.set(message.toolCallId, (activeToolCounts.get(message.toolCallId) ?? 0) + 1);
+  for (const message of branchMessageList(branch))
+    if (isResult(message))
+      branchToolCounts.set(message.toolCallId, (branchToolCounts.get(message.toolCallId) ?? 0) + 1);
   for (const row of rows) {
     const message = row.message;
     const stable = row.entryId !== `pos:${row.index}`;
     if (message?.role === "toolResult" && isResult(message)) {
-      row.editable = stable && textOnly(message) && (activeToolCounts.get(message.toolCallId) ?? 0) === 1 && (branchToolCounts.get(message.toolCallId) ?? 0) === 1;
+      row.editable =
+        stable &&
+        textOnly(message) &&
+        (activeToolCounts.get(message.toolCallId) ?? 0) === 1 &&
+        (branchToolCounts.get(message.toolCallId) ?? 0) === 1;
     } else if (message?.role === "user") {
       row.editable = stable;
     } else if (message?.role === "assistant") {

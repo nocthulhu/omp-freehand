@@ -28,7 +28,11 @@ export function createFreehandReminderState(nowMs?: number): FreehandReminderSta
   };
 }
 export type FreehandReminderResetScope = "all" | "progress" | "context";
-export function resetFreehandReminderState(state: FreehandReminderState, scope: FreehandReminderResetScope, nowMs?: number): void {
+export function resetFreehandReminderState(
+  state: FreehandReminderState,
+  scope: FreehandReminderResetScope,
+  nowMs?: number,
+): void {
   if (scope === "all" || scope === "progress") {
     state.silentResponses = 0;
     state.silentSinceMs = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : null;
@@ -44,7 +48,11 @@ export function resetFreehandReminderState(state: FreehandReminderState, scope: 
 // edits are paused, so paused rounds never accumulate for periodic context.
 // Progress counting is independent of pause and always observes visible text.
 export type FreehandAssistantReply = { visible: boolean; toolRound: boolean };
-export function observeFreehandAssistantMessage(state: FreehandReminderState, reply: FreehandAssistantReply, nowMs: number): void {
+export function observeFreehandAssistantMessage(
+  state: FreehandReminderState,
+  reply: FreehandAssistantReply,
+  nowMs: number,
+): void {
   if (reply.visible) {
     state.silentResponses = 0;
     state.remindersThisStreak = 0;
@@ -55,7 +63,11 @@ export function observeFreehandAssistantMessage(state: FreehandReminderState, re
   }
   if (reply.toolRound) state.toolRoundsSinceContext++;
 }
-export function freehandProgressDue(state: FreehandReminderState, settings: ResolvedReminderSettings, nowMs: number): boolean {
+export function freehandProgressDue(
+  state: FreehandReminderState,
+  settings: ResolvedReminderSettings,
+  nowMs: number,
+): boolean {
   if (settings.progressUpdates !== "on" || state.silentResponses < 1) return false;
   if (state.remindersThisStreak >= settings.progressMaxReminders) return false;
   if (state.silentResponses >= settings.progressSilentTurns) return true;
@@ -73,7 +85,11 @@ export type FreehandReminderClaimOptions = {
   // satisfies the context interval: the count is consumed, not deferred.
   hasActionableCleanupHint?: boolean;
 };
-export function claimFreehandReminders(state: FreehandReminderState, settings: ResolvedReminderSettings, options: FreehandReminderClaimOptions): FreehandReminderClaim | undefined {
+export function claimFreehandReminders(
+  state: FreehandReminderState,
+  settings: ResolvedReminderSettings,
+  options: FreehandReminderClaimOptions,
+): FreehandReminderClaim | undefined {
   const batchKey = options.batchKey ?? null;
   if (batchKey !== null && state.lastBatchKey === batchKey) return undefined;
   const progress = freehandProgressDue(state, settings, options.nowMs);
@@ -120,12 +136,14 @@ export function freehandContextReminderText(
   details?: FreehandContextReminderDetails | null,
 ): string {
   const fileReview = contextAccess === "file" || (contextAccess === "both" && !toolAvailable);
-  const economics = kind === "adaptive" ? details?.economics ?? null : null;
+  const economics = kind === "adaptive" ? (details?.economics ?? null) : null;
   if (!economics) {
     const reason = kind === "adaptive" ? "Large prior outputs" : "Periodic check";
     const review = fileReview
       ? "review the transcript file"
-      : toolAvailable ? 'review freehand_context(action="inspect")' : "review prior results";
+      : toolAvailable
+        ? 'review freehand_context(action="inspect")'
+        : "review prior results";
     return `[Freehand context] ${reason}. Optional: ${review}. Trim only stale output; preserve constraints and useful evidence.`;
   }
   const priced = economics.priceSource === "model";
@@ -155,8 +173,9 @@ function economicsSentence(economics: CleanupEconomics, priced: boolean): string
   const cost = priced ? `≈${formatMoney(economics.rebuildOnce)} once (cache rebuild)` : "a one-time cache rebuild";
   const requests = economics.requestsSoFar;
   const session = requests !== null && requests > 0 ? `; this session has made ≈${formatCount(requests)}` : "";
-  const pressure = economics.reason === "pressure" && economics.pressure !== null
-    ? ` Pressure is at ${economics.pressure.toFixed(1)}%: cleanup also postpones compaction.`
-    : "";
+  const pressure =
+    economics.reason === "pressure" && economics.pressure !== null
+      ? ` Pressure is at ${economics.pressure.toFixed(1)}%: cleanup also postpones compaction.`
+      : "";
   return `Cleanup costs ${cost} and ${paybackPhrase(economics)}${session}.${pressure}`;
 }

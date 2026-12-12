@@ -1,14 +1,20 @@
 // Workspace public types, row model types, and shared tab constants.
-import {PRESET_SPECTRUM} from "../settings.ts";
-import type {ConfigTarget, TargetConfig, PresetTarget, RoutingInventory, SettingsSnapshot} from "../settings.ts";
-import type {ConfigEditorHost, ConfigEditorTheme, ConfigEditorResult} from "./config-editor-types.ts";
-import type {FreehandSessionCommand, PresetDraft} from "../ui.ts";
-import {configOverlayOptions} from "./config-editor-helpers.ts";
+import { PRESET_SPECTRUM } from "../settings.ts";
+import type { ConfigTarget, TargetConfig, PresetTarget, RoutingInventory, SettingsSnapshot } from "../settings.ts";
+import type { ConfigEditorHost, ConfigEditorTheme, ConfigEditorResult } from "./config-editor-types.ts";
+import type { FreehandSessionCommand, PresetDraft } from "../ui.ts";
+import { configOverlayOptions } from "./config-editor-helpers.ts";
 export type WorkspaceTab = "targets" | "config" | "presets" | "advanced";
 
 export type WorkspaceAction =
   | { kind: "cancel" }
-  | { kind: "edit-target"; target: ConfigTarget; result: ConfigEditorResult; before?: TargetConfig; defaults?: PresetDraft }
+  | {
+      kind: "edit-target";
+      target: ConfigTarget;
+      result: ConfigEditorResult;
+      before?: TargetConfig;
+      defaults?: PresetDraft;
+    }
   | { kind: "preset-action"; name: string; action: "rename" | "delete" }
   | { kind: "reset-all-targets" }
   | { kind: "reset-rules"; rule: "agents" | "models" }
@@ -57,8 +63,10 @@ export const swMinColumns = 40;
 export const swMinRows = 12;
 export const swWideColumns = 96;
 export const swOnboardingHint = "No configs assigned yet — OMP runs untouched until you configure a Model or Role.";
-export const swPresetHint = "Enter loads this preset into 3 Config for the selected target. It is a preview: nothing is saved until you save there.";
-export const swSessionScope = "Scope: this session only. Saved settings and other sessions stay unchanged. No new effort grant is created.";
+export const swPresetHint =
+  "Enter loads this preset into 3 Config for the selected target. It is a preview: nothing is saved until you save there.";
+export const swSessionScope =
+  "Scope: this session only. Saved settings and other sessions stay unchanged. No new effort grant is created.";
 export const swBuiltinLockedNotice = "Built-in presets are permanent and cannot be renamed or deleted.";
 
 export type SwRowKind =
@@ -100,7 +108,12 @@ export type SwMode =
 
 export type SwWorkspaceUi = {
   custom(
-    factory: (host: ConfigEditorHost, theme: ConfigEditorTheme, keys: unknown, done: (action: WorkspaceAction) => void) => unknown,
+    factory: (
+      host: ConfigEditorHost,
+      theme: ConfigEditorTheme,
+      keys: unknown,
+      done: (action: WorkspaceAction) => void,
+    ) => unknown,
     opts: typeof configOverlayOptions,
   ): Promise<WorkspaceAction | undefined>;
 };

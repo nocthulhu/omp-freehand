@@ -347,10 +347,13 @@
     "bench:local": "node --experimental-strip-types scripts/perf.mjs",
     "bench:omp": "node scripts/benchmark-omp.mjs",
     "check:result": "node --experimental-strip-types scripts/check-omp-result.mjs",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   }
 }

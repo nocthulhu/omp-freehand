@@ -13,7 +13,10 @@ export function byteSize(raw: string): number {
 
 function safeSessionLeaf(sessionId: string): string {
   const raw = String(sessionId);
-  let safe = raw.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 96);
+  let safe = raw
+    .replace(/[^A-Za-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 96);
   if (!safe) safe = "session";
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(safe)) safe = `_${safe}`;
   // A suffix keeps distinct session IDs distinct after lossy sanitization and
@@ -23,37 +26,60 @@ function safeSessionLeaf(sessionId: string): string {
 }
 
 export function transcriptPathFor(sessionId: string, baseDir?: string): string {
-  if (typeof sessionId !== "string" || !sessionId.length) throw new Error("A session ID is required for a transcript path");
+  if (typeof sessionId !== "string" || !sessionId.length)
+    throw new Error("A session ID is required for a transcript path");
   const root = baseDir ? resolve(baseDir) : join(tmpdir(), "omp-freehand");
   const dir = join(root, safeSessionLeaf(sessionId));
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try { chmodSync(dir, 0o700); } catch { /* POSIX mode is best-effort on non-POSIX filesystems. */ }
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    /* POSIX mode is best-effort on non-POSIX filesystems. */
+  }
   return join(dir, "transcript.json");
 }
 
 export function writeTranscriptFile(path: string, doc: TranscriptDoc, opts?: { previousHash?: string }): string {
   if (typeof path !== "string" || !path.length) throw new Error("A transcript path is required");
-  if (!doc || doc.version !== TRANSCRIPT_VERSION || (doc.scope !== "safe" && doc.scope !== "full") || !Array.isArray(doc.entries)) throw new Error("Invalid transcript document");
+  if (
+    !doc ||
+    doc.version !== TRANSCRIPT_VERSION ||
+    (doc.scope !== "safe" && doc.scope !== "full") ||
+    !Array.isArray(doc.entries)
+  )
+    throw new Error("Invalid transcript document");
   // A built document carries its per-entry serialization. Reuse it only while
   // the exact entries array, hash and envelope are unchanged.
   const parts = docParts.get(doc);
   let hash: string;
   let pretty: string[];
-  if (parts && doc.hash === parts.hash && parts.scope === doc.scope && parts.instructions === doc.instructions && parts.entries === doc.entries && parts.entries.length === doc.entries.length) {
+  if (
+    parts &&
+    doc.hash === parts.hash &&
+    parts.scope === doc.scope &&
+    parts.instructions === doc.instructions &&
+    parts.entries === doc.entries &&
+    parts.entries.length === doc.entries.length
+  ) {
     hash = parts.hash;
     pretty = parts.pretty;
   } else {
-    const compact = doc.entries.map(entry => entrySerialization(entry).compact);
+    const compact = doc.entries.map((entry) => entrySerialization(entry).compact);
     hash = sha256Hex(`${docPrefix(doc.scope, doc.instructions)}${compact.join(",")}]}`);
-    pretty = doc.entries.map(entry => entrySerialization(entry).pretty);
+    pretty = doc.entries.map((entry) => entrySerialization(entry).pretty);
   }
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try { chmodSync(dir, 0o700); } catch { /* best effort */ }
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    /* best effort */
+  }
   let exists = false;
   try {
     const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Refusing to write a transcript through a non-regular path");
+    if (!stat.isFile() || stat.isSymbolicLink())
+      throw new Error("Refusing to write a transcript through a non-regular path");
     exists = true;
   } catch (e: unknown) {
     // Node fs errors carry a string `code`; anything else is a real failure.
@@ -71,7 +97,12 @@ export function writeTranscriptFile(path: string, doc: TranscriptDoc, opts?: { p
 export function statMatches(path: string, expected: { size: number; mtimeMs: number }): boolean {
   try {
     const stat = lstatSync(path);
-    return stat.isFile() && !stat.isSymbolicLink() && stat.size === expected.size && Math.abs(stat.mtimeMs - expected.mtimeMs) < 1;
+    return (
+      stat.isFile() &&
+      !stat.isSymbolicLink() &&
+      stat.size === expected.size &&
+      Math.abs(stat.mtimeMs - expected.mtimeMs) < 1
+    );
   } catch {
     return false;
   }

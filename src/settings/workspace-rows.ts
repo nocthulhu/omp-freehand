@@ -1,14 +1,27 @@
 // Pure row builders: target, preset, diagnostic, session-command, and advanced lists.
 
-import {PRESET_OVERRIDE_KEYS, PRESET_SPECTRUM, classifyModelInventory, configuredTargetIds, describeTargetPreset, effectiveSettingValue, resolveReminderSettings, getTargetConfig, parseCustomPresets, presetReferences, targetShadowingNotes, validConfigTarget} from "../settings.ts";
-import type {NativePreferences, SettingsSnapshot, ConfigTarget, TargetConfig} from "../settings.ts";
-import {SETTING_DOCS} from "../setting-docs.ts";
-import {visibleTextWidth} from "../config-editor.ts";
-import {FREEHAND_SESSION_ACTIONS, inactiveSettingNotes, presetDiff, presetValueLabel} from "../ui.ts";
-import type {FreehandSessionCommand} from "../ui.ts";
-import type {SwRow, SwRowKind, SwBuiltin, WorkspaceActionOptions} from "./workspace-types.ts";
-import {swKindWords, swManagerDocs, swSessionScope, swPresetHint} from "./workspace-types.ts";
-import {plural, safeText, singleLineText} from "../format.ts";
+import {
+  PRESET_OVERRIDE_KEYS,
+  PRESET_SPECTRUM,
+  classifyModelInventory,
+  configuredTargetIds,
+  describeTargetPreset,
+  effectiveSettingValue,
+  resolveReminderSettings,
+  getTargetConfig,
+  parseCustomPresets,
+  presetReferences,
+  targetShadowingNotes,
+  validConfigTarget,
+} from "../settings.ts";
+import type { NativePreferences, SettingsSnapshot, ConfigTarget, TargetConfig } from "../settings.ts";
+import { SETTING_DOCS } from "../setting-docs.ts";
+import { visibleTextWidth } from "../config-editor.ts";
+import { FREEHAND_SESSION_ACTIONS, inactiveSettingNotes, presetDiff, presetValueLabel } from "../ui.ts";
+import type { FreehandSessionCommand } from "../ui.ts";
+import type { SwRow, SwRowKind, SwBuiltin, WorkspaceActionOptions } from "./workspace-types.ts";
+import { swKindWords, swManagerDocs, swSessionScope, swPresetHint } from "./workspace-types.ts";
+import { plural, safeText, singleLineText } from "../format.ts";
 
 export function swMultiline(text: unknown): string[] {
   const raw = String(text ?? "").replace(/\r\n?/g, "\n");
@@ -19,8 +32,14 @@ export function swCycle(index: number, delta: number, size: number): number {
   return size > 0 ? (index + delta + size) % size : 0;
 }
 
-
-export function swRow(label: string, badge: string, detailTitle: string, detailLines: string[], kind: SwRowKind, search = ""): SwRow {
+export function swRow(
+  label: string,
+  badge: string,
+  detailTitle: string,
+  detailLines: string[],
+  kind: SwRowKind,
+  search = "",
+): SwRow {
   return { label, badge, searchText: `${label} ${badge} ${search}`.toLowerCase(), detailTitle, detailLines, kind };
 }
 export function swListContentWidth(rows: readonly SwRow[]): number {
@@ -80,7 +99,10 @@ export function swTargetDetailLines(
   } else {
     const n = Object.keys(config.overrides).length;
     lines.push(`Status: exact config saved — based on ${config.base} (${plural(n, "override")}).`);
-    if (n === 0) lines.push("Note: with 0 overrides this exact config still shadows routing rules. In 3 Config, press X to inherit instead.");
+    if (n === 0)
+      lines.push(
+        "Note: with 0 overrides this exact config still shadows routing rules. In 3 Config, press X to inherit instead.",
+      );
     else lines.push(...presetDiff({ base: config.base, overrides: {} }, config, false));
     const inactive = inactiveSettingNotes({ preset: config.base, ...config.overrides }, PRESET_OVERRIDE_KEYS);
     if (inactive.length) lines.push("", ...inactive);
@@ -137,20 +159,22 @@ export function swBuildModelRows(options: WorkspaceActionOptions, currentModel: 
 
   if (bare.length) {
     const safeBare = bare.map((id) => singleLineText(id, 80));
-    rows.push(swRow(
-      `⚠ ${plural(bare.length, "model ID")} not in provider/id form`,
-      "[see 4 Advanced]",
-      "Host inventory warning · model IDs without provider/id",
-      [
-        `The host reported ${plural(bare.length, "model ID")} that are not in provider/id form:`,
-        ...safeBare.map((id) => `  • ${id}`),
-        "",
-        "Exact model configs need provider/id so Freehand never fabricates a provider or matches the wrong backend.",
-        "To match them anyway, add a glob rule in 4 Advanced › Edit raw plugin settings & glob rules (models setting).",
-      ],
-      { type: "target-warning" },
-      safeBare.join(" "),
-    ));
+    rows.push(
+      swRow(
+        `⚠ ${plural(bare.length, "model ID")} not in provider/id form`,
+        "[see 4 Advanced]",
+        "Host inventory warning · model IDs without provider/id",
+        [
+          `The host reported ${plural(bare.length, "model ID")} that are not in provider/id form:`,
+          ...safeBare.map((id) => `  • ${id}`),
+          "",
+          "Exact model configs need provider/id so Freehand never fabricates a provider or matches the wrong backend.",
+          "To match them anyway, add a glob rule in 4 Advanced › Edit raw plugin settings & glob rules (models setting).",
+        ],
+        { type: "target-warning" },
+        safeBare.join(" "),
+      ),
+    );
   }
   return rows;
 }
@@ -209,41 +233,43 @@ const swSummaryKeys: Record<string, true> = {
   editTiming: true,
   contextEditing: true,
 };
-const swUserOnlyAdvancedLine = "4 Advanced · On demand: meter details, transcript editor/range/rollback, image staging. Completion check requires separate approval.";
+const swUserOnlyAdvancedLine =
+  "4 Advanced · On demand: meter details, transcript editor/range/rollback, image staging. Completion check requires separate approval.";
 
 export function swPresetSummaryLines(base: string, overrides: NativePreferences): string[] {
   const prefs: NativePreferences = { preset: base, ...overrides };
   const reminders = resolveReminderSettings(prefs);
   const paused = effectiveSettingValue(prefs, "contextEditing") === "paused";
-  const progressPart = reminders.progressUpdates === "on"
-    ? `Progress updates: On — ${reminders.progressSilentTurns} silent responses OR ${reminders.progressSilentSeconds}s silent (cap ${reminders.progressMaxReminders} per silence streak)`
-    : "Progress updates: Off";
+  const progressPart =
+    reminders.progressUpdates === "on"
+      ? `Progress updates: On — ${reminders.progressSilentTurns} silent responses OR ${reminders.progressSilentSeconds}s silent (cap ${reminders.progressMaxReminders} per silence streak)`
+      : "Progress updates: Off";
   const contextMode = reminders.contextReminders;
-  const contextPart = contextMode === "periodic"
-    ? `Context reminders: Periodic — every ${reminders.contextReminderInterval} completed tool rounds`
-    : `Context reminders: ${presetValueLabel("contextReminders", contextMode)}`;
+  const contextPart =
+    contextMode === "periodic"
+      ? `Context reminders: Periodic — every ${reminders.contextReminderInterval} completed tool rounds`
+      : `Context reminders: ${presetValueLabel("contextReminders", contextMode)}`;
   const suppression = paused && contextMode !== "off" ? " (suppressed while context edits are paused)" : "";
   const access = String(effectiveSettingValue(prefs, "contextAccess"));
-  const scopePart = access === "tool"
-    ? "no transcript file"
-    : `transcript scope ${presetValueLabel("transcriptScope", effectiveSettingValue(prefs, "transcriptScope"))}`;
+  const scopePart =
+    access === "tool"
+      ? "no transcript file"
+      : `transcript scope ${presetValueLabel("transcriptScope", effectiveSettingValue(prefs, "transcriptScope"))}`;
   const lines = [
     `${progressPart}. ${contextPart}${suppression}.`,
     `Model can edit context: ${presetValueLabel("contextAccess", effectiveSettingValue(prefs, "contextAccess"))} (${scopePart}); timing ${presetValueLabel("editTiming", effectiveSettingValue(prefs, "editTiming"))}; context edits ${presetValueLabel("contextEditing", effectiveSettingValue(prefs, "contextEditing"))}${paused ? " — saved edits held, original history sent" : ""}.`,
   ];
   if (effectiveSettingValue(prefs, "toolProfile") === "hybrid") {
-    lines.push(`Hybrid profile memory tools: ${presetValueLabel("memoryMode", effectiveSettingValue(prefs, "memoryMode"))} — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled); Lean removes them, so Hybrid vs Basic Tools differs only where OMP memory tools are enabled.`);
+    lines.push(
+      `Hybrid profile memory tools: ${presetValueLabel("memoryMode", effectiveSettingValue(prefs, "memoryMode"))} — Native keeps only the memory tools OMP has enabled (no guarantee any are enabled); Lean removes them, so Hybrid vs Basic Tools differs only where OMP memory tools are enabled.`,
+    );
   }
   return lines;
 }
 
 export function swBuiltinDetailLines(base: SwBuiltin): string[] {
   const doc = SETTING_DOCS.preset.choices[base];
-  const lines: string[] = [
-    ...swMultiline(doc.practical),
-    "",
-    ...swMultiline(doc.detail),
-  ];
+  const lines: string[] = [...swMultiline(doc.practical), "", ...swMultiline(doc.detail)];
   if (base === "stock") {
     lines.push(
       "",
@@ -262,51 +288,69 @@ export function swBuiltinDetailLines(base: SwBuiltin): string[] {
 
 export function swBuildPresetRows(options: WorkspaceActionOptions): SwRow[] {
   const prefs = options.snapshot.preferences;
-  const rows: SwRow[] = [swRow(
-    "Edit current config", "", "Keep the current config",
-    ["Enter opens 3 Config without loading a preset. Start from the selected target’s saved config or inherited defaults."],
-    { type: "preset-keep-current" },
-  )];
+  const rows: SwRow[] = [
+    swRow(
+      "Edit current config",
+      "",
+      "Keep the current config",
+      [
+        "Enter opens 3 Config without loading a preset. Start from the selected target’s saved config or inherited defaults.",
+      ],
+      { type: "preset-keep-current" },
+    ),
+  ];
   const parsed = parseCustomPresets(prefs.customPresets ?? "");
   if ("error" in parsed) {
-    rows.push(swRow(
-      "⚠ Saved customPresets document is invalid",
-      "[blocked]",
-      "Invalid customPresets document",
-      [
-        singleLineText(parsed.error, 260),
-        "",
-        "Preset changes are blocked until customPresets is repaired in 4 Advanced › Edit raw plugin settings, or with the native plugin CLI.",
-      ],
-      { type: "preset-invalid" },
-    ));
+    rows.push(
+      swRow(
+        "⚠ Saved customPresets document is invalid",
+        "[blocked]",
+        "Invalid customPresets document",
+        [
+          singleLineText(parsed.error, 260),
+          "",
+          "Preset changes are blocked until customPresets is repaired in 4 Advanced › Edit raw plugin settings, or with the native plugin CLI.",
+        ],
+        { type: "preset-invalid" },
+      ),
+    );
   } else {
     for (const [name, definition] of parsed) {
       const safeName = singleLineText(name, 80);
       const count = Object.keys(definition.overrides).length;
       const refs = presetReferences(prefs, name, options.activeSessionPins);
       const pinned = refs.some((ref) => ref.includes("active session"));
-      rows.push(swRow(
-        safeName,
-        `[yours] [${definition.base}${count ? `+${count}` : ""}]`,
-        `Preset · ${safeName} (yours)`,
-        [
-          `Saved preset · based on ${definition.base} (${plural(count, "override")}).`,
-          "",
-          ...(count ? presetDiff({ base: definition.base, overrides: {} }, definition, false) : [`All features match ${definition.base}.`]),
-          "",
-          ...swPresetSummaryLines(definition.base, definition.overrides),
-          swUserOnlyAdvancedLine,
-          "",
-          refs.length ? `Referenced by: ${refs.map((ref) => singleLineText(ref, 120)).join("; ")}` : "Referenced by: none (safe to delete).",
-          ...(pinned ? ["Active session pin: rename and delete stay blocked until /freehand preset auto runs in pinned sessions."] : []),
-          "",
-          swPresetHint,
-          "Actions: r rename · d/x delete",
-        ],
-        { type: "preset-custom", name, config: { base: definition.base, overrides: { ...definition.overrides } } },
-        singleLineText(definition.base, 32),
-      ));
+      rows.push(
+        swRow(
+          safeName,
+          `[yours] [${definition.base}${count ? `+${count}` : ""}]`,
+          `Preset · ${safeName} (yours)`,
+          [
+            `Saved preset · based on ${definition.base} (${plural(count, "override")}).`,
+            "",
+            ...(count
+              ? presetDiff({ base: definition.base, overrides: {} }, definition, false)
+              : [`All features match ${definition.base}.`]),
+            "",
+            ...swPresetSummaryLines(definition.base, definition.overrides),
+            swUserOnlyAdvancedLine,
+            "",
+            refs.length
+              ? `Referenced by: ${refs.map((ref) => singleLineText(ref, 120)).join("; ")}`
+              : "Referenced by: none (safe to delete).",
+            ...(pinned
+              ? [
+                  "Active session pin: rename and delete stay blocked until /freehand preset auto runs in pinned sessions.",
+                ]
+              : []),
+            "",
+            swPresetHint,
+            "Actions: r rename · d/x delete",
+          ],
+          { type: "preset-custom", name, config: { base: definition.base, overrides: { ...definition.overrides } } },
+          singleLineText(definition.base, 32),
+        ),
+      );
     }
   }
 
@@ -314,14 +358,16 @@ export function swBuildPresetRows(options: WorkspaceActionOptions): SwRow[] {
     const doc = SETTING_DOCS.preset.choices[base];
     const label = `${singleLineText(doc.name, 80)} (${base})`;
     const config: TargetConfig = base === "stock" ? "stock" : { base, overrides: {} };
-    rows.push(swRow(
-      label,
-      "[built-in]",
-      `Built-in preset · ${label}`,
-      [...swBuiltinDetailLines(base), "", swPresetHint],
-      { type: "preset-builtin", name: singleLineText(doc.name, 80), config },
-      singleLineText(doc.description, 160),
-    ));
+    rows.push(
+      swRow(
+        label,
+        "[built-in]",
+        `Built-in preset · ${label}`,
+        [...swBuiltinDetailLines(base), "", swPresetHint],
+        { type: "preset-builtin", name: singleLineText(doc.name, 80), config },
+        singleLineText(doc.description, 160),
+      ),
+    );
   }
   return rows;
 }
@@ -347,7 +393,10 @@ export function swDiagnosticLines(options: WorkspaceActionOptions): string[] {
     "",
     "Shared role models (roles bound to the same OMP model):",
     ...(shared.length
-      ? shared.map(([model, roles]) => `  • ${singleLineText(model, 120)} → ${roles.map((role) => singleLineText(role, 48)).join(", ")}`)
+      ? shared.map(
+          ([model, roles]) =>
+            `  • ${singleLineText(model, 120)} → ${roles.map((role) => singleLineText(role, 48)).join(", ")}`,
+        )
       : ["  none"]),
     "",
     ...(options.diagnostics?.length
@@ -418,144 +467,171 @@ export function swBuildAdvancedRows(options: WorkspaceActionOptions, configCount
   const readOnly = swReadOnlyReason(options.snapshot);
   const rows: SwRow[] = [];
 
-  rows.push(swRow(
-    "This session · Inspect active explanation",
-    `[${singleLineText(options.active.preset, 24)}]`,
-    "This session · Configuration explanation",
-    [`Active source: ${swEffectiveSourceLine(options)}`, ...(liveBanner ? [liveBanner] : []), "", ...swMultiline(options.explain)],
-    { type: "advanced-explain" },
-  ));
+  rows.push(
+    swRow(
+      "This session · Inspect active explanation",
+      `[${singleLineText(options.active.preset, 24)}]`,
+      "This session · Configuration explanation",
+      [
+        `Active source: ${swEffectiveSourceLine(options)}`,
+        ...(liveBanner ? [liveBanner] : []),
+        "",
+        ...swMultiline(options.explain),
+      ],
+      { type: "advanced-explain" },
+    ),
+  );
 
   if (options.liveAgents !== null) {
-    rows.push(swRow(
-      "This session · Reset live /freehand agents override",
-      "[live]",
-      "Reset live /freehand agents override",
-      [
-        `Current process-wide override: ${singleLineText(options.liveAgents, 180)}`,
-        "",
-        "Live /freehand agents overrides affect all sessions in this OMP process and survive /freehand settings reload.",
-        "Resetting returns every session in this process to saved agent routing on its next prompt.",
-      ],
-      { type: "advanced-reset-rules", rule: "agents" },
-    ));
+    rows.push(
+      swRow(
+        "This session · Reset live /freehand agents override",
+        "[live]",
+        "Reset live /freehand agents override",
+        [
+          `Current process-wide override: ${singleLineText(options.liveAgents, 180)}`,
+          "",
+          "Live /freehand agents overrides affect all sessions in this OMP process and survive /freehand settings reload.",
+          "Resetting returns every session in this process to saved agent routing on its next prompt.",
+        ],
+        { type: "advanced-reset-rules", rule: "agents" },
+      ),
+    );
   }
 
   if (options.liveModels !== null) {
-    rows.push(swRow(
-      "This session · Reset live /freehand models override",
-      "[live]",
-      "Reset live /freehand models override",
-      [
-        `Current process-wide override: ${singleLineText(options.liveModels, 180)}`,
-        "",
-        "Live /freehand models overrides affect all sessions in this OMP process and survive /freehand settings reload.",
-        "Resetting returns every session in this process to saved model routing on its next prompt.",
-      ],
-      { type: "advanced-reset-rules", rule: "models" },
-    ));
+    rows.push(
+      swRow(
+        "This session · Reset live /freehand models override",
+        "[live]",
+        "Reset live /freehand models override",
+        [
+          `Current process-wide override: ${singleLineText(options.liveModels, 180)}`,
+          "",
+          "Live /freehand models overrides affect all sessions in this OMP process and survive /freehand settings reload.",
+          "Resetting returns every session in this process to saved model routing on its next prompt.",
+        ],
+        { type: "advanced-reset-rules", rule: "models" },
+      ),
+    );
   }
 
-  rows.push(swRow(
-    "This session · Preset: auto (follow configs & rules)",
-    swSessionBadge(options, "auto"),
-    "This session · Preset: auto",
-    [
-      "Return this session to automatic routing: exact model and role configs, then routing rules, then the global default.",
-      "Clears any /freehand preset session pin for this session only.",
-      "",
-      swSessionScope,
-    ],
-    { type: "advanced-session-preset", name: "auto" },
-    "auto follow configs rules",
-  ));
+  rows.push(
+    swRow(
+      "This session · Preset: auto (follow configs & rules)",
+      swSessionBadge(options, "auto"),
+      "This session · Preset: auto",
+      [
+        "Return this session to automatic routing: exact model and role configs, then routing rules, then the global default.",
+        "Clears any /freehand preset session pin for this session only.",
+        "",
+        swSessionScope,
+      ],
+      { type: "advanced-session-preset", name: "auto" },
+      "auto follow configs rules",
+    ),
+  );
 
   for (const base of PRESET_SPECTRUM) {
     const doc = SETTING_DOCS.preset.choices[base];
     const label = singleLineText(doc.name, 80);
-    rows.push(swRow(
-      `This session · Preset: ${label} (${base})`,
-      swSessionBadge(options, base),
-      `This session · Preset ${base}`,
-      [`Apply ${label} (${base}) to this session only.`, singleLineText(doc.description, 240), "", swSessionScope],
-      { type: "advanced-session-preset", name: base },
-      base,
-    ));
+    rows.push(
+      swRow(
+        `This session · Preset: ${label} (${base})`,
+        swSessionBadge(options, base),
+        `This session · Preset ${base}`,
+        [`Apply ${label} (${base}) to this session only.`, singleLineText(doc.description, 240), "", swSessionScope],
+        { type: "advanced-session-preset", name: base },
+        base,
+      ),
+    );
   }
 
   const parsed = parseCustomPresets(prefs.customPresets ?? "");
   if (!("error" in parsed)) {
     for (const [name, definition] of parsed) {
       const safeName = singleLineText(name, 80);
-      rows.push(swRow(
-        `This session · Preset: ${safeName}`,
-        swSessionBadge(options, name),
-        `This session · Preset ${safeName}`,
-        [
-          `Apply saved preset "${safeName}" to this session only.`,
-          `Based on ${definition.base} (${plural(Object.keys(definition.overrides).length, "override")}).`,
-          ...presetDiff({ base: definition.base, overrides: {} }, definition, false),
-          "",
-          swSessionScope,
-        ],
-        { type: "advanced-session-preset", name },
-        safeName,
-      ));
+      rows.push(
+        swRow(
+          `This session · Preset: ${safeName}`,
+          swSessionBadge(options, name),
+          `This session · Preset ${safeName}`,
+          [
+            `Apply saved preset "${safeName}" to this session only.`,
+            `Based on ${definition.base} (${plural(Object.keys(definition.overrides).length, "override")}).`,
+            ...presetDiff({ base: definition.base, overrides: {} }, definition, false),
+            "",
+            swSessionScope,
+          ],
+          { type: "advanced-session-preset", name },
+          safeName,
+        ),
+      );
     }
   }
 
   for (const action of FREEHAND_SESSION_ACTIONS) {
-    rows.push(swRow(
-      `This session · ${action.label}`,
-      "[session]",
-      `This session · ${action.label}`,
-      swSessionCommandLines(action.command),
-      { type: "advanced-session-command", command: action.command },
-      `${action.label} ${action.command}`,
-    ));
+    rows.push(
+      swRow(
+        `This session · ${action.label}`,
+        "[session]",
+        `This session · ${action.label}`,
+        swSessionCommandLines(action.command),
+        { type: "advanced-session-command", command: action.command },
+        `${action.label} ${action.command}`,
+      ),
+    );
   }
 
-  rows.push(swRow(
-    "Diagnostics · Routing, roles & settings health",
-    `[${options.snapshot.status}]`,
-    "Diagnostics · Routing, roles & settings health",
-    swDiagnosticLines(options),
-    { type: "advanced-diagnostics" },
-  ));
+  rows.push(
+    swRow(
+      "Diagnostics · Routing, roles & settings health",
+      `[${options.snapshot.status}]`,
+      "Diagnostics · Routing, roles & settings health",
+      swDiagnosticLines(options),
+      { type: "advanced-diagnostics" },
+    ),
+  );
 
-  rows.push(swRow(
-    "Advanced · Edit raw plugin settings & glob rules",
-    options.snapshot.status === "native" ? "[native]" : "[unavailable]",
-    "Advanced · Raw plugin settings & glob rules",
-    [
-      "Opens the native plugin settings editor for every saved setting: glob routing rules and repairing invalid documents.",
-      ...(readOnly ? ["", `Unavailable now: ${readOnly}`] : []),
-    ],
-    { type: "advanced-edit" },
-  ));
+  rows.push(
+    swRow(
+      "Advanced · Edit raw plugin settings & glob rules",
+      options.snapshot.status === "native" ? "[native]" : "[unavailable]",
+      "Advanced · Raw plugin settings & glob rules",
+      [
+        "Opens the native plugin settings editor for every saved setting: glob routing rules and repairing invalid documents.",
+        ...(readOnly ? ["", `Unavailable now: ${readOnly}`] : []),
+      ],
+      { type: "advanced-edit" },
+    ),
+  );
 
-  rows.push(swRow(
-    "Advanced · Reload saved plugin settings",
-    "[reload]",
-    "Advanced · Reload saved settings",
-    [
-      "Re-reads saved OMP plugin preferences and applies them to this session.",
-      "Live /freehand agents and /freehand models overrides survive reload until reset in 4 Advanced (This session).",
-    ],
-    { type: "advanced-reload" },
-  ));
+  rows.push(
+    swRow(
+      "Advanced · Reload saved plugin settings",
+      "[reload]",
+      "Advanced · Reload saved settings",
+      [
+        "Re-reads saved OMP plugin preferences and applies them to this session.",
+        "Live /freehand agents and /freehand models overrides survive reload until reset in 4 Advanced (This session).",
+      ],
+      { type: "advanced-reload" },
+    ),
+  );
 
-  rows.push(swRow(
-    "Advanced · Reset all model & role configs",
-    "[destructive]",
-    "Advanced · Reset all model & role configs",
-    [
-      `Removes all ${plural(configCount, "exact config")} for models and roles, so every target inherits routing again.`,
-      "Saved presets, saved settings, and the current session are not changed.",
-      ...(readOnly ? ["", `Unavailable now: ${readOnly}`] : []),
-    ],
-    { type: "advanced-reset-all" },
-  ));
+  rows.push(
+    swRow(
+      "Advanced · Reset all model & role configs",
+      "[destructive]",
+      "Advanced · Reset all model & role configs",
+      [
+        `Removes all ${plural(configCount, "exact config")} for models and roles, so every target inherits routing again.`,
+        "Saved presets, saved settings, and the current session are not changed.",
+        ...(readOnly ? ["", `Unavailable now: ${readOnly}`] : []),
+      ],
+      { type: "advanced-reset-all" },
+    ),
+  );
 
   return rows;
 }

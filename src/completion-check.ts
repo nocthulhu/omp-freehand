@@ -47,7 +47,11 @@ export interface CompletionExecResult {
   pid?: number | null;
 }
 
-export type CompletionExec = (command: string, args: string[], options: CompletionExecOptions) => Promise<CompletionExecResult>;
+export type CompletionExec = (
+  command: string,
+  args: string[],
+  options: CompletionExecOptions,
+) => Promise<CompletionExecResult>;
 
 export type CompletionNoticeLevel = "info" | "warning" | "error";
 
@@ -88,7 +92,11 @@ export interface CompletionCheck {
   clear(ctx: CompletionContext): void;
   // Shutdown/reset. With a ctx, forget only that session; without one, forget every session.
   reset(ctx?: CompletionContext): void;
-  onStop(event: SessionStopEvent, ctx: CompletionContext, exec: CompletionExec | undefined): Promise<StopContinuation | undefined>;
+  onStop(
+    event: SessionStopEvent,
+    ctx: CompletionContext,
+    exec: CompletionExec | undefined,
+  ): Promise<StopContinuation | undefined>;
 }
 
 type Notice = (level: CompletionNoticeLevel, message: string) => void;
@@ -115,7 +123,8 @@ export function parseCompletionCommand(text: string): CompletionCommand {
 
 // argv[0] is the command and the rest are its arguments. Shared by user input, set() and the CLI.
 export function commandFromArgv(argv: readonly unknown[]): CompletionCommand {
-  if (argv.length === 0 || argv.length > MAX_ARGV) throw new Error(`Give the command and at most ${MAX_ARGV - 1} arguments.`);
+  if (argv.length === 0 || argv.length > MAX_ARGV)
+    throw new Error(`Give the command and at most ${MAX_ARGV - 1} arguments.`);
   for (const entry of argv) {
     if (typeof entry !== "string" || entry.length > MAX_ARG_CHARS || entry.includes("\u0000")) {
       throw new Error(`Each entry must be a string of at most ${MAX_ARG_CHARS} characters with no NUL.`);
@@ -168,7 +177,8 @@ export function createCompletionCheck(): CompletionCheck {
         }
         return;
       }
-      if (id === undefined) throw new Error("Completion check needs this session's native OMP id, and this host does not provide one.");
+      if (id === undefined)
+        throw new Error("Completion check needs this session's native OMP id, and this host does not provide one.");
       const next = commandFromRecord(command);
       gates.set(id, { command: next });
     },
@@ -196,7 +206,8 @@ export function createCompletionCheck(): CompletionCheck {
       if (gate === undefined) return undefined; // disabled is the default
       const notice: Notice = (level, message) => ctx.ui?.notify?.(message, level);
       const kind = ctx.agent?.kind;
-      if (typeof kind !== "string") return unsupported(notice, "the host does not report whether this session is a subagent");
+      if (typeof kind !== "string")
+        return unsupported(notice, "the host does not report whether this session is a subagent");
       if (kind !== "main") return undefined; // subagents never run the gate
       const last = event?.last_assistant_message;
       if (!last || last.stopReason === "error" || last.stopReason === "aborted") return undefined; // provider result failed or was aborted
@@ -257,10 +268,16 @@ export function createCompletionCheck(): CompletionCheck {
             notice("info", "Completion check passed.");
             return undefined;
           case "failed":
-            notice("error", `Completion check failed after re-verification${exitLabel(result)}. No further continuation will be requested.\n${result.diagnostic}`);
+            notice(
+              "error",
+              `Completion check failed after re-verification${exitLabel(result)}. No further continuation will be requested.\n${result.diagnostic}`,
+            );
             return undefined;
           case "timeout":
-            notice("error", `Completion check did not finish after re-verification. ${result.diagnostic} It did not pass, and no further continuation will be requested.`);
+            notice(
+              "error",
+              `Completion check did not finish after re-verification. ${result.diagnostic} It did not pass, and no further continuation will be requested.`,
+            );
             return undefined;
           case "error":
             notice("error", `Completion check could not run after re-verification. ${result.diagnostic}`);
@@ -280,15 +297,24 @@ export function createCompletionCheck(): CompletionCheck {
         case "failed":
           if (request === undefined) {
             gate.continuation = undefined;
-            notice("error", `Completion check failed${exitLabel(result)}. The request could not be identified, so the agent was not asked to fix it.\n${result.diagnostic}`);
+            notice(
+              "error",
+              `Completion check failed${exitLabel(result)}. The request could not be identified, so the agent was not asked to fix it.\n${result.diagnostic}`,
+            );
             return undefined;
           }
           gate.continuation = { request, awaitingRecheck: true };
-          notice("warning", `Completion check failed${exitLabel(result)}. The agent gets one re-verification pass for this request.\n${result.diagnostic}`);
+          notice(
+            "warning",
+            `Completion check failed${exitLabel(result)}. The agent gets one re-verification pass for this request.\n${result.diagnostic}`,
+          );
           return { continue: true, additionalContext: COMPLETION_CONTINUATION_TEXT };
         case "timeout":
           gate.continuation = undefined;
-          notice("error", `Completion check did not finish. ${result.diagnostic} It did not pass, and the agent was not asked to fix it.`);
+          notice(
+            "error",
+            `Completion check did not finish. ${result.diagnostic} It did not pass, and the agent was not asked to fix it.`,
+          );
           return undefined;
         case "error":
           gate.continuation = undefined;
@@ -363,23 +389,35 @@ function boundedTimeout(requested: number | undefined): number {
     : COMPLETION_CHECK_TIMEOUT_MS;
 }
 
-function classifyExecResult(raw: unknown, run: { aborted: boolean; timeoutMs: number; durationMs: number }): CheckOutcome {
+function classifyExecResult(
+  raw: unknown,
+  run: { aborted: boolean; timeoutMs: number; durationMs: number },
+): CheckOutcome {
   const result = raw as Partial<CompletionExecResult> | null | undefined;
   if (typeof result?.code !== "number") {
-    return outcome("unsupported", run.durationMs, { diagnostic: "the host's exec returned no exit code, so it does not match the documented exec contract" });
+    return outcome("unsupported", run.durationMs, {
+      diagnostic: "the host's exec returned no exit code, so it does not match the documented exec contract",
+    });
   }
   if (run.aborted) return outcome("aborted", run.durationMs);
   const pid = typeof result.pid === "number" ? result.pid : null;
   const signal = typeof result.signal === "string" ? result.signal : null;
   if (result.killed === true) {
-    return outcome("timeout", run.durationMs, { signal, pid, diagnostic: `Timed out after ${Math.round(run.timeoutMs / 100) / 10} s.` });
+    return outcome("timeout", run.durationMs, {
+      signal,
+      pid,
+      diagnostic: `Timed out after ${Math.round(run.timeoutMs / 100) / 10} s.`,
+    });
   }
   if (result.code === 0) return outcome("passed", run.durationMs, { exitCode: 0, pid });
   return outcome("failed", run.durationMs, {
     exitCode: result.code >= 0 ? result.code : null,
     signal,
     pid,
-    diagnostic: diagnosticOf(typeof result.stdout === "string" ? result.stdout : "", typeof result.stderr === "string" ? result.stderr : ""),
+    diagnostic: diagnosticOf(
+      typeof result.stdout === "string" ? result.stdout : "",
+      typeof result.stderr === "string" ? result.stderr : "",
+    ),
   });
 }
 
@@ -396,18 +434,25 @@ function startFailure(error: unknown, command: string, durationMs: number): Chec
   if (errorCode === "EINVAL") {
     return outcome("unsupported", durationMs, {
       errorCode,
-      diagnostic: "the command cannot start without a shell. Windows .cmd and .bat files need one, and this check never uses a shell, so run the interpreter itself",
+      diagnostic:
+        "the command cannot start without a shell. Windows .cmd and .bat files need one, and this check never uses a shell, so run the interpreter itself",
     });
   }
   return outcome("error", durationMs, { errorCode, diagnostic: sanitizeDiagnostic(message, 3, 400) });
 }
 
 function diagnosticOf(stdout: string, stderr: string): string {
-  const parts = [sanitizeDiagnostic(stdout, 6, 600), sanitizeDiagnostic(stderr, 6, 600)].filter((part) => part !== NO_OUTPUT);
+  const parts = [sanitizeDiagnostic(stdout, 6, 600), sanitizeDiagnostic(stderr, 6, 600)].filter(
+    (part) => part !== NO_OUTPUT,
+  );
   return parts.length > 0 ? parts.join("\n") : NO_OUTPUT;
 }
 
-function outcome(status: CheckStatus, durationMs: number, fields: Partial<Omit<CheckOutcome, "status" | "durationMs">> = {}): CheckOutcome {
+function outcome(
+  status: CheckStatus,
+  durationMs: number,
+  fields: Partial<Omit<CheckOutcome, "status" | "durationMs">> = {},
+): CheckOutcome {
   return { status, exitCode: null, signal: null, pid: null, errorCode: null, diagnostic: "", ...fields, durationMs };
 }
 

@@ -183,7 +183,10 @@ export function cleanupSizeBucket(tokens: number): number {
  * reason changes (cache turns cold, pressure crosses, payback starts or stops)
  * or the removable amount doubles. Null when the cleanup is too small or does not pay.
  */
-export function adaptiveCleanupAlertKey(economics: CleanupEconomics | null | undefined, contextWindow?: number | null): string | null {
+export function adaptiveCleanupAlertKey(
+  economics: CleanupEconomics | null | undefined,
+  contextWindow?: number | null,
+): string | null {
   if (!economics || !economics.pays || economics.removedTokens < adaptiveCleanupThreshold(contextWindow)) return null;
   return `${economics.reason}:${cleanupSizeBucket(economics.removedTokens)}`;
 }
@@ -194,11 +197,16 @@ export function countRecordedRequests(branch: readonly unknown[] | null | undefi
   let count = 0;
   for (const entry of branch) {
     const record = entry as { type?: unknown; message?: { role?: unknown; usage?: unknown } } | null | undefined;
-    if (record?.type === "message" && record.message?.role === "assistant" && typeof record.message.usage === "object" && record.message.usage !== null) count++;
+    if (
+      record?.type === "message" &&
+      record.message?.role === "assistant" &&
+      typeof record.message.usage === "object" &&
+      record.message.usage !== null
+    )
+      count++;
   }
   return count;
 }
-
 
 /** How soon the rebuild is repaid, as a short clause. */
 export function paybackPhrase(economics: CleanupEconomics): string {

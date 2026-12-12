@@ -16,10 +16,21 @@ const TRANSCRIPT_TRANSACTION_VERSION = 1;
 const TRANSCRIPT_OVERLAY_ENTRY = "omp-freehand-transcript";
 
 export type TranscriptTransactionStatus = "pending" | "accepted" | "review-only";
-export type TranscriptRecovery = { id: string; status: TranscriptTransactionStatus; reason?: string; inverse?: TranscriptJournalEntry[] };
+export type TranscriptRecovery = {
+  id: string;
+  status: TranscriptTransactionStatus;
+  reason?: string;
+  inverse?: TranscriptJournalEntry[];
+};
 export type TranscriptOverlayRecord = { type: "custom"; customType: string; data: unknown };
 
-type Commit = { kind: "commit"; id: string; owner: string; journal: TranscriptJournalEntry[]; revert: TranscriptJournalEntry[] };
+type Commit = {
+  kind: "commit";
+  id: string;
+  owner: string;
+  journal: TranscriptJournalEntry[];
+  revert: TranscriptJournalEntry[];
+};
 type Rollback = { kind: "rollback"; id: string; owner: string; revert: TranscriptJournalEntry[] };
 type Settle = { kind: "settle"; id: string; owner: string };
 type Envelope = Commit | Rollback | Settle;
@@ -38,10 +49,13 @@ const issued = new WeakMap<object, { owner: string; snapshot: string }>();
 // confirmation cannot apply the same inverse twice.
 const emitted = new Set<string>();
 
-const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-const validOwner = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= MAX_OWNER_LENGTH;
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const validOwner = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= MAX_OWNER_LENGTH;
 const validTransactionId = (value: unknown): value is string => typeof value === "string" && ID_PATTERN.test(value);
-const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).every(key => keys.includes(key));
+const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(value).every((key) => keys.includes(key));
 // Composite key. Transaction ids never contain ":", so the pair stays unambiguous.
 const ackKey = (owner: string, id: string): string => `${id}:${owner}`;
 
@@ -71,7 +85,12 @@ function scanKind(entry: Record<string, unknown>): ScanKind {
 }
 
 function validEdit(value: unknown): boolean {
-  return isObject(value) && onlyKeys(value, ["id", "replacement"]) && typeof value.id === "string" && (typeof value.replacement === "string" || value.replacement === null);
+  return (
+    isObject(value) &&
+    onlyKeys(value, ["id", "replacement"]) &&
+    typeof value.id === "string" &&
+    (typeof value.replacement === "string" || value.replacement === null)
+  );
 }
 function validRecord(value: unknown): value is TranscriptJournalEntry {
   if (!isObject(value) || !onlyKeys(value, ["entryType", "payload"])) return false;
@@ -102,7 +121,8 @@ function parseEnvelope(data: unknown): Envelope | null {
     const revert = validRecords(data.revert, 1);
     return revert ? { kind: "rollback", id, owner, revert } : null;
   }
-  if (kind === "settle") return onlyKeys(data, ["version", "kind", "id", "owner"]) ? { kind: "settle", id, owner } : null;
+  if (kind === "settle")
+    return onlyKeys(data, ["version", "kind", "id", "owner"]) ? { kind: "settle", id, owner } : null;
   return null;
 }
 
@@ -110,10 +130,14 @@ function parseEnvelope(data: unknown): Envelope | null {
 // then re-validates exactly what will be written.
 function persist(envelope: Record<string, unknown>): TranscriptJournalEntry {
   let json: string;
-  try { json = JSON.stringify(envelope); }
-  catch { throw new Error("Transcript transaction must be JSON-serializable."); }
+  try {
+    json = JSON.stringify(envelope);
+  } catch {
+    throw new Error("Transcript transaction must be JSON-serializable.");
+  }
   const payload: unknown = JSON.parse(json);
-  if (!isObject(payload) || !parseEnvelope(payload)) throw new Error("Invalid transcript transaction; nothing was recorded.");
+  if (!isObject(payload) || !parseEnvelope(payload))
+    throw new Error("Invalid transcript transaction; nothing was recorded.");
   return { entryType: TRANSCRIPT_TRANSACTION_ENTRY, payload };
 }
 
@@ -121,11 +145,12 @@ function persist(envelope: Record<string, unknown>): TranscriptJournalEntry {
 // return the overlay records they contribute: forward for a commit, inverse for a
 // rollback, and none for status-only or malformed envelopes.
 export function transcriptTransactionParts(entry: unknown): readonly TranscriptOverlayRecord[] | undefined {
-  if (!isObject(entry) || entry.type !== "custom" || entry.customType !== TRANSCRIPT_TRANSACTION_ENTRY) return undefined;
+  if (!isObject(entry) || entry.type !== "custom" || entry.customType !== TRANSCRIPT_TRANSACTION_ENTRY)
+    return undefined;
   const envelope = parseEnvelope(entry.data);
   if (!envelope || envelope.kind === "settle") return NO_PARTS;
   const records = envelope.kind === "commit" ? envelope.journal : envelope.revert;
-  return records.map(record => ({ type: "custom" as const, customType: record.entryType, data: record.payload }));
+  return records.map((record) => ({ type: "custom" as const, customType: record.entryType, data: record.payload }));
 }
 
 // Overlay view of one entry: ordinary entries pass through as [entry].
@@ -134,20 +159,27 @@ export function transcriptOverlayRecords<T>(entry: T): readonly (T | TranscriptO
 }
 
 // Builds one atomic commit entry. Nothing is written here; the caller appends it.
-export function stageTranscriptTransaction(owner: string, edit: { journal: TranscriptJournalEntry[]; revert?: TranscriptJournalEntry[] }): { id: string; entry: TranscriptJournalEntry } {
+export function stageTranscriptTransaction(
+  owner: string,
+  edit: { journal: TranscriptJournalEntry[]; revert?: TranscriptJournalEntry[] },
+): { id: string; entry: TranscriptJournalEntry } {
   if (!validOwner(owner)) throw new Error("Transcript transaction owner must be a non-empty string.");
   const journal = validRecords(edit?.journal, 1);
   if (!journal) throw new Error("Transcript transaction needs one or more Freehand overlay records.");
   const revert = edit.revert == null ? [] : validRecords(edit.revert, 0);
   if (!revert) throw new Error("Transcript transaction inverse holds an invalid overlay record.");
   const id = randomUUID();
-  return { id, entry: persist({ version: TRANSCRIPT_TRANSACTION_VERSION, kind: "commit", id, owner, journal, revert }) };
+  return {
+    id,
+    entry: persist({ version: TRANSCRIPT_TRANSACTION_VERSION, kind: "commit", id, owner, journal, revert }),
+  };
 }
 
 // Status-only marker recording that the request after this commit was accepted. The
 // integration decides when that is proven; this module only records the marker.
 export function settleTranscriptTransaction(owner: string, id: string): TranscriptJournalEntry {
-  if (!validOwner(owner) || !validTransactionId(id)) throw new Error("Settle needs an owner and a valid transaction id.");
+  if (!validOwner(owner) || !validTransactionId(id))
+    throw new Error("Settle needs an owner and a valid transaction id.");
   return persist({ version: TRANSCRIPT_TRANSACTION_VERSION, kind: "settle", id, owner });
 }
 
@@ -166,12 +198,17 @@ export function transcriptRecovery(branch: readonly unknown[], owner: string): T
     if (!isObject(entry)) continue;
     const kind = scanKind(entry);
     if (kind === "cut") return undefined;
-    if (kind === "overlay") { legacyTail = true; break; }
+    if (kind === "overlay") {
+      legacyTail = true;
+      break;
+    }
     if (kind !== "envelope") continue;
     const envelope = parseEnvelope(entry.data);
     if (envelope?.kind === "settle") settled.add(ackKey(envelope.owner, envelope.id));
-    else if (envelope?.kind === "commit") { tail = envelope; break; }
-    else if (envelope?.kind === "rollback") return undefined;
+    else if (envelope?.kind === "commit") {
+      tail = envelope;
+      break;
+    } else if (envelope?.kind === "rollback") return undefined;
   }
   if (tail) return judge(owner, tail, settled);
   return legacyTail ? superseded(owner, branch, index - 1) : undefined;
@@ -189,7 +226,11 @@ function superseded(owner: string, branch: readonly unknown[], from: number): Tr
     const envelope = parseEnvelope(entry.data);
     if (envelope?.kind === "rollback") rolledBack.add(envelope.id);
     else if (envelope?.kind === "commit" && !rolledBack.has(envelope.id)) {
-      return { id: envelope.id, status: "review-only", reason: envelope.owner === owner ? SUPERSEDED_REASON : FOREIGN_REASON };
+      return {
+        id: envelope.id,
+        status: "review-only",
+        reason: envelope.owner === owner ? SUPERSEDED_REASON : FOREIGN_REASON,
+      };
     }
   }
   return undefined;
@@ -198,11 +239,21 @@ function superseded(owner: string, branch: readonly unknown[], from: number): Tr
 function judge(owner: string, commit: Commit, settled: ReadonlySet<string>): TranscriptRecovery {
   if (commit.owner !== owner) return { id: commit.id, status: "review-only", reason: FOREIGN_REASON };
   if (!commit.revert.length) return { id: commit.id, status: "review-only", reason: NOT_REVERSIBLE_REASON };
-  return candidate(owner, commit.id, settled.has(ackKey(commit.owner, commit.id)) ? "accepted" : "pending", commit.revert);
+  return candidate(
+    owner,
+    commit.id,
+    settled.has(ackKey(commit.owner, commit.id)) ? "accepted" : "pending",
+    commit.revert,
+  );
 }
 
 // Returns a fresh object and remembers its exact snapshot for rollback to verify.
-function candidate(owner: string, id: string, status: "pending" | "accepted", inverse: TranscriptJournalEntry[]): TranscriptRecovery {
+function candidate(
+  owner: string,
+  id: string,
+  status: "pending" | "accepted",
+  inverse: TranscriptJournalEntry[],
+): TranscriptRecovery {
   const snapshot = JSON.stringify({ id, status, inverse });
   const recovery: TranscriptRecovery = JSON.parse(snapshot);
   issued.set(recovery, { owner, snapshot });
@@ -212,7 +263,10 @@ function candidate(owner: string, id: string, status: "pending" | "accepted", in
 // Emits a rollback marker that re-applies the recorded inverse. Only an unaltered,
 // same-owner, not-yet-emitted candidate from transcriptRecovery qualifies. The
 // caller appends the entry; the next recovery read then sees the rollback.
-export function rollbackTranscriptTransaction(owner: string, recovery: TranscriptRecovery | undefined): TranscriptJournalEntry | undefined {
+export function rollbackTranscriptTransaction(
+  owner: string,
+  recovery: TranscriptRecovery | undefined,
+): TranscriptJournalEntry | undefined {
   if (!validOwner(owner) || !recovery) return undefined;
   const record = issued.get(recovery);
   if (!record || record.owner !== owner || JSON.stringify(recovery) !== record.snapshot) return undefined;

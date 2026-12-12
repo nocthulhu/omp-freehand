@@ -8,7 +8,15 @@ import type { NativeAdapter, NativeContext } from "../native.ts";
 import type { DescriptiveReport } from "../prompt.ts";
 import type { FreehandReminderState } from "../reminders.ts";
 import type { ContextEditMeasurement } from "../resources.ts";
-import type { NativeSettingWriter, PluginSettingsApi, ModelRule, PresetTarget, ResolvedReminderSettings, RoutingInventory, SettingsSnapshot } from "../settings.ts";
+import type {
+  NativeSettingWriter,
+  PluginSettingsApi,
+  ModelRule,
+  PresetTarget,
+  ResolvedReminderSettings,
+  RoutingInventory,
+  SettingsSnapshot,
+} from "../settings.ts";
 import type { TranscriptBuildCache, TranscriptDoc } from "../transcript.ts";
 import type { resolveProfilePath } from "../compat.ts";
 import type { createRouting } from "./routing.ts";
@@ -24,8 +32,41 @@ import type { createTurnHooks } from "./turn-hooks.ts";
 import type { createSettingsReload } from "./settings-reload.ts";
 import type { createFreehandCommand } from "./command.ts";
 
-export type AgentContext = {agent?:{kind?:string;name?:string};sessionManager?:{getSessionId?():string|null}};
-export type FileRuntime = {appliedToolEdits?:Map<string,string>;path?:string; pathKind?:"native"|"temp"; localUrl?:string|null; lastDoc?:TranscriptDoc; written?:unknown[]; status?:string|null; raw?:unknown[]; writtenStat?:{size:number;mtimeMs:number}; adoptedStat?:{size:number;mtimeMs:number}; meterCache?:{turn:number;text:string|null}; lastMeterTurnIndex?:number; lastMeterObservedTurn?:number; meterRun?:number; lastMeterRun?:number; pendingMeter?:boolean; activeTurn?:number; descriptive?:DescriptiveReport; buildCache?:TranscriptBuildCache; pendingTransaction?:{owner:string;id:string}; lastMeasurement?:ContextEditMeasurement&{transactionId?:string;source?:string;at?:number}; recoveryChecked?:boolean; deferred?:boolean; lastRequestModel?:string|null; lastRequestAt?:number; reminder?:FreehandReminderState; reminderSettings?:ResolvedReminderSettings; reminderBatch?:{key:string;result:Promise<{additionalContext:string}|undefined>}; footerActionable?:boolean};
+export type AgentContext = {
+  agent?: { kind?: string; name?: string };
+  sessionManager?: { getSessionId?(): string | null };
+};
+export type FileRuntime = {
+  appliedToolEdits?: Map<string, string>;
+  path?: string;
+  pathKind?: "native" | "temp";
+  localUrl?: string | null;
+  lastDoc?: TranscriptDoc;
+  written?: unknown[];
+  status?: string | null;
+  raw?: unknown[];
+  writtenStat?: { size: number; mtimeMs: number };
+  adoptedStat?: { size: number; mtimeMs: number };
+  meterCache?: { turn: number; text: string | null };
+  lastMeterTurnIndex?: number;
+  lastMeterObservedTurn?: number;
+  meterRun?: number;
+  lastMeterRun?: number;
+  pendingMeter?: boolean;
+  activeTurn?: number;
+  descriptive?: DescriptiveReport;
+  buildCache?: TranscriptBuildCache;
+  pendingTransaction?: { owner: string; id: string };
+  lastMeasurement?: ContextEditMeasurement & { transactionId?: string; source?: string; at?: number };
+  recoveryChecked?: boolean;
+  deferred?: boolean;
+  lastRequestModel?: string | null;
+  lastRequestAt?: number;
+  reminder?: FreehandReminderState;
+  reminderSettings?: ResolvedReminderSettings;
+  reminderBatch?: { key: string; result: Promise<{ additionalContext: string } | undefined> };
+  footerActionable?: boolean;
+};
 export type HookUi = {
   notify: (message: string, level?: string) => void;
   select?: (title: string, options: string[]) => Promise<string | null | undefined>;
@@ -40,7 +81,13 @@ export type HookCtx = {
   cwd: string;
   hasUI?: boolean;
   agent?: { kind?: string; name?: string; id?: string };
-  model?: { provider?: string; id?: string; api?: string; contextWindow?: unknown; cost?: { input?: number; cacheRead?: number; cacheWrite?: number } };
+  model?: {
+    provider?: string;
+    id?: string;
+    api?: string;
+    contextWindow?: unknown;
+    cost?: { input?: number; cacheRead?: number; cacheWrite?: number };
+  };
   localProtocolOptions?: NativeContext["localProtocolOptions"];
   sessionManager: {
     getSessionId(): string | null;
@@ -78,9 +125,18 @@ export interface PiApi {
     loadMode?: string;
     description: string;
     parameters: unknown;
-    execute: (id: string, params: never, signal: AbortSignal | undefined, update: unknown, ctx: HookCtx) => Promise<unknown>;
+    execute: (
+      id: string,
+      params: never,
+      signal: AbortSignal | undefined,
+      update: unknown,
+      ctx: HookCtx,
+    ) => Promise<unknown>;
   }): void;
-  registerCommand(name: string, definition: { description: string; handler: (args: string, ctx: HookCtx) => Promise<unknown> | unknown }): void;
+  registerCommand(
+    name: string,
+    definition: { description: string; handler: (args: string, ctx: HookCtx) => Promise<unknown> | unknown },
+  ): void;
   getActiveTools(): string[];
   setActiveTools(tools: readonly string[]): Promise<unknown>;
   getAllTools(): Array<{ name: string; [key: string]: unknown }>;
@@ -131,29 +187,32 @@ export type BaseRuntime = {
   isMainAgent: (ctx: { agent?: { kind?: string } } | undefined | null) => boolean;
   rt: (s: State) => FileRuntime;
 };
-export type Runtime = BaseRuntime
-  & ReturnType<typeof createRouting>
-  & ReturnType<typeof createMode>
-  & ReturnType<typeof createUsageEdits>
-  & ReturnType<typeof createToolProfile>
-  & ReturnType<typeof createGrants>
-  & ReturnType<typeof createContextTool>
-  & ReturnType<typeof createLifecycle>
-  & ReturnType<typeof createTransactions>
-  & ReturnType<typeof createTranscriptCommands>
-  & ReturnType<typeof createTurnHooks>
-  & ReturnType<typeof createSettingsReload>
-  & ReturnType<typeof createFreehandCommand>;
+export type Runtime = BaseRuntime &
+  ReturnType<typeof createRouting> &
+  ReturnType<typeof createMode> &
+  ReturnType<typeof createUsageEdits> &
+  ReturnType<typeof createToolProfile> &
+  ReturnType<typeof createGrants> &
+  ReturnType<typeof createContextTool> &
+  ReturnType<typeof createLifecycle> &
+  ReturnType<typeof createTransactions> &
+  ReturnType<typeof createTranscriptCommands> &
+  ReturnType<typeof createTurnHooks> &
+  ReturnType<typeof createSettingsReload> &
+  ReturnType<typeof createFreehandCommand>;
 // All sessions in this OMP process write the same user plugin settings file.
 // Serialize the read-review-write/commit critical section so two managers cannot
 // interleave a stale read with a write. This is optimistic serialization, not a
 // native compare-and-swap: the post-review conflict re-read is the real guard.
 // Module-scoped because the settings file is process-wide, one per OMP process.
-let settingsWriteChain:Promise<unknown>=Promise.resolve();
-export function withSettingsWriteLock<T>(fn:()=>Promise<T>):Promise<T>{
-  const run=settingsWriteChain.then(fn,fn);
+let settingsWriteChain: Promise<unknown> = Promise.resolve();
+export function withSettingsWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = settingsWriteChain.then(fn, fn);
   // Keep the chain alive regardless of outcome; callers handle their own errors.
-  settingsWriteChain=run.then(()=>undefined,()=>undefined);
+  settingsWriteChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
   return run;
 }
 export function createRuntime(pi: ExtensionAPI, options: FreehandOptions): Runtime {
@@ -165,20 +224,39 @@ export function createRuntime(pi: ExtensionAPI, options: FreehandOptions): Runti
   const states = new Map<string, State>();
   const get = (ctx: AgentContext): State | undefined => {
     const id = ctx?.sessionManager?.getSessionId?.();
-    if(!id) return undefined;
+    if (!id) return undefined;
     const known = sessionAgents.get(id);
-    if(!known || known.kind !== ctx?.agent?.kind) return undefined;
+    if (!known || known.kind !== ctx?.agent?.kind) return undefined;
     const name = typeof ctx?.agent?.name === "string" ? ctx.agent.name.trim().toLowerCase() : undefined;
-    if(known.kind === "sub" && known.name !== name) return undefined;
+    if (known.kind === "sub" && known.name !== name) return undefined;
     return states.get(id);
   };
   const isMainAgent = (ctx: { agent?: { kind?: string } } | undefined | null) => ctx?.agent?.kind === "main";
-  const rt = (s: State): FileRuntime => { let r=runtimes.get(s); if(!r){r={};runtimes.set(s,r);} return r; };
+  const rt = (s: State): FileRuntime => {
+    let r = runtimes.get(s);
+    if (!r) {
+      r = {};
+      runtimes.set(s, r);
+    }
+    return r;
+  };
   const base: BaseRuntime = {
-    pi: hostPi, z: hostPi.zod, options, get, isMainAgent, rt, states, sessionAgents, runtimes,
-    isolatedSessions: new Map(), sessionPresets: new Map(),
+    pi: hostPi,
+    z: hostPi.zod,
+    options,
+    get,
+    isMainAgent,
+    rt,
+    states,
+    sessionAgents,
+    runtimes,
+    isolatedSessions: new Map(),
+    sessionPresets: new Map(),
     rebuildNext: new Set(),
-    registeredLoadMode: "essential", registered: false, liveAgentScope: null, liveModelRules: null,
+    registeredLoadMode: "essential",
+    registered: false,
+    liveAgentScope: null,
+    liveModelRules: null,
     native: options.nativeAdapter?.() ?? createNativeAdapter(),
     completionCheck: createCompletionCheck(),
   };

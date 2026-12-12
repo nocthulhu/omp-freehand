@@ -62,7 +62,7 @@ export type TranscriptLocation = {
 export type NativeAdapter = {
   sync(ctx: NativeContext, state: NativeState): Promise<NativeSyncReport>;
   clear(ctx: NativeContext): Promise<string[]>;
-  isolate(ctx: NativeContext): Promise<{restored: string[]; promptAffected: boolean}>;
+  isolate(ctx: NativeContext): Promise<{ restored: string[]; promptAffected: boolean }>;
   resolveTranscript(ctx: NativeContext, sessionId: string): Promise<TranscriptLocation>;
   /** Read-only view of an OMP feature flag Freehand must respect; null when unknown. */
   ompFlag?(ctx: NativeContext, key: "compactionExperimentalContextManagement"): Promise<boolean | null>;
@@ -72,7 +72,11 @@ export type NativeAdapter = {
 // gets its own file names there (`freehand-transcript.<agent>.json`).
 export function sessionFileName(ctx: NativeContext, file: string): string {
   if (ctx.agent?.kind !== "sub") return file;
-  const tag = String(ctx.agent.id ?? ctx.agent.name ?? "sub").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "sub";
+  const tag =
+    String(ctx.agent.id ?? ctx.agent.name ?? "sub")
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "sub";
   const dot = file.lastIndexOf(".");
   return dot > 0 ? `${file.slice(0, dot)}.${tag}${file.slice(dot)}` : `${file}.${tag}`;
 }
@@ -123,7 +127,10 @@ export type HostHandles = {
   todoReminders?: AnyHandle;
   systemPromptTemplates?: AnyHandle;
   compactionExperimentalContextManagement?: AnyHandle;
-  resolveLocalRoot?: (options: { getArtifactsDir?: () => string | null; getSessionId?: () => string | null }, platform?: string) => string;
+  resolveLocalRoot?: (
+    options: { getArtifactsDir?: () => string | null; getSessionId?: () => string | null },
+    platform?: string,
+  ) => string;
 };
 
 type HostLoader = () => Promise<HostHandles | null>;
@@ -288,7 +295,11 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
           /* treat as no prior runtime override */
         }
         let baselineValue: unknown;
-        try { baselineValue = handle.get?.(settings); } catch { baselineValue = undefined; }
+        try {
+          baselineValue = handle.get?.(settings);
+        } catch {
+          baselineValue = undefined;
+        }
         let storedBaselines = overrideBaselines.get(settings);
         if (!storedBaselines) {
           storedBaselines = new Map();
@@ -472,8 +483,7 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
         desired.set("todo.midRunNudges", { handle: h.todoMidRunNudges, value: "off" });
       }
       if (state.ttsr === "off") desired.set("ttsr.enabled", { handle: h.ttsrEnabled, value: false });
-      if (state.intentTracing === "off")
-        desired.set("tools.intentTracing", { handle: h.intentTracing, value: false });
+      if (state.intentTracing === "off") desired.set("tools.intentTracing", { handle: h.intentTracing, value: false });
       if (state.bashOutput === "raw") {
         // 0 disables the per-line cap; the shell minimizer is a separate stage.
         desired.set("tools.outputMaxColumns", { handle: h.outputMaxColumns, value: 0 });
@@ -524,37 +534,46 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
     const seen = new Set<string>();
     const visited = new Set<object>();
     let ancestor: ScopedSettings | null | undefined;
-    try { ancestor = settings.overlayParent?.() ?? null; } catch { ancestor = null; }
+    try {
+      ancestor = settings.overlayParent?.() ?? null;
+    } catch {
+      ancestor = null;
+    }
     while (ancestor && typeof ancestor === "object" && !visited.has(ancestor)) {
       visited.add(ancestor);
       const baselines = overrideBaselines.get(ancestor);
-      if (baselines) for (const [id, baseline] of baselines) {
-        if (seen.has(id) || records.has(id)) continue;
-        try {
-          let value = baseline.value;
-          if (id === TEMPLATE_SETTING) {
-            // Record settings deep-merge across overlay layers, so restoring the
-            // baseline record cannot remove the inherited model pattern. Point each
-            // pattern the ancestor added at its baseline file, or at an empty file:
-            // OMP then keeps its bundled prompt (system-prompt.ts:815-838).
-            const before = asTemplateRecord(baseline.value) ?? {};
-            const now = asTemplateRecord(baseline.handle.get?.(settings)) ?? {};
-            const patch: Record<string, string> = {};
-            for (const [pattern, path] of Object.entries(now)) {
-              if (before[pattern] === path) continue;
-              patch[pattern] = before[pattern] ?? stockTemplatePath();
+      if (baselines)
+        for (const [id, baseline] of baselines) {
+          if (seen.has(id) || records.has(id)) continue;
+          try {
+            let value = baseline.value;
+            if (id === TEMPLATE_SETTING) {
+              // Record settings deep-merge across overlay layers, so restoring the
+              // baseline record cannot remove the inherited model pattern. Point each
+              // pattern the ancestor added at its baseline file, or at an empty file:
+              // OMP then keeps its bundled prompt (system-prompt.ts:815-838).
+              const before = asTemplateRecord(baseline.value) ?? {};
+              const now = asTemplateRecord(baseline.handle.get?.(settings)) ?? {};
+              const patch: Record<string, string> = {};
+              for (const [pattern, path] of Object.entries(now)) {
+                if (before[pattern] === path) continue;
+                patch[pattern] = before[pattern] ?? stockTemplatePath();
+              }
+              value = patch;
             }
-            value = patch;
+            baseline.handle.override(settings, value);
+            records.set(id, { handle: baseline.handle, hadPriorRuntime: false, priorValue: undefined, isolated: true });
+            restored.push(id);
+            seen.add(id);
+          } catch (e) {
+            reason = `Could not isolate ${id}: ${String(e)}`;
           }
-          baseline.handle.override(settings, value);
-          records.set(id, { handle: baseline.handle, hadPriorRuntime: false, priorValue: undefined, isolated: true });
-          restored.push(id);
-          seen.add(id);
-        } catch (e) {
-          reason = `Could not isolate ${id}: ${String(e)}`;
         }
+      try {
+        ancestor = ancestor.overlayParent?.() ?? null;
+      } catch {
+        ancestor = null;
       }
-      try { ancestor = ancestor.overlayParent?.() ?? null; } catch { ancestor = null; }
     }
     return { restored, promptAffected: restored.includes(TEMPLATE_SETTING) || restored.includes("skillful") };
   };
@@ -580,8 +599,10 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
     let root: string | null = null;
     if (h?.resolveLocalRoot) {
       try {
-        const options =
-          ctx.localProtocolOptions ?? { getArtifactsDir: () => artifactsDir, getSessionId: () => sessionId };
+        const options = ctx.localProtocolOptions ?? {
+          getArtifactsDir: () => artifactsDir,
+          getSessionId: () => sessionId,
+        };
         root = h.resolveLocalRoot(options);
       } catch {
         root = null;
@@ -598,7 +619,10 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
   };
 
   // Freehand never overrides these flags; it only adapts its own tool selection to them.
-  const ompFlag = async (ctx: NativeContext, key: "compactionExperimentalContextManagement"): Promise<boolean | null> => {
+  const ompFlag = async (
+    ctx: NativeContext,
+    key: "compactionExperimentalContextManagement",
+  ): Promise<boolean | null> => {
     const h = await ensure();
     if (!h) return null;
     const settings = settingsFor(h, ctx);

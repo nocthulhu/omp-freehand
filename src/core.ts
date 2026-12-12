@@ -17,7 +17,15 @@ import { createFreehandCommand } from "./runtime/command.ts";
 
 export type { FreehandHost } from "./runtime/context.ts";
 export default function freehand(pi: ExtensionAPI, options: FreehandOptions = {}) {
-  if(typeof pi?.on!=="function"||typeof pi?.registerCommand!=="function"||typeof pi?.registerTool!=="function"||typeof pi?.getActiveTools!=="function"||typeof pi?.setActiveTools!=="function"||!pi.zod)return;
+  if (
+    typeof pi?.on !== "function" ||
+    typeof pi?.registerCommand !== "function" ||
+    typeof pi?.registerTool !== "function" ||
+    typeof pi?.getActiveTools !== "function" ||
+    typeof pi?.setActiveTools !== "function" ||
+    !pi.zod
+  )
+    return;
   const R = createRuntime(pi, options);
   // Groups register their functions on the shared runtime context; later
   // groups and hooks reach them through the typed runtime at call time.

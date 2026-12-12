@@ -3,11 +3,11 @@
 // which composes this with its text validators; keeping this leaf free of
 // parser imports keeps the settings module graph acyclic for the standalone
 // bundler.
-import type {NativeSettingField} from "./schema.ts";
+import type { NativeSettingField } from "./schema.ts";
 
-export function nativeSettingValueValid(field:NativeSettingField,v:unknown):boolean {
-  if(field.type==="enum")return typeof v==="string"&&(field.values as readonly string[]).includes(v);
-  if(field.type==="boolean")return typeof v==="boolean";
-  if(field.type==="string")return typeof v==="string";
-  return typeof v==="number"&&Number.isInteger(v)&&v>=field.min&&v<=field.max;
+export function nativeSettingValueValid(field: NativeSettingField, v: unknown): boolean {
+  if (field.type === "enum") return typeof v === "string" && (field.values as readonly string[]).includes(v);
+  if (field.type === "boolean") return typeof v === "boolean";
+  if (field.type === "string") return typeof v === "string";
+  return typeof v === "number" && Number.isInteger(v) && v >= field.min && v <= field.max;
 }
