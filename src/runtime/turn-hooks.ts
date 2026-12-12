@@ -142,7 +142,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
       s.assistantRecovery="assistant-overlays-disabled-after-replay-like-error";
       notifyUI(ctx,"Freehand: replay-like provider error observed with assistant edits applied. Assistant overlays disabled for subsequent requests; saved edits retained. No automatic retry. If needed use /freehand edits pause and native context rollover.","warning");
     }
-    const sample=sampleTurn({turnIndex:typeof event.turnIndex==="number"?event.turnIndex:0,message:event.message});
+    const sample=sampleTurn({turnIndex:typeof event.turnIndex==="number"?event.turnIndex:undefined,message:event.message});
     s.observedTurns++;
     s.samples.push(sample);
     if (s.samples.length>32) s.samples.shift();
@@ -366,7 +366,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
       // assistant overlay, rather than risk a costly rejected replay. Full
       // history may be larger but native checkpoint selection may avoid it.
       const blocked=suffix!==null&&suffix>limit;
-      s.assistantReplay={status:blocked?"size-guard-bypassed":applied?"native-reconciliation":"no-assistant-overlays",fullVisibleTextBytes:full,changedSuffixTextBytes:suffix??undefined,nativeLimitBytes:limit,earliestChangedMessageIndex:applied?earliest:undefined,fullReplayMayExceedLimit:full>limit,note:"Approximate visible UTF-8 content, not wire size; native framing, checkpoint selection and replay may differ. Over-limit changed suffix bypasses assistant overlays, retaining saved edits. Native context rollover is an alternative if available."};
+      s.assistantReplay={status:blocked?"size-guard-bypassed":applied?"native-reconciliation":"no-assistant-overlays",fullVisibleTextBytes:full,changedSuffixTextBytes:suffix,nativeLimitBytes:limit,earliestChangedMessageIndex:applied?earliest:null,fullReplayMayExceedLimit:full>limit,note:"Approximate visible UTF-8 content, not wire size; native framing, checkpoint selection and replay may differ. Over-limit changed suffix bypasses assistant overlays, retaining saved edits. Native context rollover is an alternative if available."};
       if(blocked)return finish([...base]);
     }
     s.assistantApplied=applied;

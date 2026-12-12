@@ -88,7 +88,7 @@ export interface CompletionCheck {
   clear(ctx: CompletionContext): void;
   // Shutdown/reset. With a ctx, forget only that session; without one, forget every session.
   reset(ctx?: CompletionContext): void;
-  onStop(event: SessionStopEvent, ctx: CompletionContext, exec: CompletionExec): Promise<StopContinuation | undefined>;
+  onStop(event: SessionStopEvent, ctx: CompletionContext, exec: CompletionExec | undefined): Promise<StopContinuation | undefined>;
 }
 
 type Notice = (level: CompletionNoticeLevel, message: string) => void;

@@ -148,26 +148,9 @@ export function createContextTool(R: ToolDeps) {
     return UNHANDLED;
   };
   const handleResetRestore = async (ec: FullExecCtx) => {
-    const { s, ctx, params, signal, offset, branch, savedEdits, edits } = ec;
+    const { s, params, savedEdits } = ec;
         if(s.transcriptBusy && ["shorten","drop","restore","reset"].includes(params.action)) return R.reply("A context edit operation is in progress; retry afterward.");
         if(s.editsPaused && ["shorten","drop"].includes(params.action)) return R.reply("Context edits are paused by the user. /freehand edits resume re-enables them.");
-        if (params.action === "inspect" || params.action === "meter") {
-          const editableIds=new Set(s.editsPaused?[]:eligible(s).map(m=>m.toolCallId));
-          const rows = s.active.map(m => ({
-            id: m.toolCallId, tool: m.toolName, chars: textOf(m).length,
-            visibleChars: edits.get(m.toolCallId)?.length ?? textOf(m).length,
-            edited: edits.has(m.toolCallId), savedEdit: savedEdits.has(m.toolCallId), editable: editableIds.has(m.toolCallId),
-          })).sort((a,b) => b.visibleChars - a.visibleChars);
-          return R.reply(JSON.stringify({
-            profile: s.profile, contextEdits:{mode:s.editsPaused?"paused":"active",saved:savedEdits.size}, prompt:s.promptReport??null, context: await ctx.getContextUsage?.(), effort:R.effortStatus(s,ctx),
-            usage: usageFrom(branch), resources: resourceLedger(ctx), ...(params.action === "meter" ? {treeResources:treeResources(ctx,signal,offset),nativeContext:R.nativeContextStatus(s,ctx)} : {}), liveUsage: liveReport(s), elapsedSinceLoadSeconds: Math.round((Date.now()-s.started)/1000),
-            usageScope: "usage is assistant-only on current branch; resources is the separate native indexed session ledger; treeResources is an alternative call-record view. Never add these views. Context is OMP's estimate, not exact post-edit wire tokens.",
-            estimatedTextCharsRemoved: rows.reduce((n,r) => n + r.chars-r.visibleChars,0),
-            assistantEdits:{enabled:assistantAllowed(s,ctx),saved:[...savedEdits.keys()].filter(id=>ASSISTANT_ID.test(id)).length,estimatedTextCharsRemoved:assistantAllowed(s,ctx)&&!s.editsPaused&&s.assistantReplay?.status!=="size-guard-bypassed"?(s.assistantRows??[]).reduce((n,r)=>n+Math.max(0,r.text.length-(edits.get(r.id)?.length??r.text.length)),0):0},
-            ...(params.action === "inspect" ? {reclaimable: await R.reclaimableReport(ctx, s, edits), total: rows.length, offset, pageSize:25, returned:rows.slice(offset,offset+25).length, nextOffset:offset+25<rows.length?offset+25:null, results: rows.slice(offset,offset+25)} : {}),
-          },null,2));
-        }
-        if (signal?.aborted) return R.reply("Cancelled.");
         if (params.action === "reset" || params.action === "restore") {
           // Reset and multi-restore are one journal transaction. They remain available
           // when the overlay is paused, and never restore compacted-away messages.
@@ -321,6 +304,7 @@ export function createContextTool(R: ToolDeps) {
         const full = { ...ec, branch, savedEdits, edits };
         const r4 = await handleBranchActions(full); if (r4 !== UNHANDLED) return r4;
         const r5 = await handleInspectMeter(full); if (r5 !== UNHANDLED) return r5;
+        if (signal?.aborted) return R.reply("Cancelled.");
         const r6 = await handleResetRestore(full); if (r6 !== UNHANDLED) return r6;
         const r7 = await handleBatchDrop(full); if (r7 !== UNHANDLED) return r7;
         return handleSingleEdit(full);

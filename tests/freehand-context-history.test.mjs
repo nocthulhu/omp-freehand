@@ -139,6 +139,19 @@ test('batch drop applies every applicable id once, reports skips by reason, and 
   assert.equal(readEdits(h.branch).size,3);
 });
 
+test('aborted signal cancels batch and single drop without editing',async t=> {
+  const h=await host(t);
+  h.observe();
+  const ac=new AbortController();
+  ac.abort();
+  assert.equal(await h.execute({action:'drop',ids:['a']},h.ctx,ac.signal),'Cancelled.');
+  assert.equal(readEdits(h.branch).size,0,'aborted batch drop appends nothing');
+  assert.equal(await h.execute({action:'drop',id:'a'},h.ctx,ac.signal),'Cancelled.');
+  assert.equal(readEdits(h.branch).size,0,'aborted single drop appends nothing');
+  assert.match(await h.execute({action:'drop',id:'a'}),/Saved for subsequent requests/);
+  assert.equal(readEdits(h.branch).size,1,'unaborted drop still applies');
+});
+
 test('edit timing also governs freehand_context edits: cache-aware holds a costly edit while the cache is warm', async t => {
   const dropped = out => (out?.messages ?? []).find(m => m.toolCallId === 'a')?.content?.[0]?.text?.startsWith('[FH a;');
   for (const timing of ['immediate', 'cache-aware']) {

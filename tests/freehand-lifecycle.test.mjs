@@ -119,6 +119,18 @@ test('completion check is off by default, confirmed by exact argv, delegated on 
   assert.match(h.notifications.at(-1).x,/main-session only/);
 });
 
+test('session_stop without a host exec API reports completion check unsupported', async t => {
+  const h=await host(t,{ui:true,native:true,config:{preset:'balanced'}});
+  assert.equal(h.pi.exec,undefined,'host stub exposes no exec API');
+  h.confirmQueue.push(true);
+  assert.match(await h.run('completion set ["node","-v"]'),/enabled for this session only/);
+  const signal=new AbortController().signal;
+  const last={role:'assistant',content:[text('done')],stopReason:'stop',timestamp:2};
+  const stop={messages:[{role:'user',content:[text('go')],timestamp:1},last],last_assistant_message:last,signal};
+  assert.equal(await h.events.session_stop(stop,h.ctx),undefined);
+  assert.match(h.notifications.at(-1).x,/not supported here: the host exposes no exec API/);
+});
+
 test('image attach uses the native composer paste without reading the file', async t => {
   const h=await host(t,{ui:true});
   const pasted=[];

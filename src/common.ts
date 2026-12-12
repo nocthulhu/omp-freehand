@@ -31,11 +31,11 @@ export function validateCustomTools(value:unknown):string[] {
 }
 export type Edit = { id: string; replacement: string | null };
 export type Result = { role: "toolResult"; toolCallId: string; toolName: string; content: unknown[]; details?:unknown };
-export type Sample = { quality: "reported" | "partial" | "zero-or-unreported" | "missing"; turn: number; at: number; provider: string | null; model: string | null; usage: { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null; reportedCostUSD: number | null } | null };
+export type Sample = { quality: "reported" | "partial" | "zero-or-unreported" | "missing"; turn: number | undefined; at: number; provider: string | null; model: string | null; usage: { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null; reportedCostUSD: number | null } | null };
 export type SkillRow = {name:string; description:string};
 export type PromptMode = "normal" | "minimal" | "freehand" | "descriptive" | "raw";
 export type TacticsReport = {mode:PromptMode|"native-minimal";status:string;sections:string[];savedChars:number;diagnostics?:{boundary:string;skippedNativeBlocks:number;matchedLines:number;blockedSection?:string;blockedTag?:string;line?:number;rewrittenCriticalBlocks?:number;projectFooter?:string;rawMatchedLines?:number}};
-export type AssistantReplay = {status:string;fullVisibleTextBytes?:number;changedSuffixTextBytes?:number;nativeLimitBytes?:number;earliestChangedMessageIndex?:number|null;fullReplayMayExceedLimit?:boolean;note?:string};
+export type AssistantReplay = {status:string;fullVisibleTextBytes?:number;changedSuffixTextBytes?:number|null;nativeLimitBytes?:number;earliestChangedMessageIndex?:number|null;fullReplayMayExceedLimit?:boolean;note?:string};
 export type PromptReport = {tactics?:TacticsReport;mode:"full"|"catalog"; status:string; skills:number; originalChars:number; preparedChars:number; savedChars:number; diagnostics?:{registrySize:number;xmlOpen:number;xmlClose:number;markdownAnchors:number;matchedRows:number;format:string}};
 export const BATCH_ENTRY = "local.omp-freehand.context-batch.v1";
 export const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
@@ -132,7 +132,7 @@ export function normalizeUsage(u: Record<string, any> | undefined): Pick<Sample,
   }
   return {quality:Object.values(usage).some(v=>v===null)?"partial":"reported",usage};
 }
-export function sampleTurn(event: {turnIndex: number; message: unknown}): Sample {
+export function sampleTurn(event: {turnIndex: number | undefined; message: unknown}): Sample {
   const m = event.message as {role?: string; provider?: string; model?: string; usage?: Record<string, any>} | undefined;
   return {turn:event.turnIndex, at:Date.now(), provider:typeof m?.provider === "string"?m.provider:null, model:typeof m?.model === "string"?m.model:null,
     ...normalizeUsage(m?.role === "assistant" ? m.usage : undefined)};

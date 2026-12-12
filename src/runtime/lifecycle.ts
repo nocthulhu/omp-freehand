@@ -265,7 +265,7 @@ export function createLifecycle(R: LifecycleDeps) {
   // The user enables this per session; the check is the only model-facing
   // effect, and only after an explicit confirmation of the exact argv.
   pi.on("session_stop", async (event:SessionStopEvent,ctx) => {
-    const exec = typeof pi.exec==="function" ? pi.exec : async (): Promise<never> => { throw new Error("host exec unavailable"); };
+    const exec = typeof pi.exec==="function" ? pi.exec : undefined;
     return completionCheck.onStop(event,ctx,exec);
   });
   function fileStat(path:string):{size:number;mtimeMs:number}|null {
