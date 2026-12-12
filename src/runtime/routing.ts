@@ -41,8 +41,8 @@ export function createRouting(R: Runtime) {
   const get = R.get;
   const sessionPresets = R.sessionPresets;
   const rt = R.rt;
-  const contextReading = (...a: any[]) => R.contextReading(...a);
-  const reply = (...a: any[]) => R.reply(...a);
+  const contextReading = (...a: unknown[]) => R.contextReading(...a);
+  const reply = (...a: unknown[]) => R.reply(...a);
   function customPresets(prefs?:NativePreferences) {
     const parsed=parseCustomPresets(prefs?.customPresets??"");
     return "error" in parsed?new Map():parsed;

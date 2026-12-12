@@ -58,24 +58,26 @@ export function withSettingsWriteLock<T>(fn:()=>Promise<T>):Promise<T>{
   return run;
 }
 export function createRuntime(pi: any, options: any): Runtime {
-  const R: Runtime = {
-    pi, z: pi.zod, options,
-    states: new Map(), sessionAgents: new Map(), isolatedSessions: new Map(), sessionPresets: new Map(),
-    runtimes: new WeakMap(), rebuildNext: new Set(),
+  const runtimes = new WeakMap<any, any>();
+  const sessionAgents = new Map<string, any>();
+  const states = new Map<string, any>();
+  const get = (ctx: any) => {
+    const id = ctx?.sessionManager?.getSessionId?.();
+    if(!id) return undefined;
+    const known = sessionAgents.get(id);
+    if(!known || known.kind !== ctx?.agent?.kind) return undefined;
+    const name = typeof ctx?.agent?.name === "string" ? ctx.agent.name.trim().toLowerCase() : undefined;
+    if(known.kind === "sub" && known.name !== name) return undefined;
+    return states.get(id);
+  };
+  const isMainAgent = (ctx: any) => ctx?.agent?.kind === "main";
+  const rt = (s: any) => { let r=runtimes.get(s); if(!r){r={};runtimes.set(s,r);} return r; };
+  return {
+    pi, z: pi.zod, options, get, isMainAgent, rt, states, sessionAgents, runtimes,
+    isolatedSessions: new Map(), sessionPresets: new Map(),
+    rebuildNext: new Set(),
     registeredLoadMode: "essential", registered: false, liveAgentScope: null, liveModelRules: null,
     native: options.nativeAdapter?.() ?? createNativeAdapter(),
     completionCheck: createCompletionCheck(),
   };
-  R.isMainAgent = (ctx: any) => ctx?.agent?.kind === "main";
-  R.get = (ctx: any) => {
-    const id = ctx?.sessionManager?.getSessionId?.();
-    if(!id) return undefined;
-    const known = R.sessionAgents.get(id);
-    if(!known || known.kind !== ctx?.agent?.kind) return undefined;
-    const name = typeof ctx?.agent?.name === "string" ? ctx.agent.name.trim().toLowerCase() : undefined;
-    if(known.kind === "sub" && known.name !== name) return undefined;
-    return R.states.get(id);
-  };
-  R.rt = (s: any) => { let r=R.runtimes.get(s); if(!r){r={};R.runtimes.set(s,r);} return r; };
-  return R;
 }

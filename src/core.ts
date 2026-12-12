@@ -1,48 +1,10 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { lstatSync, unlinkSync, rmSync } from "node:fs";
-import { join, isAbsolute, dirname, basename } from "node:path";
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, isLegacyPreset } from "./settings.ts";
-import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "./settings.ts";
-import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "./reminders.ts";
-import type { FreehandReminderState, FreehandContextReminderDetails } from "./reminders.ts";
-import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest, cleanupEconomicsOf, rememberContextSource } from "./resources.ts";
-import { resolveProfilePath, uiAvailable, compatibility } from "./compat.ts";
-import type { ContextEditMeasurement, RecordedRequest, PulseObservation } from "./resources.ts";
-import { prepareCached } from "./perf.ts";
-import { safeText, updateStatus, clearUI, updateUiPulse, choose, chooseSettingsPage, choosePresetByGoal, managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, controlCenter, notifyUI, finishWorkspaceDraft, workspacePresetAction } from "./ui.ts";
-import type { NativeSettingChange, SettingsPage, PresetManagerResult } from "./ui.ts";
-import { openSettingsWorkspace } from "./settings-workspace.ts";
-import type { WorkspaceAction, WorkspaceActionOptions, WorkspaceTab } from "./settings-workspace.ts";
-import { explainConfiguration } from "./guidance.ts";
-import { TOOL, ENTRY, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown, finite } from "./common.ts";
-import type { Profile, Edit, Result, PromptMode, Effort, AssistantRow, State, SavedProfile } from "./common.ts";
-import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextBranch, digest, markerFor, ASSISTANT_ID, assistantIdentity, assistantBlocks, recordedAssistants, assistantAllowed, assistantCandidates, replayBytes, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "./context.ts";
-import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision, emptyStructural, prepareTranscriptEdit, prepareTranscriptRange } from "./transcript.ts";
-import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket, countRecordedRequests, formatTokenCount, textTokens } from "./context-economics.ts";
-import type { CleanupEconomics } from "./context-economics.ts";
-import type { TranscriptBuildCache, TranscriptDoc, AdoptResult } from "./transcript.ts";
-import { stageTranscriptTransaction, settleTranscriptTransaction, transcriptRecovery, rollbackTranscriptTransaction } from "./transcript-journal.ts";
-import { createCompletionCheck, parseCompletionCommand } from "./completion-check.ts";
-import { operationHelp, modelDiscovery } from "./capabilities.ts";
-import { stripProjectContext, prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt, writeDescriptiveTemplate, DESCRIPTIVE_TEMPLATE_FILENAME } from "./prompt.ts";
-import type { DescriptiveReport } from "./prompt.ts";
+import type { NativeSettingWriter, PluginSettingsApi, ModelRule, RoutingInventory } from "./settings.ts";
+import type { NativeAdapter } from "./native.ts";
+import type { resolveProfilePath } from "./compat.ts";
 import { readInterventionSettings } from "./interventions.ts";
-import { SETTING_DOCS } from "./setting-docs.ts";
-import type { DocumentedSetting, SettingDoc } from "./setting-docs.ts";
-import { createNativeAdapter, sessionFileName } from "./native.ts";
-import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "./native.ts";
-// OMP's own APIs, passed in by the plugin entry (index.ts) through static
-// imports that OMP maps to its live modules. Absent in tests and old hosts.
-export type FreehandHost = PluginSettingsApi & {
-  getAgentDir?: () => unknown;
-  lookup?: Parameters<typeof readInterventionSettings>[1];
-  findScopedSettings?: (cwd?: string) => unknown;
-  presetRoles?: (ctx: any, rules:readonly ModelRule[]) => readonly string[];
-  matchedRoles?: (ctx: any, roles: readonly string[]) => readonly string[];
-  routingInventory?: (ctx: any, rules:readonly ModelRule[]) => Promise<RoutingInventory>;
-};
-import { createRuntime, withSettingsWriteLock } from "./runtime/context.ts";
+import { createRuntime } from "./runtime/context.ts";
 import { createRouting } from "./runtime/routing.ts";
 import { createMode } from "./runtime/mode.ts";
 import { createUsageEdits } from "./runtime/edits.ts";
@@ -55,30 +17,32 @@ import { createTranscriptCommands } from "./runtime/transcript-commands.ts";
 import { createTurnHooks } from "./runtime/turn-hooks.ts";
 import { createSettingsReload } from "./runtime/settings-reload.ts";
 import { createFreehandCommand } from "./runtime/command.ts";
+
+// OMP's own APIs, passed in by the plugin entry (index.ts) through static
+// imports that OMP maps to its live modules. Absent in tests and old hosts.
+export type FreehandHost = PluginSettingsApi & {
+  getAgentDir?: () => unknown;
+  lookup?: Parameters<typeof readInterventionSettings>[1];
+  findScopedSettings?: (cwd?: string) => unknown;
+  presetRoles?: (ctx: any, rules:readonly ModelRule[]) => readonly string[];
+  matchedRoles?: (ctx: any, roles: readonly string[]) => readonly string[];
+  routingInventory?: (ctx: any, rules:readonly ModelRule[]) => Promise<RoutingInventory>;
+};
 export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettings?:(name:string,cwd:string)=>Promise<unknown>;writeSetting?:NativeSettingWriter;resolvePath?:typeof resolveProfilePath;nativeAdapter?:()=>NativeAdapter;host?:FreehandHost} = {}) {
   if(typeof pi?.on!=="function"||typeof pi?.registerCommand!=="function"||typeof pi?.registerTool!=="function"||typeof pi?.getActiveTools!=="function"||typeof pi?.setActiveTools!=="function"||!pi.zod)return;
   const R = createRuntime(pi, options);
-  const { pi: _pi, z, states, sessionAgents, isolatedSessions, sessionPresets, native, completionCheck, get, isMainAgent, runtimes, rt } = R;
-  const routing = createRouting(R); Object.assign(R, routing);
-  const usageEdits = createUsageEdits(R); Object.assign(R, usageEdits);
-  const { contextReading, reply, rejectionReason, OMP_NOTES_TOOLS, readOmpNotes, refreshOmpNotes, timedToolEdits } = usageEdits;
-  const mode = createMode(R); Object.assign(R, mode);
-  const { applyMode, promptRouting, syncNative, clearNative } = mode;
-  const { customPresets, agentScopeText, effectiveAgentScope, effectiveModelRules, agentScopeLabel, modelRulesLabel, targetPreset, setActivePreset, presetPreferences, refreshStatus, refreshPulse, resetUI, telemetryMode, meterDue, hasToolCalls, reminderState, reminderSettingsFor, cacheColdNow, pulseOptions, adaptiveAlertKeyOf, reclaimableReport, reminderPlan, claimReminders } = routing;
-  const toolProfile = createToolProfile(R); Object.assign(R, toolProfile);
-  const { apply } = toolProfile;
-  const grants = createGrants(R); Object.assign(R, grants);
-  const { registeredNames, dynamicStatus, nativeContextStatus, revokeDynamic, activateDynamic, ompSessionTools, toolStatus, memoryStatus, effortStatus } = grants;
-  const contextTool = createContextTool(R); Object.assign(R, contextTool);
-  const { register } = contextTool;
-  const lifecycle = createLifecycle(R); Object.assign(R, lifecycle);
-  const { scopedRows, sessionSnapshot, restoreProfile, retarget, rebuildNext, rebuiltPrompt, observeCleanupOpportunity, fileStat } = lifecycle;
-  const transactions = createTransactions(R); Object.assign(R, transactions);
-  const { transactionOwner, rawMessagesFor, applyToolOverlay, stageAndAppendTransaction, settleTransaction, rollbackLatestTransaction, refreshMeasurement } = transactions;
-  const transcriptCommands = createTranscriptCommands(R); Object.assign(R, transcriptCommands);
-  const { transcriptEditCommand, transcriptRangeCommand, transcriptRollbackCommand, meterDetailsCommand, completionCommand, imageAttachCommand } = transcriptCommands;
-  const turnHooks = createTurnHooks(R); Object.assign(R, turnHooks);
-  const settingsReload = createSettingsReload(R); Object.assign(R, settingsReload);
-  const { commandDescription, reloadPluginSettings, diagnoseRules, openWorkspace, savePluginSettings, managePresetsPage, sessionPreferences } = settingsReload;
-  const command = createFreehandCommand(R); Object.assign(R, command);
+  // Groups register their functions on the shared runtime context; later
+  // groups and hooks reach them through context aliases at call time.
+  Object.assign(R, createRouting(R));
+  Object.assign(R, createMode(R));
+  Object.assign(R, createUsageEdits(R));
+  Object.assign(R, createToolProfile(R));
+  Object.assign(R, createGrants(R));
+  Object.assign(R, createContextTool(R));
+  Object.assign(R, createLifecycle(R));
+  Object.assign(R, createTransactions(R));
+  Object.assign(R, createTranscriptCommands(R));
+  Object.assign(R, createTurnHooks(R));
+  Object.assign(R, createSettingsReload(R));
+  Object.assign(R, createFreehandCommand(R));
 }
