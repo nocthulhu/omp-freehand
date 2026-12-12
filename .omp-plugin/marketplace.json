@@ -1,0 +1,22 @@
+{
+  "name": "freehand-marketplace",
+  "owner": {
+    "name": "Ayberk Özden"
+  },
+  "metadata": {
+    "description": "Freehand for OMP: native-first model autonomy and reversible context management."
+  },
+  "plugins": [
+    {
+      "name": "omp-freehand",
+      "source": "./",
+      "description": "Native-first model autonomy and reversible context management for OMP",
+      "author": {
+        "name": "Ayberk Özden"
+      },
+      "license": "MIT",
+      "category": "development",
+      "keywords": ["omp", "plugin", "prompt", "context", "autonomy"]
+    }
+  ]
+}

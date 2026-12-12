@@ -6,13 +6,34 @@ Presets run on a spectrum from pure Freehand to stock OMP (see [Presets](#preset
 
 ## Install
 
-You need OMP, and this folder on disk somewhere stable: OMP loads a linked plugin from that path, so do not move it after linking. There are no runtime dependencies and nothing to `npm install`: OMP runs the TypeScript sources natively. Node 22 or newer is only needed to run the tests and scripts in this folder.
+OMP loads the TypeScript entry directly. No build, Node.js installation or `npm install` is needed to run Freehand. Choose one installation method; loading both copies can register duplicate tools.
+
+### OMP Marketplace
+
+From the root of a clean Freehand checkout, add its catalog and install the plugin:
+
+```sh
+omp plugin marketplace add ./
+omp plugin install omp-freehand@freehand-marketplace
+omp plugin list
+omp plugin doctor
+```
+
+For a hosted catalog, replace `./` with the Git repository URL, not the raw JSON URL. The plugin source is relative to the catalog. To uninstall, run `omp plugin uninstall omp-freehand@freehand-marketplace`.
+
+### Development link
+
+To run from a working checkout, link its absolute path. Keep the folder in place while linked.
 
 ```sh
 omp plugin link <absolute path to this folder>
 omp plugin list
 omp plugin doctor
 ```
+
+### First run
+
+Restart OMP and run `/freehand status`. Without an assigned preset or a matching rule, Freehand leaves OMP unchanged. Try `/freehand preset balanced` for this session only.
 
 Settings are native OMP plugin settings. Inspect and change them with:
 
@@ -197,7 +218,7 @@ For live checks against a real OMP install, see [docs/LIVE_TEST.md](docs/LIVE_TE
 
 ## Development
 
-The plugin has no runtime dependencies. `npm install` only fetches the development tools (TypeScript and Prettier).
+Use Node.js 22.19 or newer and `npm ci` for development. The plugin has no runtime dependencies.
 
 - `npm test`: the test suite (Node 22+, no install needed).
 - `npm run typecheck`: strict `tsc` over `src/`. Host modules are declared in `types/omp-host.d.ts`.
@@ -213,3 +234,7 @@ Layout:
 - `src/transcript/`: the editable transcript file: building, parsing, adopting edits and range replacement. `src/transcript.ts` is its public entry.
 - Other `src/*.ts` files are single-purpose modules: prompt rewriting (`prompt.ts`), context replay (`context.ts`), cache economics (`context-economics.ts`), reminders, telemetry and meter (`resources.ts`), UI dialogs (`ui.ts`), the host adapter (`native.ts`).
 - `tests/`: `node:test` files; `tests/helpers/freehand-host.mjs` is a fake host for end-to-end plugin tests.
+
+## License
+
+[MIT](LICENSE)

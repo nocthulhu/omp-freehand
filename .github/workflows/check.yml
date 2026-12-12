@@ -1,0 +1,39 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run format:check
+      - run: npm test
+      - name: Load the packed plugin with the test host
+        shell: bash
+        run: |
+          archive=$(npm pack --silent)
+          tar -xzf "$archive"
+          node --experimental-strip-types --import ./tests/host-hooks.mjs --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import manifest from './package/package.json' with { type: 'json' };
+          import catalog from './package/.omp-plugin/marketplace.json' with { type: 'json' };
+          assert.equal(catalog.plugins[0].name, manifest.name);
+          assert.equal(catalog.plugins[0].license, manifest.license);
+          const [entry] = manifest.omp.extensions;
+          const plugin = await import(`./package/${entry}`);
+          assert.equal(typeof plugin.default, 'function');
+          JS

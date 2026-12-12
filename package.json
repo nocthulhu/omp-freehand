@@ -1,11 +1,30 @@
 {
   "name": "omp-freehand",
   "version": "0.40.1",
-  "private": true,
   "type": "module",
   "description": "Native-first model autonomy and reversible context management for OMP",
+  "license": "MIT",
+  "keywords": [
+    "omp",
+    "omp-plugin",
+    "ai",
+    "coding-agent",
+    "context-management",
+    "prompt"
+  ],
+  "files": [
+    ".omp-plugin/marketplace.json",
+    "src",
+    "scripts/freehand.mjs",
+    "scripts/lib.mjs",
+    "docs",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "omp": {
     "name": "Freehand",
+    "description": "Native-first model autonomy and reversible context management for OMP",
     "extensions": [
       "./src/index.ts"
     ],
