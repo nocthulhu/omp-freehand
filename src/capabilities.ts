@@ -1,11 +1,5 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
-import { join, isAbsolute, dirname } from "node:path";
 
-import { effortChoices, finite, breakdown } from "./common.ts";
-import { eligible } from "./context.ts";
+import { effortChoices, finite } from "./common.ts";
 
 // One compact entry point; exact action names and authorization unchanged.
 const HELP_TOPICS:Record<string,Record<string,string>> = {

@@ -1,8 +1,5 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
-import { join, isAbsolute, dirname } from "node:path";
+import { readFileSync, lstatSync, mkdirSync } from "node:fs";
+import { isAbsolute, dirname } from "node:path";
 
 import { TOOL } from "./common.ts";
 import type { SkillRow, PromptMode, TacticsReport } from "./common.ts";
@@ -109,7 +106,7 @@ function prepareTactics(base:string[], mode:PromptMode):{blocks:string[];report:
   }
   if(/<project-context(?:\s|>)/.test(prior)) return unchanged("after-project-footer");
   if(lines.slice(a.j+2,g.j).some((v,j)=>j%2===0&&v.trim())) return unchanged("unexpected-policy-header-content");
-  const body=lines.slice(g.j+2,b.j).filter((v,j)=>j%2===0).map(v=>v.trim()).filter(Boolean);
+  const body=lines.slice(g.j+2,b.j).filter((_v,j)=>j%2===0).map(v=>v.trim()).filter(Boolean);
   const known=[
     "Every turn costs seconds: batch independent reads, searches, and edits into the fewest turns. SHOULD resolve prerequisites, parallelize independent calls. Retry empty/partial/narrow results differently.",
     "- **Direct entry.** Request names a file? Read it on turn 1. Names a symbol or command? Search for it, or run only that command. NEVER spend a turn on exploratory `ls`, `find`, `cat`, or `git log`.",

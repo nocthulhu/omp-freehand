@@ -101,11 +101,6 @@ function liveRoleRecord(ctx:ExtensionContext):Record<string,string>{
   }catch{/* registry unreadable */}
   return out;
 }
-// OMP's live roles: normalized, unique, and "default" first.
-function liveRoles(ctx:ExtensionContext):string[]{
-  const names=Object.keys(liveRoleRecord(ctx));
-  return names.includes("default")?["default",...names.filter(name=>name!=="default")]:names;
-}
 // provider/id a role resolves to right now; undefined when it does not resolve.
 function stripModelEffort(spec:string):string|undefined{
   const trimmed=spec.trim();

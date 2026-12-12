@@ -1,8 +1,6 @@
 import type {PresetTarget} from "./settings.ts";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
-import { join, isAbsolute, dirname } from "node:path";
+import { readFileSync, lstatSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 
 import type { SettingsSnapshot, UiPreferences, CueMode, ContextAccess, TranscriptScope, CompactionMode, RemindersMode, TtsrMode, IntentTracingMode, BashOutputMode, AutoPruneMode, MeterStyle, EditTiming } from "./settings.ts";
 import { DEFAULT_PROFILE_PATH } from "./compat.ts";

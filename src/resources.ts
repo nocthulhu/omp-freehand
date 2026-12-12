@@ -1,8 +1,5 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
-import { join, isAbsolute, dirname } from "node:path";
+import { lstatSync, readdirSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
+import { join, isAbsolute } from "node:path";
 
 import { finite, normalizeUsage, modelKey } from "./common.ts";
 import type { State } from "./common.ts";

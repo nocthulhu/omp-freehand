@@ -489,7 +489,7 @@ function buildPresetRename(prefs:NativePreferences,presets:ReadonlyMap<string,Cu
 }
 // Delete is blocked while any saved rule, default, or live session pin still names the preset.
 // The returned removedPreset metadata lets the workspace recheck references after review.
-function buildPresetDelete(prefs:NativePreferences,presets:ReadonlyMap<string,CustomPresetDefinition>,name:string,references:readonly string[]):PresetManagerResult|{blocked:string}{
+function buildPresetDelete(_prefs:NativePreferences,presets:ReadonlyMap<string,CustomPresetDefinition>,name:string,references:readonly string[]):PresetManagerResult|{blocked:string}{
   if(references.length)return {blocked:`Preset ${name} is still used by ${references.join(", ")}. Change those first in Targets or Advanced routing rules, or rename the preset instead.`};
   const definition=presets.get(name)!;
   const result=presetSave(`Delete preset ${name}`,[`Delete preset ${name} (based on ${definition.base}, ${plural(changeCount(definition.overrides),"change")}).`],[{key:"customPresets",value:formatCustomPresets(new Map([...presets].filter(([key])=>key!==name)))}]);

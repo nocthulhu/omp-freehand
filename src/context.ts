@@ -1,8 +1,7 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync, mkdirSync, renameSync, readdirSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
-import { join, isAbsolute, dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, writeFileSync, readFileSync, lstatSync, unlinkSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { ENTRY, BATCH_ENTRY, MAX_TRANSCRIPT_BYTES, MAX_TRANSCRIPT_ROWS, modelKey, finite, normalizeUsage } from "./common.ts";
 import type { Edit, Result, TranscriptRow, AssistantRow, State } from "./common.ts";
