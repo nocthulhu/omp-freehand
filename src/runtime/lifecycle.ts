@@ -5,18 +5,16 @@ import {
   readNativeSettings,
   effectiveUi,
   loadMode,
-  mergePreferences,
-  resolveModeSettings,
+  resolvePreferences,
   resolveReminderSettings,
   VERSION,
 } from "../settings.ts";
 import type { PresetTarget, SettingsSnapshot } from "../settings.ts";
 import { resetFreehandReminderState } from "../reminders.ts";
 import { reclaimableSummary } from "../resources.ts";
-import { resolveProfilePath } from "../compat.ts";
 import { clearUI, notifyUI, refreshStatus, resetUI } from "../ui.ts";
-import { TOOL, isRestricted, modelKey, effortCeilingEligible, readProfile } from "../common.ts";
-import type { SavedProfile, State } from "../common.ts";
+import { TOOL, isRestricted, modelKey } from "../common.ts";
+import type { Profile, State } from "../common.ts";
 import { discardTranscript } from "../context.ts";
 import type { SessionStopEvent } from "../completion-check.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
@@ -48,49 +46,10 @@ export function createLifecycle(R: LifecycleDeps) {
   const sessionPresets = R.sessionPresets;
   const runtimes = R.runtimes;
   const rt = R.rt;
-  function scopedRows(saved: SavedProfile): SavedProfile[] {
-    const { modelProfiles, ...primary } = saved;
-    return [primary, ...(modelProfiles ?? [])];
-  }
-  // The live session configuration as a saved profile (profile save / model binding).
-  function sessionSnapshot(s: State, onlyModel: string | null): SavedProfile {
-    return {
-      version: 1,
-      profile: s.profile,
-      memoryMode: s.memoryMode,
-      promptMode: s.promptMode,
-      skillMode: s.skillMode,
-      autoTelemetry: s.autoTelemetry,
-      effortGrant: s.profile !== "off" ? (s.effortGrant ?? null) : null,
-      ...(onlyModel ? { onlyModel } : {}),
-      ...(s.customTools ? { customTools: s.customTools } : {}),
-      ...(s.cues ? { cues: s.cues } : {}),
-      ...(typeof s.meter === "boolean" ? { meter: s.meter } : {}),
-      ...(s.meterStyle ? { meterStyle: s.meterStyle } : {}),
-      ...(s.editTiming ? { editTiming: s.editTiming } : {}),
-      ...(s.contextAccess ? { contextAccess: s.contextAccess } : {}),
-      ...(s.transcriptScope ? { transcriptScope: s.transcriptScope } : {}),
-      ...(s.compactionMode ? { compactionMode: s.compactionMode } : {}),
-      ...(typeof s.compactionReserve === "number" ? { compactionReserve: s.compactionReserve } : {}),
-      ...(typeof s.promptProjectContext === "boolean" ? { promptProjectContext: s.promptProjectContext } : {}),
-      ...(s.reminders ? { reminders: s.reminders } : {}),
-      ...(s.ttsr ? { ttsr: s.ttsr } : {}),
-      ...(s.intentTracing ? { intentTracing: s.intentTracing } : {}),
-      ...(s.bashOutput ? { bashOutput: s.bashOutput } : {}),
-      ...(s.autoPrune ? { autoPrune: s.autoPrune } : {}),
-    };
-  }
-  async function restoreProfile(s: State, ctx: HookCtx, saved: SavedProfile | null) {
-    const legacy = saved?.onlyModel ? scopedRows(saved).find((row) => row.onlyModel === modelKey(ctx)) : saved;
-    // A model rule or session preset names this model explicitly, so a missing
-    // legacy model binding does not turn it off.
-    const explicit =
-      s.presetSource === "model" ||
-      s.presetSource === "session" ||
-      s.presetSource === "role-config" ||
-      s.presetSource === "model-config";
+  // Session grants never come from saved preferences.
+  async function applyPreferences(s: State, ctx: HookCtx) {
     const pref = R.presetPreferences(s);
-    const selected = mergePreferences<SavedProfile>(legacy, !!saved?.onlyModel && !legacy && !explicit, pref);
+    const selected = resolvePreferences(pref);
     // Discard a transient export before changing its owning profile. Historical edits
     // remain in the branch journal; off mode does not apply those edits.
     discardTranscript(s);
@@ -115,18 +74,18 @@ export function createLifecycle(R: LifecycleDeps) {
     )
       s.editsPaused = pref.contextEditing === "paused";
     s.uiPrefs = effectiveUi(pref);
-    s.memoryMode = selected?.memoryMode ?? "native";
-    s.promptMode = selected?.promptMode ?? "normal";
-    s.skillMode = selected?.skillMode ?? "full";
-    s.autoTelemetry = selected?.autoTelemetry ?? false;
+    s.memoryMode = selected.memoryMode as State["memoryMode"];
+    s.promptMode = selected.promptMode as State["promptMode"];
+    s.skillMode = selected.skillMode as State["skillMode"];
+    s.autoTelemetry = selected.autoTelemetry;
     if (s.uiPrefs.uiTelemetry) s.autoTelemetry = false;
-    R.applyMode(s, resolveModeSettings(pref, selected));
+    R.applyMode(s, selected);
     rt(s).reminderSettings = resolveReminderSettings(pref);
     resetFreehandReminderState(R.reminderState(s), "all", Date.now());
     rt(s).reminderBatch = undefined;
     // Apply session-only native overrides before the profile's setActiveTools
     // triggers a base-prompt rebuild, so skill/compaction policy is in force.
-    const requestedProfile = selected?.profile ?? (saved?.onlyModel ? "off" : "context");
+    const requestedProfile = selected.profile as Profile;
     const scoped = s.presetSource === "role-config" || s.presetSource === "model-config";
     const noBash =
       scoped &&
@@ -142,34 +101,19 @@ export function createLifecycle(R: LifecycleDeps) {
     await R.syncNative(s, ctx, targetProfile);
     // A meter defaults to every turn (FreeHand) unless an interval was set explicitly.
     if (s.meter && typeof pref.telemetryInterval !== "number") s.uiPrefs = { ...s.uiPrefs, telemetryInterval: 1 };
-    s.effortGrant = undefined;
-    s.customTools = selected?.customTools;
-    const g = selected?.effortGrant;
-    if (
-      selected?.profile !== "off" &&
-      g &&
-      g.modelKey === modelKey(ctx) &&
-      effortCeilingEligible(ctx, g.ceiling, pi.getThinkingLevel())
-    )
-      s.effortGrant = g;
+    s.customTools = undefined;
+    if (targetProfile === "off") s.effortGrant = undefined;
     s.ompNotes = (await R.readOmpNotes(ctx)) ?? undefined;
     try {
       await R.apply(s, targetProfile);
     } catch (e) {
-      const fallback = saved?.onlyModel ? "off" : "context";
       s.memoryMode = "native";
       s.promptMode = "normal";
       s.skillMode = "full";
       s.autoTelemetry = false;
-      s.effortGrant = undefined;
-      s.customTools = undefined;
-      notifyUI(
-        ctx,
-        `Saved profile could not be applied; falling back to ${saved?.onlyModel ? "off" : "context-only"}: ${String(e)}`,
-        "warning",
-      );
-      await R.syncNative(s, ctx, fallback);
-      await R.apply(s, fallback);
+      notifyUI(ctx, `Freehand settings could not be applied; falling back to context-only: ${String(e)}`, "warning");
+      await R.syncNative(s, ctx, "context");
+      await R.apply(s, "context");
     }
     s.lastModel = modelKey(ctx);
   }
@@ -202,8 +146,6 @@ export function createLifecycle(R: LifecycleDeps) {
       kind: agent?.kind,
       name: agent?.kind === "sub" && typeof agent.name === "string" ? agent.name.trim().toLowerCase() : undefined,
     });
-    const profileLocation = await (options.resolvePath ?? (() => resolveProfilePath(options.host?.getAgentDir)))();
-    s.profileLocation = profileLocation;
     try {
       R.register(loadMode(s.nativeSettings?.preferences ?? {}));
     } catch (e) {
@@ -212,14 +154,7 @@ export function createLifecycle(R: LifecycleDeps) {
       if (isMainAgent(ctx)) notifyUI(ctx, `Freehand startup refused: ${String(e)}`, "warning");
       return false;
     }
-    let saved: SavedProfile | null = null;
-    try {
-      saved = readProfile(profileLocation.path);
-    } catch (e) {
-      if (isMainAgent(ctx)) notifyUI(ctx, `Freehand profile ignored: ${String(e)}`, "warning");
-    }
-    s.savedScope = saved?.onlyModel ? saved : undefined;
-    await restoreProfile(s, ctx, saved);
+    await applyPreferences(s, ctx);
     R.reviewRecoveredTransaction(s, ctx);
     return true;
   }
@@ -247,12 +182,7 @@ export function createLifecycle(R: LifecycleDeps) {
     if (!id) return;
     if (states.has(id)) return;
     const s = newState();
-    s.nativeSettings = await readNativeSettings(
-      ctx.cwd,
-      options.nativeSettings === true,
-      options.readSettings,
-      options.host,
-    );
+    s.nativeSettings = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
     s.uiPrefs = effectiveUi(s.nativeSettings.preferences);
     const target = R.targetPreset(ctx, s.nativeSettings.preferences);
     if (target.preset === "stock") return isolateSession(ctx, id, s.nativeSettings, target);
@@ -261,12 +191,6 @@ export function createLifecycle(R: LifecycleDeps) {
       notifyUI(
         ctx,
         `Freehand: invalid native preferences ignored (${s.nativeSettings.ignored.join(", ")}); /freehand doctor`,
-        "warning",
-      );
-    if (isMainAgent(ctx) && options.nativeSettings && s.nativeSettings.status !== "native")
-      notifyUI(
-        ctx,
-        "Freehand: native plugin settings unavailable; using scoped legacy preferences. /freehand doctor",
         "warning",
       );
     if (!(await activateSession(ctx, id, s))) return;
@@ -347,14 +271,7 @@ export function createLifecycle(R: LifecycleDeps) {
       return true;
     }
     R.setActivePreset(s, target);
-    let saved: SavedProfile | null = null;
-    try {
-      saved = readProfile(s.profileLocation?.path ?? null);
-    } catch {
-      /* keep the model scope only */
-    }
-    s.savedScope = saved?.onlyModel ? saved : undefined;
-    await restoreProfile(s, ctx, saved);
+    await applyPreferences(s, ctx);
     if (!quiet)
       notifyUI(
         ctx,
@@ -554,9 +471,7 @@ export function createLifecycle(R: LifecycleDeps) {
     }
   }
   return {
-    scopedRows,
-    sessionSnapshot,
-    restoreProfile,
+    applyPreferences,
     isolateSession,
     activateSession,
     newState,

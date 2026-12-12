@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs";
 import {
   validateNativePreferences,
-  mergePreferences,
+  resolvePreferences,
   readNativeSettings,
   SETTINGS_SCHEMA,
   loadMode,
@@ -11,7 +11,7 @@ import {
 } from "../src/settings.ts";
 import { SETTING_DOCS } from "../src/setting-docs.ts";
 import { readInterventionSettings } from "../src/interventions.ts";
-import { text, legacy, model, host, j } from "./helpers/freehand-host.mjs";
+import { host, j } from "./helpers/freehand-host.mjs";
 
 test("every setting and choice is documented, and the manifest carries the full text", () => {
   const m = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url)));
@@ -71,33 +71,33 @@ test("preferences reject malformed and ignore grants", () => {
   assert.deepEqual(r.ignored.sort(), ["contextEditing", "statusIndicator", "telemetryInterval"]);
 });
 
-test("native inheritance preserves exact profile and grants", () => {
-  const base = { ...legacy, effortGrant: { modelKey: "test/model", ceiling: "max" } };
-  assert.deepEqual(mergePreferences(base, false, {}), base);
-  assert.deepEqual(mergePreferences(base, false, { preset: "balanced" }).effortGrant, base.effortGrant);
-  assert.equal(mergePreferences(base, true, { preset: "raw" }), undefined);
+test("preset off stays off and native preferences never carry an effort grant", () => {
+  assert.equal(resolvePreferences({ preset: "off", toolProfile: "native" }).profile, "off");
+  assert.equal(resolvePreferences({ preset: "raw", toolProfile: "off" }).profile, "off");
+  const r = validateNativePreferences({
+    preset: "balanced",
+    effortGrant: { modelKey: "test/model", ceiling: "max" },
+  });
+  assert.equal(r.preferences.effortGrant, undefined);
+  assert.equal(r.preferences.preset, "balanced");
 });
 
-test("native read fails closed and standalone skips reader", async () => {
-  let n = 0;
+test("native read fails closed when the reader throws or is absent", async () => {
   assert.equal(
     (
-      await readNativeSettings(".", false, async () => {
-        n++;
-      })
-    ).status,
-    "standalone",
-  );
-  assert.equal(n, 0);
-  assert.equal(
-    (
-      await readNativeSettings(".", true, async () => {
+      await readNativeSettings(".", async () => {
         throw Error("missing");
       })
     ).status,
     "unavailable",
   );
-  assert.equal((await readNativeSettings(".", true, async () => ({ telemetry: "ui" }))).preferences.telemetry, "ui");
+  assert.equal((await readNativeSettings(".")).status, "unavailable");
+  assert.equal((await readNativeSettings(".", async () => ({ telemetry: "ui" }))).preferences.telemetry, "ui");
+  assert.equal(
+    (await readNativeSettings(".", undefined, { getPluginSettings: async () => ({ telemetry: "ui" }) })).preferences
+      .telemetry,
+    "ui",
+  );
 });
 
 test("native discovery environment override and numeric defaults", () => {
@@ -109,7 +109,6 @@ test("native discovery environment override and numeric defaults", () => {
 
 test("native settings apply, no writes or grants, manual reload only", async (t) => {
   const h = await host(t, {
-    native: true,
     config: {
       preset: "balanced",
       telemetryInterval: 3,
@@ -123,7 +122,6 @@ test("native settings apply, no writes or grants, manual reload only", async (t)
   await h.prep();
   await h.prep();
   assert.equal(h.settingsReads, 1);
-  assert(!fs.existsSync(h.profilePath));
   h.setConfig({ preset: "raw", telemetry: "manual" });
   await h.run("settings reload");
   assert.match(await h.run("status"), /prompt=raw/);
@@ -132,7 +130,7 @@ test("native settings apply, no writes or grants, manual reload only", async (t)
 });
 
 test("unavailable native settings leave inherit stock and reload preserves a session preset", async (t) => {
-  const h = await host(t, { native: true, saved: legacy, config: Error("unavailable") });
+  const h = await host(t, { config: Error("unavailable") });
   assert.equal(h.tools.freehand_context, undefined);
   assert.match(await h.run("status"), /stock OMP for this session/);
   await h.run("preset raw");
@@ -142,7 +140,7 @@ test("unavailable native settings leave inherit stock and reload preserves a ses
 });
 
 test("native settings status is read-only and avoids unverified deep-link methods", async (t) => {
-  const h = await host(t, { ui: true, native: true, config: { preset: "balanced" } });
+  const h = await host(t, { ui: true, config: { preset: "balanced" } });
   let called = 0;
   h.ctx.ui.openPluginSettings = async () => {
     called++;

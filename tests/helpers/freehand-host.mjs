@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import freehand from "../../src/core.ts";
-import { saveProfile } from "../../src/common.ts";
 import { SETTINGS_SCHEMA, parseCustomPresets } from "../../src/settings.ts";
 import { SETTING_DOCS } from "../../src/setting-docs.ts";
 import { TRANSCRIPT_TRANSACTION_ENTRY } from "../../src/transcript-journal.ts";
@@ -30,15 +29,6 @@ export const usage = (cost = 1) => ({
   cacheWrite: 10,
   cost: { total: cost },
 });
-export const legacy = {
-  version: 1,
-  profile: "context",
-  memoryMode: "native",
-  promptMode: "minimal",
-  skillMode: "catalog",
-  autoTelemetry: false,
-  effortGrant: null,
-};
 export const model = {
   provider: "test",
   id: "model",
@@ -82,10 +72,12 @@ const zNode = {
 };
 export const z = new Proxy({}, { get: () => () => zNode });
 
+// Default native config is the built-in "native" preset (active context
+// profile, normal prompt), so a bare host(t) is a live Freehand session
+// rather than the stock fallback for unassigned settings. Pass
+// config: Error("...") for the explicit unavailable-reader path.
 export async function host(t, opt = {}) {
-  const dir = temp(t),
-    profilePath = path.join(dir, "freehand-profile.json");
-  if (opt.saved) saveProfile(opt.saved, profilePath);
+  const dir = temp(t);
   const events = {},
     commands = {},
     tools = {},
@@ -115,7 +107,7 @@ export async function host(t, opt = {}) {
     branchReads = 0,
     ledgerReads = 0,
     settingsReads = 0,
-    config = opt.config ?? {};
+    config = opt.config ?? { preset: "native" };
   const setConfig = (x) => (config = x);
   const branch = sample(),
     journal = () => branch;
@@ -200,14 +192,12 @@ export async function host(t, opt = {}) {
     });
   const f = opt.factory ?? freehand;
   f(pi, {
-    nativeSettings: !!opt.native,
     readSettings: async () => {
       settingsReads++;
       if (config instanceof Error) throw config;
       return config;
     },
     writeSetting,
-    resolvePath: async () => ({ path: opt.noScope ? null : profilePath, source: "test-scope" }),
     ...(opt.nativeAdapter ? { nativeAdapter: opt.nativeAdapter } : {}),
     host: opt.host,
   });
@@ -233,7 +223,6 @@ export async function host(t, opt = {}) {
   });
   return {
     dir,
-    profilePath,
     ctx,
     pi,
     events,
@@ -385,7 +374,6 @@ export function assertNativeForm(html, current) {
   assert.equal(preset.selected, String(current.preset ?? "inherit"));
   const inherit = presetControl.options.find((option) => option.value === "inherit");
   assert(inherit, "preset offers inherit");
-  assert.match(inherit.text, /saved profile/i);
   for (const [key, field] of Object.entries(SETTINGS_SCHEMA)) {
     if (key === "targetConfigs") {
       assert.ok(!controls.has(key), "target configs are kept out of the raw form");
@@ -407,10 +395,7 @@ export function assertNativeForm(html, current) {
       assert.equal(control.value, expected);
     } else {
       const choice = formChoice(control);
-      const offered =
-        field.type === "boolean"
-          ? ["true", "false"]
-          : field.values.filter((value) => !(key === "toolProfile" && value === "off" && expected !== "off"));
+      const offered = field.type === "boolean" ? ["true", "false"] : field.values;
       assert.deepEqual([...choice.options].sort(), [...offered].sort());
       assert.equal(choice.selected, expected);
       if (field.type === "enum")

@@ -24,7 +24,7 @@ export function validConfigTarget(target: ConfigTarget): boolean {
   return kind === "model" && id.length <= 300 && /^[^/\s\x00-\x1f]+\/[^\s\x00-\x1f]+$/.test(id);
 }
 // Target configs are stored by value. No links to the preset library, and no glob matching
-// in this layer. Legacy "agent" entries on disk are ignored rather than rejected.
+// in this layer.
 let targetConfigCache: { text: string; configs: TargetConfigs | null } | undefined;
 export function parseTargetConfigs(text: unknown): TargetConfigs | null {
   if (typeof text !== "string" || text.length > 64_000) return null;
@@ -36,7 +36,6 @@ export function parseTargetConfigs(text: unknown): TargetConfigs | null {
       const raw = JSON.parse(text);
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
       for (const [kind, entries] of Object.entries(raw)) {
-        if (kind === "agent") continue;
         if ((kind !== "model" && kind !== "role") || !entries || typeof entries !== "object" || Array.isArray(entries))
           return null;
         for (const [id, value] of Object.entries(entries)) {

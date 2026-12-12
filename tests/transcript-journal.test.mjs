@@ -33,18 +33,18 @@ const settleOf = (owner, id) => asEntry(settleTranscriptTransaction(owner, id));
 const overlayOf = (branch) => [...readEdits(branch)];
 const reload = (value) => JSON.parse(JSON.stringify(value));
 
-test("ordinary entries and legacy overlay records pass through the adapter unchanged", () => {
-  const legacy = custom(BATCH_ENTRY, { edits: [{ id: "r1", replacement: "short" }] });
+test("ordinary entries and direct overlay records pass through the adapter unchanged", () => {
+  const direct = custom(BATCH_ENTRY, { edits: [{ id: "r1", replacement: "short" }] });
   const plain = message();
-  assert.equal(transcriptTransactionParts(legacy), undefined);
+  assert.equal(transcriptTransactionParts(direct), undefined);
   assert.equal(transcriptTransactionParts(plain), undefined);
-  const records = transcriptOverlayRecords(legacy);
+  const records = transcriptOverlayRecords(direct);
   assert.equal(records.length, 1);
-  assert.equal(records[0], legacy);
+  assert.equal(records[0], direct);
   assert.equal(transcriptOverlayRecords(plain)[0], plain);
 });
 
-test("legacy set and delete records keep their replay order", () => {
+test("direct set and delete records keep their replay order", () => {
   const branch = [
     custom(ENTRY, { id: "r1", replacement: "first" }),
     custom(BATCH_ENTRY, {
@@ -139,7 +139,7 @@ test("another owner's transaction is review-only here and cannot be rolled back"
   assert.equal(transcriptRecovery(branch, OTHER).status, "pending");
 });
 
-test("a later legacy edit makes the transaction review-only, so no stale rollback is offered", () => {
+test("a later direct edit makes the transaction review-only, so no stale rollback is offered", () => {
   const tx = stageTranscriptTransaction(OWNER, { journal: [change("r1", "summary")], revert: [change("r1", null)] });
   const commit = commitOf(tx);
   const laterEdits = [

@@ -39,14 +39,8 @@ export type ResolvedModeSettings = {
   bashOutput: BashOutputMode;
   autoPrune: AutoPruneMode;
 };
-// Structural base for per-model/profile defaults. Missing or "inherit" native
-export type ModeSettingsBase = Partial<ResolvedModeSettings> & {
-  telemetry?: string;
-  compaction?: "native" | "last-resort" | "freehand";
-};
-export function resolveModeSettings(p: NativePreferences, base?: ModeSettingsBase | null): ResolvedModeSettings {
-  const preset = presetBundle(p.preset);
-  const b: ModeSettingsBase = { ...(base ?? {}), ...(preset ?? {}) };
+export function resolveModeSettings(p: NativePreferences): ResolvedModeSettings {
+  const b = presetBundle(p.preset) ?? {};
   const cues: CueMode =
     p.cues === "on" || p.cues === "off" ? p.cues : b.cues === "on" || b.cues === "off" ? b.cues : "on";
   const telemetry = typeof p.telemetry === "string" && p.telemetry !== "inherit" ? p.telemetry : null;
@@ -216,30 +210,23 @@ export function effectiveSettingValue(prefs: NativePreferences, key: NativeSetti
     return resolveReminderSettings(prefs)[key];
   const explicit = prefs[key];
   if (explicit !== undefined && explicit !== "inherit" && !(key === "preset")) return explicit;
-  const merged = mergePreferences(null, false, prefs) ?? {
-    profile: "context",
-    promptMode: "normal",
-    skillMode: "full",
-    memoryMode: "native",
-    autoTelemetry: false,
-  };
-  const mode = resolveModeSettings(prefs);
+  const mode = resolvePreferences(prefs);
   const ui = effectiveUi(prefs);
   switch (key) {
     case "toolProfile":
-      return merged.profile === "context" ? "native" : merged.profile;
+      return mode.profile === "context" ? "native" : mode.profile;
     case "promptMode":
-      return merged.promptMode;
+      return mode.promptMode;
     case "skillMode":
-      return merged.skillMode;
+      return mode.skillMode;
     case "memoryMode":
-      return merged.memoryMode;
+      return mode.memoryMode;
     case "telemetry":
       return mode.meter
         ? "meter"
         : ui.uiTelemetry
           ? "ui"
-          : merged.autoTelemetry
+          : mode.autoTelemetry
             ? "auto"
             : ui.adaptiveTelemetry
               ? "adaptive"
@@ -382,112 +369,38 @@ export function loadMode(
         ? "discoverable"
         : "essential";
 }
-// The selected legacy row is already exact-model matched by the caller.
-// Native preferences cannot resurrect an unmatched model or create authorization.
-export function mergePreferences<
-  T extends {
-    version: 1;
-    profile: string;
-    promptMode: string;
-    skillMode: string;
-    memoryMode: string;
-    autoTelemetry: boolean;
-    effortGrant: unknown;
-    customTools?: string[];
-    promptProjectContext?: boolean;
-    cues?: CueMode;
-    meter?: boolean;
-    contextAccess?: ContextAccess;
-    transcriptScope?: TranscriptScope;
-    compactionMode?: CompactionMode;
-    compactionReserve?: number;
-    reminders?: RemindersMode;
-    ttsr?: TtsrMode;
-    intentTracing?: IntentTracingMode;
-    bashOutput?: BashOutputMode;
-    autoPrune?: AutoPruneMode;
-    meterStyle?: MeterStyle;
-    editTiming?: EditTiming;
-  },
->(base: T | null | undefined, unmatched: boolean, p: NativePreferences): T | null | undefined {
-  if (unmatched) return undefined;
-  const overrideKeys = [
-    "preset",
-    "promptMode",
-    "toolProfile",
-    "skillMode",
-    "memoryMode",
-    "telemetry",
-    "cues",
-    "contextAccess",
-    "transcriptScope",
-    "compaction",
-    "compactionReserve",
-    "promptProjectContext",
-    "reminders",
-    "ttsr",
-    "intentTracing",
-    "bashOutput",
-    "autoPrune",
-    "meterStyle",
-    "editTiming",
-  ] as const;
-  const hasOverride = overrideKeys.some((k) => {
-    const v = p[k];
-    return v !== undefined && v !== "inherit";
-  });
-  if (!hasOverride) return base;
-  const original =
-    base ??
-    ({
-      version: 1,
-      profile: "context",
-      promptMode: "normal",
-      skillMode: "full",
-      memoryMode: "native",
-      autoTelemetry: false,
-      effortGrant: null,
-    } as T);
+type ResolvedPreferences = ResolvedModeSettings & {
+  profile: string;
+  promptMode: string;
+  skillMode: string;
+  memoryMode: string;
+  autoTelemetry: boolean;
+  telemetry?: string;
+};
+// Native preferences resolved against the selected preset bundle. Preset
+// values form the base, explicit non-inherit values win, and anything unset
+// keeps the defaults below. Native settings never create an effort grant or
+// a custom tool list; those stay session-only commands.
+export function resolvePreferences(p: NativePreferences): ResolvedPreferences {
   const preset = presetBundle(p.preset);
-  const out: {
-    profile: string;
-    promptMode: string;
-    skillMode: string;
-    memoryMode: string;
-    autoTelemetry: boolean;
-    effortGrant: unknown;
-    [key: string]: unknown;
-  } = { ...original, ...preset };
+  const out: ResolvedPreferences = {
+    profile: "context",
+    promptMode: "normal",
+    skillMode: "full",
+    memoryMode: "native",
+    autoTelemetry: false,
+    ...preset,
+    ...resolveModeSettings(p),
+  };
   if (p.promptMode && p.promptMode !== "inherit") out.promptMode = String(p.promptMode);
   if (p.toolProfile && p.toolProfile !== "inherit")
     out.profile = p.toolProfile === "native" ? "context" : String(p.toolProfile);
   if (p.skillMode && p.skillMode !== "inherit") out.skillMode = String(p.skillMode);
   if (p.memoryMode && p.memoryMode !== "inherit") out.memoryMode = String(p.memoryMode);
   if (p.telemetry && p.telemetry !== "inherit") {
-    out.telemetry = p.telemetry;
+    out.telemetry = String(p.telemetry);
     out.autoTelemetry = p.telemetry === "auto" || p.telemetry === "meter";
-    out.meter = p.telemetry === "meter";
   }
-  if (p.cues === "on" || p.cues === "off") out.cues = p.cues;
-  if (p.contextAccess === "tool" || p.contextAccess === "file" || p.contextAccess === "both")
-    out.contextAccess = p.contextAccess;
-  if (p.transcriptScope === "safe" || p.transcriptScope === "full") out.transcriptScope = p.transcriptScope;
-  if (p.compaction === "native" || p.compaction === "last-resort" || p.compaction === "freehand")
-    out.compactionMode = p.compaction;
-  if (typeof p.promptProjectContext === "boolean") out.promptProjectContext = p.promptProjectContext;
-  if (p.reminders === "native" || p.reminders === "off") out.reminders = p.reminders;
-  if (p.ttsr === "native" || p.ttsr === "off") out.ttsr = p.ttsr;
-  if (p.intentTracing === "native" || p.intentTracing === "off") out.intentTracing = p.intentTracing;
-  if (p.bashOutput === "native" || p.bashOutput === "raw") out.bashOutput = p.bashOutput;
-  if (p.autoPrune === "native" || p.autoPrune === "off") out.autoPrune = p.autoPrune;
-  if (p.meterStyle === "freehand" || p.meterStyle === "percent") out.meterStyle = p.meterStyle;
-  if (p.editTiming === "immediate" || p.editTiming === "cache-aware") out.editTiming = p.editTiming;
-  if (p.preset === "off" || p.toolProfile === "off" || base?.profile === "off") out.profile = "off";
-  if (out.profile === "off") out.effortGrant = null;
-  // Never widen a legacy restricted selection from project-influenced settings;
-  // widening requires an explicit user slash command. Native settings can narrow.
-  if (base?.profile === "custom" || base?.profile === "bash" || base?.profile === "hybrid") {
-    if (out.profile !== "off" && out.profile !== base.profile) out.profile = base.profile;
-  }
-  return out as T;
+  if (p.preset === "off" || p.toolProfile === "off") out.profile = "off";
+  return out;
 }

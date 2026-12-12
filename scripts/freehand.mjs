@@ -88,7 +88,7 @@ export async function runFreehand(argv, run = runOmp, output = console) {
       const names = JSON.parse(await readFile(manifest, "utf8")).omp.settings.preset.values;
       if (action === "help") {
         output.log(
-          `Usage: node scripts/freehand.mjs [--profile NAME] status|preset <name>|disable|enable\n\nstatus: inspect the managed plugin and saved settings resolved in this directory (no live session).\npreset: save a default (${names.join(", ")}). Agent, model and project rules still apply.\ndisable / enable: change the managed plugin for the next launch. Does not affect a standalone copy.\n\n${bypass}`,
+          `Usage: node scripts/freehand.mjs [--profile NAME] status|preset <name>|disable|enable\n\nstatus: inspect the managed plugin and saved settings resolved in this directory (no live session).\npreset: save a default (${names.join(", ")}). Agent, model and project rules still apply.\ndisable / enable: change the managed plugin for the next launch.\n\n${bypass}`,
         );
         return 0;
       }

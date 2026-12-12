@@ -1,12 +1,5 @@
 // User-defined named presets: parsing, serialization, and reference rewriting.
-import {
-  ACTIVE_PRESET_BASES,
-  LEGACY_PRESET_MIGRATIONS,
-  RULE_PRESETS,
-  SETTINGS_SCHEMA,
-  isLegacyPreset,
-  migratedPresetName,
-} from "./schema.ts";
+import { ACTIVE_PRESET_BASES, RULE_PRESETS, SETTINGS_SCHEMA } from "./schema.ts";
 import type { NativePreferences, NativeSettingKey, NativeSettingValue, PresetBase, RulePreset } from "./schema.ts";
 import { defineOwnPreset, formatAgentScope, parseAgentScope } from "./agent-scope.ts";
 import { parseModelRules } from "./model-rules.ts";
@@ -15,7 +8,7 @@ import { pluralWord } from "../format.ts";
 export type CustomPresetDefinition = { base: RulePreset; overrides: NativePreferences };
 export type CustomPresetMap = ReadonlyMap<string, CustomPresetDefinition>;
 const CUSTOM_PRESET_NAME = /^(?=.*[a-z0-9])[a-z0-9_-]{1,64}$/;
-const RESERVED_CUSTOM_PRESET_NAMES = [...RULE_PRESETS, ...Object.keys(LEGACY_PRESET_MIGRATIONS), "inherit", "auto"];
+const RESERVED_CUSTOM_PRESET_NAMES = [...RULE_PRESETS, "inherit", "auto"];
 const CUSTOM_PRESET_FORBIDDEN_KEYS = new Set([
   "preset",
   "agents",
@@ -47,9 +40,7 @@ export function parseCustomPresets(text: unknown): Map<string, CustomPresetDefin
       .map((part) => part.trim());
     if (!pieces.length || pieces.some((part) => !part))
       return { error: `Invalid custom preset "${name}"; use a built-in base followed by setting:value overrides.` };
-    let base = pieces.shift()!.toLowerCase();
-    const migration = isLegacyPreset(base) ? LEGACY_PRESET_MIGRATIONS[base] : undefined;
-    if (migration) base = migration.base;
+    const base = pieces.shift()!.toLowerCase();
     if (!(ACTIVE_PRESET_BASES as readonly string[]).includes(base))
       return {
         error: `Invalid base preset "${base}" for ${name}; use an active built-in preset (${ACTIVE_PRESET_BASES.join(", ")}). Custom presets cannot be nested.`,
@@ -87,9 +78,6 @@ export function parseCustomPresets(text: unknown): Map<string, CustomPresetDefin
         return { error: `Invalid value "${rawValue}" for custom preset setting ${key}.` };
       overrides[key] = value;
     }
-    if (migration)
-      for (const [key, value] of Object.entries(migration.overrides))
-        if (!(key in overrides)) overrides[key as NativeSettingKey] = value;
     presets.set(name, { base: base as RulePreset, overrides });
   }
   return presets;
@@ -119,10 +107,10 @@ export function formatConfigSpec(definition: CustomPresetDefinition): string {
 // otherwise native. Global explicit fields are not copied in, because an exact config is a
 // complete definition.
 export function targetDefaultDraft(prefs: NativePreferences): CustomPresetDefinition {
-  const migrated = typeof prefs.preset === "string" ? migratedPresetName(prefs.preset) : undefined;
+  const preset = typeof prefs.preset === "string" ? prefs.preset : undefined;
   const base =
-    migrated !== undefined && (ACTIVE_PRESET_BASES as readonly unknown[]).includes(migrated)
-      ? (migrated as PresetBase)
+    preset !== undefined && (ACTIVE_PRESET_BASES as readonly unknown[]).includes(preset)
+      ? (preset as PresetBase)
       : "native";
   return { base, overrides: {} };
 }

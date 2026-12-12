@@ -7,6 +7,7 @@ import {
   parseModelRules,
   resolvedPresetPreferences,
   routingWarnings,
+  guardedSettingKeys,
   settingsConflictKeys,
   VERSION,
   activeSessionPresetPins,
@@ -15,7 +16,13 @@ import {
   sharedRoleWarnings,
   staleLiveRuleReferences,
 } from "../settings.ts";
-import type { NativePreferences, PresetTarget, RoutingInventory, SettingsSnapshot } from "../settings.ts";
+import type {
+  NativePreferences,
+  NativeSettingKey,
+  PresetTarget,
+  RoutingInventory,
+  SettingsSnapshot,
+} from "../settings.ts";
 import { uiAvailable } from "../compat.ts";
 import {
   managePresets,
@@ -38,7 +45,6 @@ import { withSettingsWriteLock } from "./context.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
 import type { createRouting } from "./routing.ts";
 import type { createMode } from "./mode.ts";
-import type { createToolProfile } from "./profile.ts";
 import type { createLifecycle } from "./lifecycle.ts";
 import { pluralWord } from "../format.ts";
 
@@ -51,7 +57,6 @@ type SettingsReloadDeps = BaseRuntime &
   CommandHandlers &
   Pick<ReturnType<typeof createRouting>, "targetPreset" | "telemetryMode" | "explainActive"> &
   Pick<ReturnType<typeof createMode>, "promptRouting"> &
-  Pick<ReturnType<typeof createToolProfile>, "apply"> &
   Pick<ReturnType<typeof createLifecycle>, "retarget">;
 
 export function createSettingsReload(R: SettingsReloadDeps) {
@@ -60,7 +65,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
   const get = R.get;
   const sessionPresets = R.sessionPresets;
   const rebuildNext = R.rebuildNext;
-  const commandDescription = `Freehand ${VERSION}: open settings (no args) | menu | agents [main|all|names][=preset],… | agents reset | models <pattern=preset>,… | models none | models reset | preset [auto|${RULE_PRESETS.join("|")}|<custom>] | configure | guide | explain | settings | settings advanced | configs | presets | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback | meter details | completion | completion set <JSON argv> | completion off | image attach [path] | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset`;
+  const commandDescription = `Freehand ${VERSION}: open settings (no args) | menu | agents [main|all|names][=preset],… | agents reset | models <pattern=preset>,… | models none | models reset | preset [auto|${RULE_PRESETS.join("|")}|<custom>] | configure | guide | explain | settings | settings advanced | configs | presets | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | meter details | completion | completion set <JSON argv> | completion off | image attach [path] | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset`;
   async function reloadPluginSettings(
     ctx: HookCtx,
     s: State | undefined,
@@ -69,12 +74,12 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     preserveUnchanged = false,
   ) {
     const id = ctx.sessionManager.getSessionId();
-    const next = await readNativeSettings(ctx.cwd, options.nativeSettings === true, options.readSettings, options.host);
+    const next = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
     const outcome =
       (changes.length
         ? `Saved ${changes.map(({ key, value }) => (preserveUnchanged && (key === "targetConfigs" || key === "customPresets") ? key : `${key} = ${value}`)).join(", ")}. `
         : "") + (failure ? `${failure} ` : "");
-    if (options.nativeSettings && next.status !== "native")
+    if (next.status !== "native")
       return notifyUI(ctx, `${outcome}Native plugin settings unavailable; live configuration unchanged.`, "warning");
     try {
       const previous = s?.nativeSettings ?? isolatedSessions.get(id ?? "")?.snapshot;
@@ -143,10 +148,8 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     } // Incomplete inventory must not reject valid rules.
   }
   // ---- Settings workspace integration -------------------------------------
-  // Active session pins: session id -> preset name, from the process-wide
-  // /freehand preset map. Used for commit-time pin rejection (not just UI).
   const MANAGER_DOC_KEYS = ["customPresets", "targetConfigs"] as const;
-  function ignoredManagerDocs(snapshot: SettingsSnapshot): string[] {
+  function ignoredManagerDocs(snapshot: SettingsSnapshot) {
     return MANAGER_DOC_KEYS.filter((key) => snapshot.ignored.includes(key));
   }
   type CommitOutcome = {
@@ -156,7 +159,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     removedPreset?: string;
     partialRename?: boolean;
   };
-  // Shared optimistic commit for every manager/workspace write. Serialized across
+  // Shared optimistic commit for all settings editors. Serialized across
   // the process; fresh preflight + conflict re-read; ordered candidate-validated
   // writes; active-pin and stale-live-reference rejection at commit time. This is
   // NOT a native compare-and-swap: the conflict re-read narrows the race window but
@@ -166,7 +169,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     s: State | undefined,
     base: SettingsSnapshot,
     result: PresetManagerResult,
-    opts: { removedPreset?: string; initialTab?: string } = {},
+    opts: { removedPreset?: string; initialTab?: string; preserveUnchanged?: boolean; allowIgnoredFix?: boolean } = {},
   ): Promise<CommitOutcome | undefined> {
     if (result.kind === "session") {
       await R.handlePresetCommand(`preset ${result.name}`, ctx, s);
@@ -176,7 +179,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     const touched = result.steps.map((step) => step.key);
     return withSettingsWriteLock(async () => {
       // 1. Fresh preflight: native availability and ignored manager documents.
-      const latest = await readNativeSettings(ctx.cwd, true, options.readSettings, options.host);
+      const latest = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
       if (latest.status !== "native") {
         notifyUI(
           ctx,
@@ -185,7 +188,18 @@ export function createSettingsReload(R: SettingsReloadDeps) {
         );
         return { committed: 0, failure: "native-unavailable" };
       }
-      const ignored = ignoredManagerDocs(latest);
+      // Advanced can repair invalid fields, but only the exact values reviewed.
+      const repairs = new Set<NativeSettingKey>();
+      const guarded = guardedSettingKeys(touched);
+      if (opts.allowIgnoredFix) {
+        for (const key of touched) {
+          const fingerprint = base.ignoredFingerprints?.[key];
+          if (fingerprint !== undefined && fingerprint === latest.ignoredFingerprints?.[key]) repairs.add(key);
+        }
+      }
+      const ignored = ignoredManagerDocs(latest).filter(
+        (key) => !opts.allowIgnoredFix || (guarded.has(key) && !repairs.has(key)),
+      );
       if (ignored.length) {
         notifyUI(
           ctx,
@@ -194,12 +208,19 @@ export function createSettingsReload(R: SettingsReloadDeps) {
         );
         return { committed: 0, failure: "ignored-documents" };
       }
-      // 2. Conflict guard against the review base for every touched dependency.
-      const guard = settingsConflictKeys(base, latest, touched);
+      const guard = settingsConflictKeys(base, latest, touched, repairs);
       if (!guard.ok) {
-        notifyUI(ctx, `${guard.reason} Re-open the editor to avoid overwriting external changes.`, "warning");
+        notifyUI(ctx, guard.reason, "warning");
         return { committed: 0, conflict: guard.reason };
       }
+      // A rename can write the same key twice. Compare each step with its predecessor.
+      const projected = { ...latest.preferences };
+      const effectiveSteps = result.steps.filter(({ key, value }) => {
+        if (projected[key] === value) return false;
+        projected[key] = value;
+        return true;
+      });
+      if (!effectiveSteps.length) return { committed: 0 };
       // 3. Commit-time active pin + stale live-reference rejection. Derive the set
       //    of preset names that disappear from the library across the whole ordered
       //    write (delete removes one; rename adds the new name, rewrites references,
@@ -258,8 +279,8 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       let saved = 0;
       let failure: string | undefined;
       let partialRename = false;
-      const isRenameSequence = touched.filter((k) => k === "customPresets").length >= 2;
-      for (const { key, value } of result.steps) {
+      const isRenameSequence = effectiveSteps.filter((k) => k.key === "customPresets").length >= 2;
+      for (const { key, value } of effectiveSteps) {
         candidate = { ...candidate, [key]: value };
         try {
           await writeNativeSetting(ctx.cwd, key, value, options.writeSetting, options.host, candidate);
@@ -287,15 +308,17 @@ export function createSettingsReload(R: SettingsReloadDeps) {
         if (removed.length) committedRemoved = removed[0];
       }
       const finalValues = new Map<NativeSettingChange["key"], NativeSettingChange["value"]>();
-      for (const { key, value } of result.steps.slice(0, saved)) finalValues.set(key, value);
+      for (const { key, value } of effectiveSteps.slice(0, saved)) finalValues.set(key, value);
       const changes = [...finalValues].map(([key, value]) => ({ key, value }));
       const note = partialRename
-        ? `${failure}. ${saved} of ${result.steps.length} ordered steps completed; the rename may be partially applied (new preset added, references rewritten, or old name not yet removed). Reopen Settings › Presets to reconcile; do not rename again from the stale list.`
+        ? `${failure}. ${saved} of ${effectiveSteps.length} ordered steps completed; the rename may be partially applied (new preset added, references rewritten, or old name not yet removed). Reopen Settings › Presets to reconcile; do not rename again from the stale list.`
         : failure
           ? `${failure}. No remaining settings were attempted.`
           : undefined;
-      // 6. Reload with project-masking readback and unchanged-session semantics.
-      await reloadPluginSettings(ctx, s, changes, note, true);
+      // 6. Reload with project-masking readback. Manager/workspace commits keep
+      //    an unchanged session intact by default; Advanced opts out because its
+      //    confirmation promises saved preferences replace session-only changes.
+      await reloadPluginSettings(ctx, s, changes, note, opts.preserveUnchanged ?? true);
       return { committed: saved, failure, removedPreset: committedRemoved, partialRename };
     });
   }
@@ -306,7 +329,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     active: PresetTarget,
     initialTab?: WorkspaceActionOptions["initialTab"],
   ): Promise<{ options: WorkspaceActionOptions; snapshot: SettingsSnapshot } | undefined> {
-    const snapshot = await readNativeSettings(ctx.cwd, true, options.readSettings, options.host);
+    const snapshot = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
     const prefs = snapshot.preferences;
     const id = ctx?.sessionManager?.getSessionId?.();
     const sessionPin = id ? sessionPresets.get(id) : undefined;
@@ -368,7 +391,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     return true;
   }
   // Open the custom settings workspace. Returns true when the workspace handled
-  // the request; false when the custom overlay is a no-op/unsupported (including RPC/headless), then the caller runs the exact legacy native dialog.
+  // the request; false when the custom overlay is a no-op/unsupported (including RPC/headless), then the caller runs the native settings dialog.
   async function openWorkspace(
     ctx: HookCtx,
     s: State | undefined,
@@ -439,7 +462,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     return true;
   }
   async function savePluginSettings(ctx: HookCtx, s?: State) {
-    const snapshot = await readNativeSettings(ctx.cwd, true, options.readSettings, options.host);
+    const snapshot = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
     if (snapshot.status !== "native")
       return notifyUI(
         ctx,
@@ -469,34 +492,29 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       ))
     )
       return;
-    // A routed preset has to exist before any selector referencing it is written.
-    // Custom presets precede selectors in SETTINGS_SCHEMA and form order.
-    const written = await withSettingsWriteLock(async () => {
-      let saved = 0,
-        failure: string | undefined;
-      for (const { key, value } of changes) {
-        try {
-          await writeNativeSetting(ctx.cwd, key, value, options.writeSetting, options.host, candidate);
-          saved++;
-        } catch (e) {
-          failure = `Freehand could not save ${key}: ${String(e)}`;
-          break;
-        }
-      }
-      return { saved, failure };
-    });
-    if (!written.saved) return notifyUI(ctx, written.failure ?? "No settings saved.", "warning");
-    return reloadPluginSettings(
+    // The confirmation above is the only one. The guarded commit writes in
+    // editor order (custom presets precede selectors in SETTINGS_SCHEMA and
+    // form order, so a routed preset exists before a selector referencing it),
+    // re-checks this snapshot against a fresh read inside the write lock, and
+    // reloads exactly the steps that were saved.
+    await commitManagerResult(
       ctx,
       s,
-      changes.slice(0, written.saved),
-      written.failure ? `${written.failure}. No remaining settings were attempted.` : undefined,
+      snapshot,
+      {
+        kind: "save",
+        title: changes.length === 1 ? "Save Freehand plugin setting" : "Save Freehand plugin settings",
+        review: `${review}${advisory}`,
+        steps: changes,
+        confirmed: true,
+      },
+      { preserveUnchanged: false, allowIgnoredFix: true },
     );
   }
   // Settings › Manage presets and /freehand presets. Steps are written in order so every
   // intermediate state stays valid (a rename adds the new name, retargets rules, then drops the old).
   async function managePresetsPage(ctx: HookCtx, s: State | undefined, page: SettingsPage, active: PresetTarget) {
-    const snapshot = await readNativeSettings(ctx.cwd, true, options.readSettings, options.host);
+    const snapshot = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
     if (snapshot.status !== "native")
       return notifyUI(
         ctx,
@@ -532,7 +550,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     )
       return;
     if (result.steps.some((step) => step.key === "targetConfigs")) {
-      const latest = await readNativeSettings(ctx.cwd, true, options.readSettings, options.host);
+      const latest = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
       if (
         latest.status !== "native" ||
         latest.ignored.includes("targetConfigs") ||
@@ -556,8 +574,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     const snapshot = id ? isolatedSessions.get(id)?.snapshot : undefined;
     if (snapshot) return snapshot.preferences;
     try {
-      return (await readNativeSettings(ctx.cwd, options.nativeSettings === true, options.readSettings, options.host))
-        .preferences;
+      return (await readNativeSettings(ctx.cwd, options.readSettings, options.host)).preferences;
     } catch {
       return {};
     }

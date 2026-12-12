@@ -803,10 +803,10 @@ test("a positional omission cannot delete OMP's notebook after its context rebui
   const rollover = { role: "compactionSummary", summary: "Context rollover" };
   const notes = { role: "custom", customType: "experimental_context_notes", content: "Saved notebook" };
   const messages = [rollover, notes, original.message];
-  const legacy = { ...emptyStructural(), omitGroups: ["g:pos:1", "g:u1"] };
-  assert.deepEqual(applyStructural(messages, branch, legacy), [rollover, notes]);
+  const omissions = { ...emptyStructural(), omitGroups: ["g:pos:1", "g:u1"] };
+  assert.deepEqual(applyStructural(messages, branch, omissions), [rollover, notes]);
   assert.ok(
-    !buildTranscript(messages, branch, new Map(), legacy, "full").entries.some(
+    !buildTranscript(messages, branch, new Map(), omissions, "full").entries.some(
       (entry) => entry.text === "Saved notebook",
     ),
   );

@@ -66,10 +66,7 @@ type TurnHooksDeps = BaseRuntime &
     "contextReading" | "rejectionReason" | "refreshOmpNotes" | "timedToolEdits"
   > &
   Pick<ReturnType<typeof createGrants>, "revokeDynamic" | "ompSessionTools" | "effortStatus"> &
-  Pick<
-    ReturnType<typeof createLifecycle>,
-    "restoreProfile" | "retarget" | "rebuiltPrompt" | "observeCleanupOpportunity" | "fileStat"
-  > &
+  Pick<ReturnType<typeof createLifecycle>, "retarget" | "rebuiltPrompt" | "observeCleanupOpportunity" | "fileStat"> &
   Pick<
     ReturnType<typeof createTransactions>,
     | "rawMessagesFor"
@@ -90,7 +87,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
   const get = R.get;
   const rt = R.rt;
   // Resolve the transcript location once per session: the native local:// root
-  // when the session has an artifacts dir, else the old temp fallback.
+  // when the session has an artifacts dir, otherwise a session-specific temporary path.
   async function ensureTranscriptPath(s: State, ctx: HookCtx) {
     const r = rt(s);
     if (r.path) return;
@@ -718,10 +715,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
         );
       }
     }
-    if (!switched && s.savedScope && s.lastModel !== modelKey(ctx)) {
-      await R.restoreProfile(s, ctx, s.savedScope);
-      notifyUI(ctx, `Freehand: model profile applied for ${s.lastModel ?? "unknown model"}: ${s.profile}.`, "info");
-    } else if (s.lastModel && currentModel && s.lastModel !== currentModel) {
+    if (s.lastModel && currentModel && s.lastModel !== currentModel) {
       await R.syncNative(s, ctx);
     }
     if (currentModel) s.lastModel = currentModel;

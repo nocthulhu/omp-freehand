@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { validateNativePreferences, mergePreferences, effectiveUi } from "../src/settings.ts";
+import { validateNativePreferences, effectiveSettingValue, effectiveUi } from "../src/settings.ts";
 import { eligible } from "../src/context.ts";
 import { treeResources, resourceLedger, usageFrom } from "../src/resources.ts";
-import { text, result, msg, usage, legacy, model, temp, host, j } from "./helpers/freehand-host.mjs";
+import { text, result, msg, usage, model, temp, host, j } from "./helpers/freehand-host.mjs";
 
 test("UI-only pulse never adds model context and is rate limited", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: { preset: "balanced", telemetry: "ui", telemetryInterval: 2 },
   });
   assert.equal(await h.toolResult(), undefined);
@@ -25,7 +24,7 @@ test("UI-only pulse never adds model context and is rate limited", async (t) => 
 });
 
 test("headless UI-only telemetry does not query ledger or emit widgets", async (t) => {
-  const h = await host(t, { native: true, config: { telemetry: "ui" } });
+  const h = await host(t, { config: { telemetry: "ui" } });
   await h.turn();
   await h.turn();
   assert.equal(h.ledgerReads, 0);
@@ -34,7 +33,7 @@ test("headless UI-only telemetry does not query ledger or emit widgets", async (
 });
 
 test("compact auto telemetry cadence configurable, same-batch dedup", async (t) => {
-  const h = await host(t, { native: true, config: { preset: "balanced", telemetryInterval: 3 } });
+  const h = await host(t, { config: { preset: "balanced", telemetryInterval: 3 } });
   const r = await Promise.all([h.toolResult(), h.toolResult({ toolName: "bash" })]);
   assert.equal(r[0].additionalContext, r[1].additionalContext);
   await h.turn();
@@ -59,7 +58,7 @@ test("adaptive telemetry and pressureThreshold validation and effectiveUi", () =
   assert.equal(effectiveUi(ok.preferences).adaptiveTelemetry, true);
   assert.equal(effectiveUi(ok.preferences).uiTelemetry, false);
   assert.equal(effectiveUi(ok.preferences).pressureThreshold, 75);
-  assert.equal(mergePreferences(legacy, false, ok.preferences).autoTelemetry, false);
+  assert.equal(effectiveSettingValue(ok.preferences, "telemetry"), "adaptive");
   assert.equal(validateNativePreferences({ pressureThreshold: 0 }).ignored.length, 0);
   assert.equal(validateNativePreferences({ pressureThreshold: 95 }).ignored.length, 0);
   assert.deepEqual(validateNativePreferences({ pressureThreshold: -1 }).ignored, ["pressureThreshold"]);
@@ -89,7 +88,7 @@ test("treeResources skips non-object JSONL lines without crashing or inventing u
 });
 
 test("adaptive telemetry alerts on pressure and cold-cache model switch, dedups batch, and clears after batch drop", async (t) => {
-  const h = await host(t, { native: true, config: { telemetry: "adaptive", pressureThreshold: 60 } });
+  const h = await host(t, { config: { telemetry: "adaptive", pressureThreshold: 60 } });
   h.branch.push(
     { id: "r4", type: "message", message: result("big1", "read", "X".repeat(5000)) },
     { id: "r5", type: "message", message: result("big2", "bash", "Y".repeat(4500)) },
@@ -127,7 +126,7 @@ test("adaptive telemetry alerts on pressure and cold-cache model switch, dedups 
 
 test("guided, auto and manual deliveries share one context read and reclaimable scan", async (t) => {
   const delivery = async (config, usage, cold = false) => {
-    const h = await host(t, { native: true, config });
+    const h = await host(t, { config });
     let scans = 0;
     const bigText = "X".repeat(40000);
     const block = {
@@ -183,7 +182,7 @@ test("guided, auto and manual deliveries share one context read and reclaimable 
 });
 
 test("cleanup opportunity episodes dedup per backlog, survive read-only calls and failed drops, and reopen after resolution", async (t) => {
-  const h = await host(t, { native: true, config: { telemetry: "adaptive", pressureThreshold: 50 } });
+  const h = await host(t, { config: { telemetry: "adaptive", pressureThreshold: 50 } });
   h.observe();
   h.ctx.getContextUsage = () => ({ percent: 20, tokens: 2000, contextWindow: 10000 });
   const pulseReads = h.branchReads;
@@ -244,7 +243,7 @@ test("cleanup opportunity episodes dedup per backlog, survive read-only calls an
 });
 
 test("paused context editing exposes no candidates and emits no adaptive pulse or missed episode", async (t) => {
-  const h = await host(t, { native: true, config: { telemetry: "adaptive", pressureThreshold: 50 } });
+  const h = await host(t, { config: { telemetry: "adaptive", pressureThreshold: 50 } });
   await h.run("edits pause");
   h.branch.push({ id: "r4", type: "message", message: result("huge", "read", "Z".repeat(6000)) });
   h.observe();
@@ -274,7 +273,7 @@ test("paused context editing exposes no candidates and emits no adaptive pulse o
 });
 
 test("cold-only cleanup episode counts once at low pressure and compaction does not duplicate it", async (t) => {
-  const h = await host(t, { native: true, config: { telemetry: "adaptive", pressureThreshold: 60 } });
+  const h = await host(t, { config: { telemetry: "adaptive", pressureThreshold: 60 } });
   h.branch.push(
     { id: "r4", type: "message", message: result("big1", "read", "X".repeat(5000)) },
     { id: "r5", type: "message", message: result("big2", "bash", "Y".repeat(4500)) },
@@ -296,7 +295,7 @@ test("cold-only cleanup episode counts once at low pressure and compaction does 
 });
 
 test("turning off cues does not turn off adaptive telemetry", async (t) => {
-  const h = await host(t, { native: true, config: { telemetry: "adaptive", cues: "off", pressureThreshold: 50 } });
+  const h = await host(t, { config: { telemetry: "adaptive", cues: "off", pressureThreshold: 50 } });
   h.branch.push({ id: "r4", type: "message", message: result("huge", "read", "Z".repeat(6000)) });
   h.observe();
   h.ctx.getContextUsage = () => ({ percent: 80, tokens: 8000, contextWindow: 10000 });

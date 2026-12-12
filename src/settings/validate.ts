@@ -1,8 +1,7 @@
 // Pure checks of a value against its schema field. Text-setting grammars
 // (models, agents, customPresets, targetConfigs) are checked by native-io.ts,
 // which composes this with its text validators; keeping this leaf free of
-// parser imports keeps the settings module graph acyclic for the standalone
-// bundler.
+// parser imports keeps the settings module graph acyclic.
 import type { NativeSettingField } from "./schema.ts";
 
 export function nativeSettingValueValid(field: NativeSettingField, v: unknown): boolean {

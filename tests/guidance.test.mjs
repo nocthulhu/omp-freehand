@@ -101,7 +101,7 @@ test("differences no saved setting explains are not attributed to saved settings
   assert.match(text, /^- Prompt style: Normal instead of Descriptive\. Not explained by saved settings/m);
   assert.match(text, /^- Telemetry: Manual instead of Meter\. Not explained by saved settings/m);
   assert.doesNotMatch(text, /Saved (promptMode|telemetry)=/);
-  assert.match(text, /Check for a session change, a saved legacy profile, or a prompt template/);
+  assert.match(text, /Check for a session change or a prompt template/);
 });
 
 test("mixed global and rule: a rule preset overrides the saved fields it defines and reports them as not in effect", () => {

@@ -41,10 +41,6 @@ declare module "@oh-my-pi/pi-coding-agent" {
   }
 }
 
-declare module "@oh-my-pi/pi-utils/dirs" {
-  export function getAgentDir(): string | undefined;
-}
-
 declare module "@oh-my-pi/pi-coding-agent/config/settings" {
   export function findScopedSettings(cwd?: string): unknown;
 }

@@ -2,7 +2,7 @@
 // A commit entry carries a complete forward change (journal) and its exact inverse
 // (revert), so one appended entry lands the whole change or nothing. Later markers
 // are appended, never rewritten: "settle" records acceptance, and "rollback" carries
-// the recorded inverse back into the overlay. Legacy overlay entries pass through.
+// the recorded inverse back into the overlay. Direct overlay entries pass through.
 import { randomUUID } from "node:crypto";
 
 import { BATCH_ENTRY, ENTRY } from "./common.ts";
@@ -185,13 +185,13 @@ export function settleTranscriptTransaction(owner: string, id: string): Transcri
 
 // Reads the active ancestry only, newest first. The latest overlay mutation decides:
 // a same-owner commit is the candidate; a rollback leaves nothing to undo; a foreign
-// commit is review-only; a later legacy edit makes the nearest live commit review-only.
+// commit is review-only; a later direct edit makes the nearest live commit review-only.
 // A /clear boundary or compaction ends eligibility, so nothing before it is offered.
 export function transcriptRecovery(branch: readonly unknown[], owner: string): TranscriptRecovery | undefined {
   if (!validOwner(owner) || !Array.isArray(branch)) return undefined;
   const settled = new Set<string>();
   let tail: Commit | null = null;
-  let legacyTail = false;
+  let directEdit = false;
   let index = branch.length - 1;
   for (; index >= 0; index--) {
     const entry = branch[index];
@@ -199,7 +199,7 @@ export function transcriptRecovery(branch: readonly unknown[], owner: string): T
     const kind = scanKind(entry);
     if (kind === "cut") return undefined;
     if (kind === "overlay") {
-      legacyTail = true;
+      directEdit = true;
       break;
     }
     if (kind !== "envelope") continue;
@@ -211,10 +211,10 @@ export function transcriptRecovery(branch: readonly unknown[], owner: string): T
     } else if (envelope?.kind === "rollback") return undefined;
   }
   if (tail) return judge(owner, tail, settled);
-  return legacyTail ? superseded(owner, branch, index - 1) : undefined;
+  return directEdit ? superseded(owner, branch, index - 1) : undefined;
 }
 
-// A later legacy edit superseded the nearest commit that no rollback has undone.
+// A later direct edit superseded the nearest commit that no rollback has undone.
 function superseded(owner: string, branch: readonly unknown[], from: number): TranscriptRecovery | undefined {
   const rolledBack = new Set<string>();
   for (let index = from; index >= 0; index--) {

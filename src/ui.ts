@@ -240,14 +240,9 @@ function effectiveNativeSettings(preferences: NativePreferences): Record<NativeS
   for (const key of NATIVE_SETTING_KEYS) values[key] = validated[key] ?? SETTINGS_SCHEMA[key].default;
   return values;
 }
-// Values kept only so older saved settings still load. They are shown when already
-// selected but never offered: toolProfile=off would switch every other setting off.
-const LEGACY_CHOICES: Partial<Record<NativeSettingKey, readonly string[]>> = { toolProfile: ["off"] };
-function offeredValues(key: NativeSettingKey, current?: unknown): string[] {
+function offeredValues(key: NativeSettingKey): string[] {
   const field = SETTINGS_SCHEMA[key];
-  if (field.type !== "enum") return [];
-  const legacy = LEGACY_CHOICES[key] ?? [];
-  return (field.values as readonly string[]).filter((value) => !legacy.includes(value) || value === current);
+  return field.type === "enum" ? [...(field.values as readonly string[])] : [];
 }
 export function nativeSettingsForm(
   values: Record<NativeSettingKey, NativeSettingValue>,
@@ -261,7 +256,7 @@ export function nativeSettingsForm(
     const label = `<label for="${id}">${escapeHtml(display.label)}</label>`;
     const help = `<small>${escapeHtml(display.help)}</small>`;
     if (field.type === "enum") {
-      const options = offeredValues(key, current)
+      const options = offeredValues(key)
         .map(
           (value) =>
             `<option value="${escapeHtml(value)}"${value === current ? " selected" : ""}>${escapeHtml(nativeChoiceLabel(key, value))}</option>`,
@@ -288,7 +283,7 @@ export function nativeSettingsForm(
     }
     return `<fieldset><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${escapeHtml(current)}" min="${field.min}" max="${field.max}" step="${field.step}" required></p>${help}</fieldset>`;
   });
-  return `<form><h2>Freehand · ${escapeHtml(section.name)}</h2><p>Submit to review changes before saving. Inherit follows your preset or saved profile. Empty fields keep their saved values.</p>${section.name === "Reminders" || section.name === "All settings" ? FREEHAND_REMINDER_SECTION_INTRO : ""}${rows.join("")}</form>`;
+  return `<form><h2>Freehand · ${escapeHtml(section.name)}</h2><p>Submit to review changes before saving. Inherit follows your preset. Empty fields keep their saved values.</p>${section.name === "Reminders" || section.name === "All settings" ? FREEHAND_REMINDER_SECTION_INTRO : ""}${rows.join("")}</form>`;
 }
 export type NativeSettingChange = { key: NativeSettingKey; value: NativeSettingValue };
 /** Review lines for saved parameters that would do nothing with these preferences. */
@@ -421,7 +416,7 @@ async function chooseNativeSetting(
   const display = NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay,
     title = `Freehand · ${display.label} — ${display.help}`;
   if (field.type === "enum") {
-    const value = await chooseDescribed(ctx, title, key, offeredValues(key, current));
+    const value = await chooseDescribed(ctx, title, key, offeredValues(key));
     return value === undefined || value === current ? undefined : { key, value };
   }
   if (field.type === "boolean") {
@@ -621,9 +616,7 @@ export function configEditorField(key: NativeSettingKey, draft: PresetDraft): Co
   if (field.type === "number")
     return { ...common, range: { min: field.min, max: field.max, step: field.step, defaultValue: Number(value) } };
   const choices =
-    field.type === "boolean"
-      ? [true, false]
-      : offeredValues(key, draft.overrides[key]).filter((option) => option !== "inherit");
+    field.type === "boolean" ? [true, false] : offeredValues(key).filter((option) => option !== "inherit");
   return {
     ...common,
     choices: choices.map((option) => ({
@@ -723,7 +716,7 @@ function targetSectionForm(heading: string, draft: PresetDraft, section: Setting
       return `<fieldset><p>${label}<input type="number" name="${escapeHtml(key)}" id="${id}" value="${current === undefined ? "" : escapeHtml(current)}" placeholder="${escapeHtml(presetBaseValue(draft.base, key))}" min="${field.min}" max="${field.max}" step="${field.step}"></p><p>${help} Leave empty for ${escapeHtml(baseLabel(draft.base, key))}.</p></fieldset>`;
     }
     const values =
-      field.type === "boolean" ? ["true", "false"] : offeredValues(key, current).filter((value) => value !== "inherit");
+      field.type === "boolean" ? ["true", "false"] : offeredValues(key).filter((value) => value !== "inherit");
     const selected = current === undefined ? BASE_SENTINEL : String(current);
     const options = [
       `<option value="${BASE_SENTINEL}"${selected === BASE_SENTINEL ? " selected" : ""}>${escapeHtml(baseLabel(draft.base, key))}</option>`,
@@ -812,9 +805,7 @@ async function editTargetSection(
     if (raw === null || raw === undefined) return undefined;
   } else {
     const values =
-      field.type === "boolean"
-        ? ["true", "false"]
-        : offeredValues(key, overrides[key]).filter((value) => value !== "inherit");
+      field.type === "boolean" ? ["true", "false"] : offeredValues(key).filter((value) => value !== "inherit");
     const options = [
       { value: BASE_SENTINEL, label: baseLabel(draft.base, key) },
       ...values.map((value) => ({
@@ -1104,7 +1095,7 @@ async function finishTargetDraft(
 
 // Structural discriminant for the workspace action union owned by settings-workspace.ts.
 // Kept local so ui.ts has no runtime import of a not-yet-built module; a type-only import is
-// erased by the standalone bundle anyway.
+// erased at build time anyway.
 export type WorkspaceDraftAction = {
   kind: "edit-target";
   target: ConfigTarget;

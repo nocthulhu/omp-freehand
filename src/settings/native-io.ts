@@ -1,13 +1,6 @@
 // Reading and writing OMP's native plugin settings, through its API or the verified CLI.
 import { execFile } from "node:child_process";
-import {
-  LEGACY_PRESET_MIGRATIONS,
-  PLUGIN_NAME,
-  SETTINGS_SCHEMA,
-  hasOwn,
-  isLegacyPreset,
-  migratedPresetName,
-} from "./schema.ts";
+import { PLUGIN_NAME, SETTINGS_SCHEMA, hasOwn } from "./schema.ts";
 import type {
   NativePreferences,
   NativeSettingField,
@@ -22,7 +15,7 @@ import { parseAgentScope } from "./agent-scope.ts";
 import { parseModelRules } from "./model-rules.ts";
 import { parseTargetConfigs } from "./targets.ts";
 import { nativeSettingValueValid } from "./validate.ts";
-import { parseJsonBom } from "../fs-utils.ts";
+import { parseJsonBom, sha256Hex } from "../fs-utils.ts";
 // Text settings carry their own grammar; null means valid.
 function nativeTextErrorForCustom(key: NativeSettingKey, text: string, custom?: CustomPresetMap): string | null {
   if (key === "targetConfigs")
@@ -60,7 +53,7 @@ export function validateNativePreferences(value: unknown): SettingsSnapshot {
     };
   const source = value as Record<string, unknown>;
   const preferences: NativePreferences = {},
-    ignored: string[] = [];
+    ignored: NativeSettingKey[] = [];
   let custom: CustomPresetMap | undefined;
   if (hasOwn(source, "customPresets")) {
     const raw = source.customPresets;
@@ -75,24 +68,22 @@ export function validateNativePreferences(value: unknown): SettingsSnapshot {
   }
   for (const key of Object.keys(SETTINGS_SCHEMA) as (keyof typeof SETTINGS_SCHEMA)[]) {
     if (key === "customPresets" || !hasOwn(source, key)) continue;
-    if (key === "preset" && typeof source[key] === "string" && isLegacyPreset(source[key] as string)) {
-      preferences.preset = migratedPresetName(source[key] as string);
-      continue;
-    }
     const field = SETTINGS_SCHEMA[key],
       v = source[key];
     const ok = validNativeValue(key, field, v, custom);
     if (ok) Object.assign(preferences, { [key]: v as NativeSettingValue });
     else ignored.push(key);
   }
-  if (typeof source.preset === "string" && isLegacyPreset(source.preset))
-    for (const [key, value] of Object.entries(LEGACY_PRESET_MIGRATIONS[source.preset].overrides)) {
-      const settingKey = key as NativeSettingKey;
-      if (preferences[settingKey] === undefined || preferences[settingKey] === "inherit")
-        preferences[settingKey] = value;
-    }
   // Unknown keys, including grants, deliberately never enter the projection.
-  return { status: "native", preferences, ignored };
+  const snapshot: SettingsSnapshot = { status: "native", preferences, ignored };
+  // An explicit repair must not overwrite a different invalid value saved during review.
+  for (const key of ignored) {
+    const raw = source[key];
+    if (typeof raw === "string" || typeof raw === "boolean" || typeof raw === "number") {
+      (snapshot.ignoredFingerprints ??= {})[key] = sha256Hex(typeof raw + ":" + raw);
+    }
+  }
+  return snapshot;
 }
 // The executable to run for the CLI fallback, or null when this process is not
 // verifiably OMP: either OMP itself, or node/bun running OMP's entry point.
@@ -172,11 +163,9 @@ export type PluginSettingsApi = {
 };
 export async function readNativeSettings(
   cwd: string,
-  enabled: boolean,
   reader?: (name: string, cwd: string) => Promise<unknown>,
   api?: PluginSettingsApi,
 ): Promise<SettingsSnapshot> {
-  if (!enabled) return { status: "standalone", preferences: {}, ignored: [] };
   if (typeof cwd !== "string" || !cwd)
     return { status: "unavailable", preferences: {}, ignored: [], reason: "No native project scope." };
   if (reader) {
@@ -197,8 +186,7 @@ export async function readNativeSettings(
         status: "unavailable",
         preferences: {},
         ignored: [],
-        reason:
-          "Native plugin settings API and verified CLI fallback unavailable. Legacy profile remains authoritative; no lockfile fallback or writes.",
+        reason: "Native plugin settings API and verified CLI fallback unavailable; no settings were read or written.",
       };
     }
   }

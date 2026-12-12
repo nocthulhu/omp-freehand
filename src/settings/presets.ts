@@ -1,5 +1,5 @@
 // Built-in preset bundles and the preset-name helpers built on them.
-import { LEGACY_PRESET_MIGRATIONS, RULE_PRESETS, isLegacyPreset } from "./schema.ts";
+import { RULE_PRESETS } from "./schema.ts";
 import type { CustomPresetMap } from "./custom-presets.ts";
 import type { RulePreset } from "./schema.ts";
 // Common settings for the descriptive-prompt rungs. Changing a rung is not
@@ -130,15 +130,11 @@ export function presetBundle(name: unknown): Record<string, unknown> | null {
   if (typeof name !== "string") return null;
   if (Object.prototype.hasOwnProperty.call(PRESETS, name))
     return PRESETS[name as keyof typeof PRESETS] as Record<string, unknown>;
-  if (isLegacyPreset(name)) {
-    const migration = LEGACY_PRESET_MIGRATIONS[name];
-    return { ...PRESETS[migration.base], ...migration.overrides };
-  }
   return null;
 }
 export const isRulePreset = (v: string): v is RulePreset => (RULE_PRESETS as readonly string[]).includes(v);
 export function knownPreset(value: string, custom?: CustomPresetMap): boolean {
-  return isRulePreset(value) || isLegacyPreset(value) || !!custom?.has(value);
+  return isRulePreset(value) || !!custom?.has(value);
 }
 export function presetNames(custom?: CustomPresetMap): string[] {
   return [...RULE_PRESETS, ...[...(custom?.keys() ?? [])].filter((name) => !isRulePreset(name))];

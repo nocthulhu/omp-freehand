@@ -2,7 +2,6 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 // OMP maps static `@oh-my-pi/*` imports in a loaded extension to its own live
 // modules; a dynamic import() from plugin code is not mapped. Keep every host
 // import here so core and its tests stay free of the host package.
-import { getAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { findScopedSettings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { getPluginSettings, PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
@@ -153,7 +152,6 @@ export default function plugin(pi: ExtensionAPI) {
   // runtime does not resolve in a loaded extension.
   const sdk = (pi as unknown as { pi?: InventoryHost }).pi;
   const host = {
-    getAgentDir,
     lookup,
     findScopedSettings,
     getPluginSettings,
@@ -197,7 +195,6 @@ export default function plugin(pi: ExtensionAPI) {
     },
   } as unknown as FreehandHost;
   return freehand(pi, {
-    nativeSettings: true,
     host,
     nativeAdapter: () => createNativeAdapter({ loadHost: async () => handles }),
   });

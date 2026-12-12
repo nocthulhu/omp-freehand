@@ -23,21 +23,6 @@ export type PresetBase = (typeof ACTIVE_PRESET_BASES)[number];
 export const PRESET_SPECTRUM = [...ACTIVE_PRESET_BASES, "stock"] as const;
 export const RULE_PRESETS = [...PRESET_SPECTRUM, "off"] as const;
 export type RulePreset = (typeof RULE_PRESETS)[number];
-// Preset names saved by older configurations, migrated when read. Routing and
-// session references keep the legacy name until resolution, where the migrated
-// base and overrides are applied; settings that store a full definition (the
-// global preset's sibling fields, custom presets, model/role configs) carry
-// the overrides explicitly.
-export const LEGACY_PRESET_MIGRATIONS = {
-  hybrid: { base: "freehand-core", overrides: { memoryMode: "native" } },
-  economy: { base: "freehand-omp", overrides: {} },
-} as const;
-type LegacyPreset = keyof typeof LEGACY_PRESET_MIGRATIONS;
-export const isLegacyPreset = (v: string): v is LegacyPreset =>
-  Object.prototype.hasOwnProperty.call(LEGACY_PRESET_MIGRATIONS, v);
-export function migratedPresetName(name: string): string {
-  return isLegacyPreset(name) ? LEGACY_PRESET_MIGRATIONS[name].base : name;
-}
 export const SETTINGS_SCHEMA = {
   preset: {
     type: "enum",
@@ -235,9 +220,10 @@ export type NativeSettingWriter = (
   value: NativeSettingValue,
 ) => Promise<void>;
 export type SettingsSnapshot = {
-  status: "native" | "unavailable" | "invalid" | "standalone";
+  status: "native" | "unavailable" | "invalid";
   preferences: NativePreferences;
-  ignored: string[];
+  ignored: NativeSettingKey[];
+  ignoredFingerprints?: Partial<Record<NativeSettingKey, string>>;
   reason?: string;
   transport?: "native-api" | "native-cli" | "injected";
 };

@@ -105,17 +105,7 @@ export function prepareCatalog(base: string[], hostSkills: unknown) {
   return { blocks, rows, status: "prepared", diagnostics };
 }
 
-// A native template is an explicit launch-time choice, not an extension profile.
-// Only recognize our exact rendered header at the start of block zero.
 export function prepareSelectedTactics(base: string[], mode: PromptMode): { blocks: string[]; report: TacticsReport } {
-  const nativeHeader = "You are a coding agent working in OMP.\nFreehand native-minimal template v30.";
-  const prefix = base[0]?.replace(/\r\n/g, "\n") ?? "";
-  if (prefix === nativeHeader || prefix.startsWith(nativeHeader + "\n")) {
-    return {
-      blocks: base,
-      report: { mode: "native-minimal", status: "native-template-rendered", sections: [], savedChars: 0 },
-    };
-  }
   return mode === "freehand" || mode === "raw" ? prepareFreehand(base, mode) : prepareTactics(base, mode);
 }
 

@@ -223,10 +223,8 @@ async function coreHost(t, opt = {}) {
     matchedRoles: (_ctx, roles) => (roles.includes("default") ? ["default"] : []),
   };
   freehand(pi, {
-    nativeSettings: true,
     readSettings,
     writeSetting,
-    resolvePath: async () => ({ path: path.join(dir, "freehand-profile.json"), source: "test" }),
     host,
   });
   await events.session_start({}, ctx);

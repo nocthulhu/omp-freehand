@@ -77,7 +77,7 @@ export function readStructural(branch: readonly any[]): StructuralState {
   const textEdits = new Map<string, string>();
   const usedNoteIds = new Set<string>();
   let noteCounter = 0;
-  // A custom overlay transaction expands into its projection parts; a legacy
+  // A custom overlay transaction expands into its projection parts; a direct
   // entry is its own record, and a state marker yields no records at all.
   for (const branchEntry of branch)
     for (const entry of transcriptOverlayRecords(branchEntry)) {

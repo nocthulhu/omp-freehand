@@ -1,5 +1,3 @@
-import { unlinkSync } from "node:fs";
-
 import {
   RULE_PRESETS,
   effectiveUi,
@@ -38,8 +36,6 @@ import {
   modelKey,
   effortChoices,
   effortCeilingEligible,
-  readProfile,
-  saveProfile,
   validateCustomTools,
 } from "../common.ts";
 import type { Edit, Profile, PromptMode, State, Result } from "../common.ts";
@@ -91,7 +87,7 @@ type CommandDeps = BaseRuntime &
     | "memoryStatus"
     | "effortStatus"
   > &
-  Pick<ReturnType<typeof createLifecycle>, "scopedRows" | "sessionSnapshot" | "restoreProfile" | "retarget"> &
+  Pick<ReturnType<typeof createLifecycle>, "retarget"> &
   Pick<
     ReturnType<typeof createTranscriptCommands>,
     | "transcriptEditCommand"
@@ -242,7 +238,7 @@ export function createFreehandCommand(R: CommandDeps) {
   }
   const canChoose = (ctx: HookCtx) => uiAvailable(ctx) && typeof ctx.ui.select === "function";
   const canEditSettings = (ctx: HookCtx) =>
-    options.nativeSettings && uiAvailable(ctx) && (typeof ctx.ui.formDialog === "function" || canChoose(ctx));
+    uiAvailable(ctx) && (typeof ctx.ui.formDialog === "function" || canChoose(ctx));
   const isConfigurationCommand = (cmd: string, ctx: HookCtx) =>
     cmd === "guide" ||
     cmd === "explain" ||
@@ -379,10 +375,9 @@ export function createFreehandCommand(R: CommandDeps) {
     cmd: string;
     rawArgs: string;
     activeTarget: PresetTarget;
-    profileLocation: { path: string | null; source: string };
   };
   const handleMenuStatus = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, activeTarget, profileLocation } = cc;
+    const { s, ctx, cmd, activeTarget } = cc;
     if (cmd === "menu") return controlCenter(ctx, (next) => handleCommand(next, ctx), s);
     if (!cmd) {
       if (uiAvailable(ctx) && typeof ctx.ui.custom === "function") {
@@ -434,7 +429,6 @@ export function createFreehandCommand(R: CommandDeps) {
             promptRouting: R.promptRouting(s),
             promptTemplate: s.promptTemplate ?? null,
             promptTemplateReason: s.promptTemplateReason ?? null,
-            profileLocation,
             requestedLoadMode: R.registeredLoadMode,
             presentation: "not-wire-verified",
             notes: [
@@ -443,7 +437,6 @@ export function createFreehandCommand(R: CommandDeps) {
               "FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.",
               "autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.",
               "Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.",
-              "Legacy exact-model grants stay scoped; no permissions are changed.",
               "Native Shake public editing API is not integrated.",
               "Provider and child usage can be absent.",
             ],
@@ -480,7 +473,7 @@ export function createFreehandCommand(R: CommandDeps) {
     return UNHANDLED;
   };
   const handleConfigurationFamily = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, activeTarget, profileLocation } = cc;
+    const { s, ctx, cmd, activeTarget } = cc;
     if (isConfigurationCommand(cmd, ctx))
       return handleConfiguration(cmd, ctx, activeTarget, s.nativeSettings?.preferences ?? {}, s);
     if (cmd === "settings" || cmd === "settings status") {
@@ -502,7 +495,6 @@ export function createFreehandCommand(R: CommandDeps) {
               pressureThreshold: s.uiPrefs?.pressureThreshold ?? 60,
               editsPaused: !!s.editsPaused,
             },
-            path: profileLocation.path,
             note: "In the terminal, /freehand opens the settings workspace; /freehand menu opens the quick actions; /freehand explain shows the active settings; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control.",
           },
           null,
@@ -832,7 +824,7 @@ export function createFreehandCommand(R: CommandDeps) {
             replay: s.assistantReplay ?? null,
             recovery: s.assistantRecovery ?? null,
             saved: [...readEdits(ctx.sessionManager.getBranch()).keys()].filter((id) => ASSISTANT_ID.test(id)).length,
-            note: "Experimental, session/model scoped; not saved to profile. On re-enables saved eligible assistant overlays. Off bypasses them without deleting them. Normal reset/restore clears them.",
+            note: "Experimental, session/model scoped. On re-enables saved eligible assistant overlays. Off bypasses them without deleting them. Normal reset/restore clears them.",
           },
           null,
           2,
@@ -867,7 +859,7 @@ export function createFreehandCommand(R: CommandDeps) {
       s.assistantApplied = 0;
       return notifyUI(
         ctx,
-        "Experimental assistant editing enabled for this loaded model/session; existing eligible saved overlays may reapply. Use assistant_inspect after the next request. Not saved to profile.",
+        "Experimental assistant editing enabled for this loaded model/session; existing eligible saved overlays may reapply. Use assistant_inspect after the next request.",
         "info",
       );
     }
@@ -962,8 +954,8 @@ export function createFreehandCommand(R: CommandDeps) {
     }
     return UNHANDLED;
   };
-  const handleProfileFamily = async (cc: CmdCtx) => {
-    const { s, ctx, cmd, profileLocation } = cc;
+  const handleDiagnostics = async (cc: CmdCtx) => {
+    const { s, ctx, cmd } = cc;
     if (cmd === "discovery" || cmd === "discovery status")
       return notifyUI(
         ctx,
@@ -982,80 +974,6 @@ export function createFreehandCommand(R: CommandDeps) {
     if (cmd === "pulse") return notifyUI(ctx, await footer(ctx, s), "info");
     if (cmd === "resources") return notifyUI(ctx, JSON.stringify(resourceLedger(ctx), null, 2), "info");
     if (cmd === "resources tree") return notifyUI(ctx, JSON.stringify(treeResources(ctx), null, 2), "info");
-    if (cmd === "profile" || cmd === "profile status") {
-      try {
-        return notifyUI(
-          ctx,
-          JSON.stringify(
-            {
-              path: profileLocation.path,
-              saved: readProfile(profileLocation.path),
-              nativeSettings: s.nativeSettings,
-              note: "Legacy exact-model profiles apply at startup and at the next normal user prompt after a model change; unmatched models are off unless an explicit model rule or session preset selects Freehand. Up to 16 exact bindings. Global save replaces all bindings. Live changes are not saved automatically. Mid-loop retries are not profile boundaries.",
-            },
-            null,
-            2,
-          ),
-          "info",
-        );
-      } catch (e) {
-        return notifyUI(ctx, `Profile unavailable: ${String(e)}`, "warning");
-      }
-    }
-    if (cmd === "profile save" || cmd === "profile save model") {
-      try {
-        const onlyModel = cmd === "profile save model" ? modelKey(ctx) : null;
-        if (cmd === "profile save model" && !onlyModel)
-          return notifyUI(ctx, "Current model identity unavailable; profile not saved.", "warning");
-        R.effortStatus(s, ctx); // Clear a stale model-specific grant before saving.
-        const snapshot = R.sessionSnapshot(s, onlyModel);
-        if (onlyModel) {
-          const previous = readProfile(profileLocation.path);
-          const others = previous?.onlyModel ? R.scopedRows(previous).filter((row) => row.onlyModel !== onlyModel) : [];
-          if (others.length >= 16)
-            throw new Error(
-              "Maximum 16 model bindings; use profile save to replace with a global profile or profile forget to clear.",
-            );
-          if (others.length) snapshot.modelProfiles = others;
-        }
-        saveProfile(snapshot, profileLocation.path);
-        s.savedScope = onlyModel ? snapshot : undefined;
-        s.lastModel = modelKey(ctx);
-        return notifyUI(
-          ctx,
-          `Freehand preferences saved: ${profileLocation.path}. Native settings may override non-authorization fields on restart. UI-only mode/interval are native settings, not legacy profile fields. ${onlyModel ? `Exact model binding: ${onlyModel}; unmatched models off unless a model rule or session preset opts them in.` : "Global profile; previous model bindings replaced."} Any effort permission is exact-model only.`,
-          "info",
-        );
-      } catch (e) {
-        return notifyUI(ctx, `Profile save failed: ${String(e)}`, "warning");
-      }
-    }
-    if (cmd === "profile apply") {
-      try {
-        const saved = readProfile(profileLocation.path);
-        if (!saved) return notifyUI(ctx, "No saved Freehand profile.", "warning");
-        await R.restoreProfile(s, ctx, saved);
-        s.savedScope = saved.onlyModel ? saved : undefined;
-        return notifyUI(ctx, `Freehand saved profile applied: ${s.profile}; prompt=${s.promptMode}.`, "info");
-      } catch (e) {
-        return notifyUI(ctx, `Profile apply failed: ${String(e)}`, "warning");
-      }
-    }
-    if (cmd === "profile forget") {
-      try {
-        if (!profileLocation.path) throw new Error("Scoped profile path unavailable");
-        unlinkSync(profileLocation.path);
-      } catch (e) {
-        const code = e && typeof e === "object" && "code" in e ? e.code : undefined;
-        if (code !== "ENOENT") return notifyUI(ctx, `Profile removal failed: ${String(e)}`, "warning");
-      }
-      s.savedScope = undefined;
-      return notifyUI(
-        ctx,
-        "Saved Freehand profile cleared. Current session unchanged; future starts use native settings or context-only defaults.",
-        "info",
-      );
-    }
     return UNHANDLED;
   };
   const handleDynamicTools = async (cc: CmdCtx) => {
@@ -1457,7 +1375,7 @@ export function createFreehandCommand(R: CommandDeps) {
       await R.syncNative(s, ctx);
       return notifyUI(
         ctx,
-        `Freehand prompt: ${s.promptMode}. Applies at next user prompt; project and runtime metadata retained. Freehand and raw relax recognized stock tactics only. An explicitly launched native-minimal template takes precedence; restart without that template to return to stock.`,
+        `Freehand prompt: ${s.promptMode}. Applies at next user prompt; project and runtime metadata retained. Freehand and raw relax recognized stock tactics only.`,
         "info",
       );
     }
@@ -1475,7 +1393,7 @@ export function createFreehandCommand(R: CommandDeps) {
     }
     notifyUI(
       ctx,
-      "Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback | completion | completion set <JSON argv> | completion off | image attach [path] | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain",
+      "Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | completion | completion set <JSON argv> | completion off | image attach [path] | effort off | effort <ceiling> | memory | memory native | memory lean | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain",
       "warning",
     );
   };
@@ -1489,13 +1407,12 @@ export function createFreehandCommand(R: CommandDeps) {
     if (cmd === "meter details") return R.meterDetailsCommand(s, ctx);
     if (cmd === "completion" || cmd.startsWith("completion ")) return R.completionCommand(ctx, rawArgs);
     if (cmd === "image attach" || cmd.startsWith("image attach ")) return R.imageAttachCommand(ctx, rawArgs);
-    const profileLocation = s.profileLocation ?? { path: null, source: "not-initialized" };
     const activeTarget: PresetTarget = {
       preset: s.preset ?? "inherit",
       source: s.presetSource ?? "global",
       rule: s.presetRule,
     };
-    const cc: CmdCtx = { s, ctx, cmd, rawArgs, activeTarget, profileLocation };
+    const cc: CmdCtx = { s, ctx, cmd, rawArgs, activeTarget };
     const r_handleMenuStatus = await handleMenuStatus(cc);
     if (r_handleMenuStatus !== UNHANDLED) return r_handleMenuStatus;
     const r_handleConfigurationFamily = await handleConfigurationFamily(cc);
@@ -1506,8 +1423,8 @@ export function createFreehandCommand(R: CommandDeps) {
     if (r_handleEditsAssistant !== UNHANDLED) return r_handleEditsAssistant;
     const r_handleInterventionsCompaction = await handleInterventionsCompaction(cc);
     if (r_handleInterventionsCompaction !== UNHANDLED) return r_handleInterventionsCompaction;
-    const r_handleProfileFamily = await handleProfileFamily(cc);
-    if (r_handleProfileFamily !== UNHANDLED) return r_handleProfileFamily;
+    const r_handleDiagnostics = await handleDiagnostics(cc);
+    if (r_handleDiagnostics !== UNHANDLED) return r_handleDiagnostics;
     const r_handleDynamicTools = await handleDynamicTools(cc);
     if (r_handleDynamicTools !== UNHANDLED) return r_handleDynamicTools;
     const r_handleMemoryEffort = await handleMemoryEffort(cc);

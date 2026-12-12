@@ -31,7 +31,7 @@ test("reminders command toggles a native todo.reminders override", async (t) => 
       return { path: "unused", location: "temp", address: "unused", root: null };
     },
   });
-  const h = await host(t, { native: true, config: { preset: "balanced" }, nativeAdapter: adapter });
+  const h = await host(t, { config: { preset: "balanced" }, nativeAdapter: adapter });
   assert.equal(syncs.at(-1).reminders, "native");
   assert.match(await h.run("reminders off"), /disabled/);
   assert.equal(syncs.at(-1).reminders, "off");
@@ -43,7 +43,6 @@ test("reminders command toggles a native todo.reminders override", async (t) => 
 test("reminders: progress delivered passively once per batch, visible text rearms", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: {
       preset: "guided",
       telemetry: "manual",
@@ -88,7 +87,6 @@ test("reminders: progress delivered passively once per batch, visible text rearm
 test("reminders: progress by silent seconds with a fake clock", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: {
       preset: "guided",
       telemetry: "manual",
@@ -121,7 +119,6 @@ test("reminders: progress by silent seconds with a fake clock", async (t) => {
 test("reminders: progress cap holds until visible text", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: {
       preset: "guided",
       telemetry: "manual",
@@ -149,7 +146,6 @@ test("reminders: progress cap holds until visible text", async (t) => {
 
 test("reminders: periodic context counts rounds, nested and self results do not claim", async (t) => {
   const h = await host(t, {
-    native: true,
     config: {
       preset: "guided",
       telemetry: "manual",
@@ -178,7 +174,7 @@ test("reminders: periodic context counts rounds, nested and self results do not 
 });
 
 test("reminders: adaptive context dedups with the pulse in the same batch", async (t) => {
-  const h = await host(t, { native: true, config: { preset: "guided", progressUpdates: "off" } });
+  const h = await host(t, { config: { preset: "guided", progressUpdates: "off" } });
   h.branch.push(
     { id: "r4", type: "message", message: result("big1", "read", "X".repeat(5000)) },
     { id: "r5", type: "message", message: result("big2", "bash", "Y".repeat(4500)) },
@@ -194,7 +190,6 @@ test("reminders: adaptive context dedups with the pulse in the same batch", asyn
 
 test("reminders: paused edits suppress context reminders until resumed", async (t) => {
   const h = await host(t, {
-    native: true,
     config: {
       preset: "guided",
       telemetry: "manual",
@@ -216,7 +211,6 @@ test("reminders: paused edits suppress context reminders until resumed", async (
 
 test("reminders: progress needs the main interactive UI; subagents and stock get none", async (t) => {
   const headless = await host(t, {
-    native: true,
     config: { preset: "guided", telemetry: "manual", contextReminders: "off", progressSilentTurns: 1 },
   });
   await headless.prep();
@@ -237,18 +231,17 @@ test("reminders: progress needs the main interactive UI; subagents and stock get
     undefined,
     "subagent results carry no reminder",
   );
-  const stock = await host(t, { native: true, config: { preset: "stock", progressSilentTurns: 1 } });
+  const stock = await host(t, { config: { preset: "stock", progressSilentTurns: 1 } });
   silentReply(stock, "k1");
   assert.equal(await stock.toolResult({ toolName: "read" }), undefined, "stock sessions carry no reminder");
 });
 
 test("reminders: doctor exposes effective settings and native overrides win", async (t) => {
-  const guided = await host(t, { native: true, config: { preset: "guided" } });
+  const guided = await host(t, { config: { preset: "guided" } });
   const d1 = j(await guided.run("doctor"));
   assert.equal(d1.reminderSettings.progressUpdates, "on");
   assert.equal(d1.reminderSettings.contextReminders, "adaptive");
   const overridden = await host(t, {
-    native: true,
     config: {
       preset: "guided",
       progressUpdates: "off",
@@ -272,7 +265,6 @@ test("reminders: doctor exposes effective settings and native overrides win", as
 
 test("reminders: a stock session chosen by session override reports reminders forced off despite a saved preset", async (t) => {
   const h = await host(t, {
-    native: true,
     config: { preset: "balanced", progressUpdates: "on", contextReminders: "periodic" },
   });
   await h.run("preset stock");
@@ -285,7 +277,6 @@ test("reminders: a stock session chosen by session override reports reminders fo
 test("reminders: meter and progress combine into one identical string across concurrent results", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: {
       preset: "freehand-core",
       memoryMode: "native",
@@ -312,7 +303,6 @@ test("reminders: meter and progress combine into one identical string across con
 
 test("reminders: auto pulse without candidates is not actionable and the periodic reminder rides with it", async (t) => {
   const h = await host(t, {
-    native: true,
     config: { preset: "balanced", progressUpdates: "off", contextReminders: "periodic", contextReminderInterval: 1 },
   });
   h.observe();
@@ -325,7 +315,7 @@ test("reminders: auto pulse without candidates is not actionable and the periodi
 });
 
 test("reminders: stable adaptive pressure sends one reminder per alert and re-arms after it clears", async (t) => {
-  const h = await host(t, { native: true, config: { preset: "guided", cues: "off", progressUpdates: "off" } });
+  const h = await host(t, { config: { preset: "guided", cues: "off", progressUpdates: "off" } });
   // Two candidates of ~5000 tokens each, then a 10k-token tail that is not a candidate:
   // the cleanup pays under pressure but not at a 10-request horizon once pressure clears.
   h.branch.push(
@@ -361,7 +351,6 @@ test("reminders: stable adaptive pressure sends one reminder per alert and re-ar
 test("reminders: paused edits keep progress counting while context stays silent", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: {
       preset: "guided",
       telemetry: "manual",
@@ -382,7 +371,7 @@ test("reminders: paused edits keep progress counting while context stays silent"
 });
 
 test("reminders: adaptive economics reminder waits for a cleanup that pays, then states the measured economics", async (t) => {
-  const h = await host(t, { native: true, config: { preset: "guided", telemetry: "manual", progressUpdates: "off" } });
+  const h = await host(t, { config: { preset: "guided", telemetry: "manual", progressUpdates: "off" } });
   // ~10k stale tokens, then a 60k-token tail that is not a candidate: at default prices the warm rebuild takes ~70 requests to repay.
   h.branch.push(
     { id: "r4", type: "message", message: result("big1", "read", "X".repeat(40_000)) },
@@ -425,7 +414,7 @@ test("reminders: adaptive economics reminder waits for a cleanup that pays, then
 });
 
 test("reminders: a cold cache after a model switch says cleanup needs no rebuild", async (t) => {
-  const h = await host(t, { native: true, config: { preset: "guided", telemetry: "manual", progressUpdates: "off" } });
+  const h = await host(t, { config: { preset: "guided", telemetry: "manual", progressUpdates: "off" } });
   h.branch.push(
     { id: "r4", type: "message", message: result("big1", "read", "X".repeat(40_000)) },
     msg("u9", "user", "T".repeat(240_000)),

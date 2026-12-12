@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import freehand from "../src/core.ts";
 import { validateNativePreferences, parseCustomPresets } from "../src/settings.ts";
-import { readProfile } from "../src/common.ts";
 import {
   text,
   model,
@@ -57,8 +56,8 @@ test("session configure shows what each value does", async (t) => {
   assert.match(await h.run("status"), /overlay=paused/);
 });
 
-test("session commands change every mode field and profile save model persists them", async (t) => {
-  const h = await host(t, {});
+test("session commands change every mode field in the live session", async (t) => {
+  const h = await host(t);
   for (const c of [
     "prompt descriptive",
     "prompt context off",
@@ -78,29 +77,16 @@ test("session commands change every mode field and profile save model persists t
     "compaction reserve 90",
   ])
     await h.run(c);
-  await h.run("profile save model");
-  const saved = readProfile(h.profilePath);
-  assert.equal(saved.onlyModel, "test/model");
-  assert.equal(saved.promptMode, "descriptive");
-  assert.equal(saved.promptProjectContext, false);
-  assert.equal(saved.skillMode, "off");
-  assert.equal(saved.cues, "off");
-  assert.equal(saved.reminders, "off");
-  assert.equal(saved.ttsr, "off");
-  assert.equal(saved.intentTracing, "off");
-  assert.equal(saved.bashOutput, "raw");
-  assert.equal(saved.autoPrune, "off");
-  assert.equal(saved.meterStyle, "freehand");
-  assert.equal(saved.editTiming, "cache-aware");
-  assert.equal(saved.contextAccess, "both");
-  assert.equal(saved.transcriptScope, "full");
-  assert.equal(saved.meter, true);
-  assert.equal(saved.compactionMode, "last-resort");
-  assert.equal(saved.compactionReserve, 90);
+  const status = await h.run("status");
+  assert.match(status, /prompt=descriptive/);
+  assert.match(status, /skills=off/);
+  assert.match(status, /reminders=off/);
+  assert.match(status, /telemetry=meter/);
   assert.match(
-    await h.run("status"),
-    /ttsr=off; tracing=off; bashOutput=raw; autoPrune=off; meterStyle=freehand; editTiming=cache-aware/,
+    status,
+    /ttsr=off; tracing=off; bashOutput=raw; autoPrune=off; meterStyle=freehand; editTiming=cache-aware; compaction=last-resort/,
   );
+  assert.equal(j(await h.run("doctor")).freehandMode.compaction.reserve, 90);
   await h.run("access file");
   assert(!h.selection.includes("freehand_context"));
   await h.run("access tool");
@@ -110,7 +96,6 @@ test("session commands change every mode field and profile save model persists t
 test("preset manager rename retargets every rule that names the preset, in a valid order", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: {
       customPresets: "fh=freehand+compaction:native;x=freehand-core+memoryMode:native",
       agents: "main=fh,task",
@@ -150,7 +135,6 @@ test("preset manager rename retargets every rule that names the preset, in a val
 test("preset manager refuses to delete a preset that rules still use, and deletes an unused one", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: {
       customPresets: "fh=freehand+compaction:native;spare=freehand-core+memoryMode:native",
       models: "*opus*=fh",
@@ -175,10 +159,10 @@ test("routing input keeps omitted text and clears only the rule explicitly set t
   const config = {
     preset: "native",
     agents: "main=raw,task=guided",
-    models: "*model*=worker",
-    customPresets: "worker=guided",
+    models: "*model*=spare",
+    customPresets: "spare=guided",
   };
-  const h = await host(t, { ui: true, native: true, config });
+  const h = await host(t, { ui: true, config });
   h.queue.push(pickStart("Presets & routing"));
   h.formQueue.push({ data: { agents: "", models: "none" } });
   h.confirmQueue.push(true);
@@ -197,7 +181,6 @@ test("routing input keeps omitted text and clears only the rule explicitly set t
 test("settings RPC fallback exposes unified Presets, Models, and Roles routes", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: { preset: "native", customPresets: "spare=guided" },
     host: {
       routingInventory: async () => ({ models: ["test/model"], roles: ["smol"], roleModels: { smol: "test/model" } }),
@@ -238,7 +221,6 @@ test("settings RPC fallback exposes unified Presets, Models, and Roles routes", 
 test("preset rename rejects reserved, duplicate, and malformed names without saving", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: { preset: "native", customPresets: "fh=freehand;spare=guided" },
   });
   h.queue.push(pickStart("spare · yours"), "Rename", "freehand", "fh", "Bad Name!");
@@ -255,7 +237,7 @@ test("4-tab workspace loads a preset into Config, guards Esc, then saves only th
   const editor = customEditor();
   const targetConfigs = JSON.stringify({ model: { "test/other": "balanced" }, role: {} });
   const config = { preset: "native", customPresets: "portable=guided+compaction:last-resort", targetConfigs };
-  const h = await host(t, { ui: true, native: true, config, custom: editor.custom });
+  const h = await host(t, { ui: true, config, custom: editor.custom });
   const run = h.run("");
   await editorOpened(editor, run);
   assert.ok(editor.frame().some((line) => line.includes("[1 Targets]")));
@@ -296,7 +278,6 @@ test("workspace C saves a preset snapshot without assigning the target", async (
   const editor = customEditor();
   const h = await host(t, {
     ui: true,
-    native: true,
     config: { preset: "native", customPresets: "spare=guided" },
     custom: editor.custom,
   });
@@ -320,7 +301,7 @@ test("workspace C saves a preset snapshot without assigning the target", async (
 });
 
 test("workspace freehand-command forwards to the user command handler", async (t) => {
-  const h = await host(t, { ui: true, native: true, config: { preset: "native" } });
+  const h = await host(t, { ui: true, config: { preset: "native" } });
   h.ctx.ui.custom = async () => ({ kind: "freehand-command", command: "meter details" });
   await h.run("settings");
   const details = j(h.notifications.at(-1).x);

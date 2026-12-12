@@ -6,9 +6,9 @@ export const presetDocs = {
     choices: {
       inherit: {
         name: "Inherit",
-        description: "Unassigned: OMP's own rules, changed only by a saved profile or setting",
+        description: "Unassigned: OMP's own rules, changed only by explicitly saved settings",
         detail:
-          "A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only a saved profile or the settings you save explicitly change it.",
+          "A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only the settings you save explicitly change it.",
       },
       unchained: {
         name: "Unchained",

@@ -1,6 +1,4 @@
 import type { PresetTarget } from "./settings.ts";
-import { readFileSync, lstatSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
 
 import type {
   SettingsSnapshot,
@@ -17,9 +15,7 @@ import type {
   MeterStyle,
   EditTiming,
 } from "./settings.ts";
-import { DEFAULT_PROFILE_PATH } from "./compat.ts";
 import type { PromptCache } from "./perf.ts";
-import { atomicWriteFileSync, parseJsonBom } from "./fs-utils.ts";
 
 // The plugin layers over OMP; OMP retains native authority.
 // No global settings, provider permissions, or compaction policy are changed.
@@ -90,7 +86,7 @@ export type Sample = {
 export type SkillRow = { name: string; description: string };
 export type PromptMode = "normal" | "minimal" | "freehand" | "descriptive" | "raw";
 export type TacticsReport = {
-  mode: PromptMode | "native-minimal";
+  mode: PromptMode;
   status: string;
   sections: string[];
   savedChars: number;
@@ -186,7 +182,6 @@ export type State = {
   presetLabel?: string;
   presetSource?: PresetTarget["source"];
   presetRule?: string;
-  profileLocation?: { path: string | null; source: string };
   nativeSettings?: SettingsSnapshot;
   uiPrefs?: UiPreferences;
   uiStatusKnown?: boolean;
@@ -224,7 +219,6 @@ export type State = {
   ambiguousIds?: Set<string>;
   layout?: ContextLayout;
   lastModel?: string | null;
-  savedScope?: SavedProfile;
   customTools?: string[];
   memoryMode: MemoryMode;
   effortGrant?: EffortGrant;
@@ -273,156 +267,6 @@ export type State = {
   promptTemplate?: { pattern: string; path: string } | null;
   promptTemplateReason?: string;
 };
-// Explicit user-saved preferences only. Never save history, credentials,
-// context text, or usage. No changes to the OMP configuration file.
-
-export type SavedProfile = {
-  version: 1;
-  profile: Profile;
-  memoryMode: MemoryMode;
-  promptMode: PromptMode;
-  skillMode: "full" | "catalog" | "off";
-  autoTelemetry: boolean;
-  effortGrant: EffortGrant | null;
-  onlyModel?: string;
-  customTools?: string[];
-  modelProfiles?: SavedProfile[];
-  cues?: CueMode;
-  meter?: boolean;
-  meterStyle?: MeterStyle;
-  editTiming?: EditTiming;
-  contextAccess?: ContextAccess;
-  transcriptScope?: TranscriptScope;
-  compactionMode?: CompactionMode;
-  compactionReserve?: number;
-  promptProjectContext?: boolean;
-  reminders?: RemindersMode;
-  ttsr?: TtsrMode;
-  intentTracing?: IntentTracingMode;
-  bashOutput?: BashOutputMode;
-  autoPrune?: AutoPruneMode;
-};
-export function validateProfile(value: unknown, nested = false): SavedProfile {
-  const p = value as Partial<SavedProfile> | null;
-  if (
-    !p ||
-    p.version !== 1 ||
-    !(["off", "context", "hybrid", "bash", "custom"] as unknown[]).includes(p.profile) ||
-    !(["lean", "native"] as unknown[]).includes(p.memoryMode) ||
-    !(["normal", "minimal", "freehand", "descriptive", "raw"] as unknown[]).includes(p.promptMode) ||
-    !(["full", "catalog", "off"] as unknown[]).includes(p.skillMode) ||
-    typeof p.autoTelemetry !== "boolean"
-  )
-    throw new Error("Invalid or unsupported Freehand profile format");
-  if (p.cues !== undefined && p.cues !== "on" && p.cues !== "off") throw new Error("Invalid saved cue mode");
-  if (p.meter !== undefined && typeof p.meter !== "boolean") throw new Error("Invalid saved meter flag");
-  if (p.contextAccess !== undefined && !(["tool", "file", "both"] as unknown[]).includes(p.contextAccess))
-    throw new Error("Invalid saved context access");
-  if (
-    p.compactionMode !== undefined &&
-    !(["native", "last-resort", "freehand"] as unknown[]).includes(p.compactionMode)
-  )
-    throw new Error("Invalid saved compaction mode");
-  if (
-    p.compactionReserve !== undefined &&
-    (typeof p.compactionReserve !== "number" ||
-      !Number.isInteger(p.compactionReserve) ||
-      p.compactionReserve < 50 ||
-      p.compactionReserve > 99)
-  )
-    throw new Error("Invalid saved compaction reserve");
-  if (p.promptProjectContext !== undefined && typeof p.promptProjectContext !== "boolean")
-    throw new Error("Invalid saved project-context flag");
-  if (p.reminders !== undefined && p.reminders !== "native" && p.reminders !== "off")
-    throw new Error("Invalid saved reminders mode");
-  if (p.ttsr !== undefined && p.ttsr !== "native" && p.ttsr !== "off") throw new Error("Invalid saved TTSR mode");
-  if (p.intentTracing !== undefined && p.intentTracing !== "native" && p.intentTracing !== "off")
-    throw new Error("Invalid saved intent-tracing mode");
-  if (p.bashOutput !== undefined && p.bashOutput !== "native" && p.bashOutput !== "raw")
-    throw new Error("Invalid saved bash-output mode");
-  if (p.autoPrune !== undefined && p.autoPrune !== "native" && p.autoPrune !== "off")
-    throw new Error("Invalid saved auto-prune mode");
-  if (p.meterStyle !== undefined && p.meterStyle !== "freehand" && p.meterStyle !== "percent")
-    throw new Error("Invalid saved meter style");
-  if (p.editTiming !== undefined && p.editTiming !== "immediate" && p.editTiming !== "cache-aware")
-    throw new Error("Invalid saved edit timing");
-  const grant = p.effortGrant;
-  if (
-    grant !== null &&
-    (!grant ||
-      typeof grant.modelKey !== "string" ||
-      !grant.modelKey.includes("/") ||
-      grant.modelKey.length > 300 ||
-      !isEffort(grant.ceiling))
-  )
-    throw new Error("Invalid saved effort permission");
-  if (
-    p.onlyModel !== undefined &&
-    (typeof p.onlyModel !== "string" || !p.onlyModel.includes("/") || p.onlyModel.length > 300 || !p.onlyModel.trim())
-  )
-    throw new Error("Invalid saved model scope");
-  const customTools = p.customTools === undefined ? undefined : validateCustomTools(p.customTools);
-  if (p.profile === "custom" && !customTools) throw new Error("Custom toolset missing exact tool names");
-  let modelProfiles: SavedProfile[] | undefined;
-  if (p.modelProfiles !== undefined) {
-    if (nested || !p.onlyModel || !Array.isArray(p.modelProfiles) || p.modelProfiles.length > 15)
-      throw new Error("Invalid model profile collection");
-    modelProfiles = p.modelProfiles.map((row) => validateProfile(row, true));
-    const keys = [p.onlyModel, ...modelProfiles.map((row) => row.onlyModel)];
-    if (keys.some((key) => !key) || new Set(keys).size !== keys.length)
-      throw new Error("Model profiles require unique exact model IDs");
-  }
-  return {
-    version: 1,
-    profile: p.profile!,
-    memoryMode: p.memoryMode!,
-    promptMode: p.promptMode!,
-    skillMode: p.skillMode!,
-    autoTelemetry: p.autoTelemetry,
-    effortGrant: grant === null || p.profile === "off" ? null : { modelKey: grant!.modelKey, ceiling: grant!.ceiling },
-    ...(p.onlyModel !== undefined ? { onlyModel: p.onlyModel } : {}),
-    ...(customTools ? { customTools } : {}),
-    ...(modelProfiles?.length ? { modelProfiles } : {}),
-    ...(p.cues !== undefined ? { cues: p.cues } : {}),
-    ...(p.meter !== undefined ? { meter: p.meter } : {}),
-    ...(p.meterStyle !== undefined ? { meterStyle: p.meterStyle } : {}),
-    ...(p.editTiming !== undefined ? { editTiming: p.editTiming } : {}),
-    ...(p.contextAccess !== undefined ? { contextAccess: p.contextAccess } : {}),
-    ...(p.transcriptScope !== undefined ? { transcriptScope: p.transcriptScope } : {}),
-    ...(p.compactionMode !== undefined ? { compactionMode: p.compactionMode } : {}),
-    ...(p.compactionReserve !== undefined ? { compactionReserve: p.compactionReserve } : {}),
-    ...(p.promptProjectContext !== undefined ? { promptProjectContext: p.promptProjectContext } : {}),
-    ...(p.reminders !== undefined ? { reminders: p.reminders } : {}),
-    ...(p.ttsr !== undefined ? { ttsr: p.ttsr } : {}),
-    ...(p.intentTracing !== undefined ? { intentTracing: p.intentTracing } : {}),
-    ...(p.bashOutput !== undefined ? { bashOutput: p.bashOutput } : {}),
-    ...(p.autoPrune !== undefined ? { autoPrune: p.autoPrune } : {}),
-  };
-}
-export function readProfile(profilePath: string | null = DEFAULT_PROFILE_PATH): SavedProfile | null {
-  if (!profilePath) return null;
-  let stat;
-  try {
-    stat = lstatSync(profilePath);
-  } catch (e: any) {
-    if (e?.code === "ENOENT") return null;
-    throw e;
-  }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536)
-    throw new Error("Expected a regular Freehand profile file under 64 KiB");
-  const raw = readFileSync(profilePath, "utf8");
-  if (Buffer.byteLength(raw, "utf8") > 65536) throw new Error("Freehand profile too large");
-  return validateProfile(parseJsonBom(raw));
-}
-export function saveProfile(p: SavedProfile, profilePath: string | null = DEFAULT_PROFILE_PATH) {
-  if (!profilePath)
-    throw new Error("Scoped native agent directory unavailable; refusing to write a different profile.");
-  const checked = validateProfile(p);
-  const payload = JSON.stringify(checked, null, 2) + "\n";
-  if (Buffer.byteLength(payload, "utf8") > 65536) throw new Error("Freehand profile too large");
-  mkdirSync(dirname(profilePath), { recursive: true, mode: 0o700 });
-  atomicWriteFileSync(profilePath, payload, { tempPrefix: ".freehand-profile-" });
-}
 export const finite = (n: unknown): number | null => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null);
 export function normalizeUsage(u: Record<string, any> | undefined): Pick<Sample, "quality" | "usage"> {
   if (!u) return { quality: "missing", usage: null };

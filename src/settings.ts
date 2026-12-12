@@ -10,7 +10,6 @@ export {
   RULE_PRESETS,
   SETTINGS_SCHEMA,
   VERSION,
-  isLegacyPreset,
 } from "./settings/schema.ts";
 export { PRESETS } from "./settings/presets.ts";
 export {
@@ -20,7 +19,7 @@ export {
   effectiveUi,
   inactiveSettings,
   loadMode,
-  mergePreferences,
+  resolvePreferences,
   presetBaseValue,
   resolveModeSettings,
   resolveReminderSettings,
@@ -59,6 +58,7 @@ export {
   resolvedPresetPreferences,
   routingWarnings,
   sessionPreset,
+  guardedSettingKeys,
   settingsConflictKeys,
   sharedRoleWarnings,
   staleLiveRuleReferences,

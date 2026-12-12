@@ -1,5 +1,5 @@
 // Choosing the preset a session runs, and warning about routing that cannot take effect.
-import { LEGACY_PRESET_MIGRATIONS, SETTINGS_SCHEMA, hasOwn, isLegacyPreset, migratedPresetName } from "./schema.ts";
+import { SETTINGS_SCHEMA, hasOwn } from "./schema.ts";
 import type { NativePreferences, NativeSettingKey, RulePreset, SettingsSnapshot } from "./schema.ts";
 import { isRulePreset, knownPreset, presetBundle } from "./presets.ts";
 import { agentInScope, formatAgentScope, parseAgentScope } from "./agent-scope.ts";
@@ -21,7 +21,7 @@ export type PresetTarget = {
 };
 // The preset a session runs: stock outside the agent scope; otherwise the first
 // matching model rule, then the agent's own preset (a subagent falls back to
-// all=), then the global preset. "inherit" keeps the saved profile.
+// all=), then the global preset. "inherit" leaves the saved native settings in effect.
 export function sessionPreset(
   scope: AgentScope,
   rules: readonly ModelRule[],
@@ -38,7 +38,7 @@ export function sessionPreset(
   if (agent?.kind === "sub" && hasOwn(scope.presets, "all"))
     return { preset: scope.presets.all, source: "agent", rule: "all" };
   return {
-    preset: typeof global === "string" && (isRulePreset(global) || isLegacyPreset(global)) ? global : "inherit",
+    preset: typeof global === "string" && isRulePreset(global) ? global : "inherit",
     source: "global",
   };
 }
@@ -46,19 +46,9 @@ export function sessionPreset(
 export function forcedSessionPreset(forced: string | undefined, custom: CustomPresetMap): PresetTarget | undefined {
   return forced && knownPreset(forced, custom) ? { preset: forced, source: "session" } : undefined;
 }
-// An unassigned session with no saved feature settings runs pure stock OMP
-// instead of inheriting the legacy profile.
-export function stockFallbackForUnassignedGlobal(
-  target: PresetTarget,
-  prefs: NativePreferences,
-  nativeSettingsEnabled: boolean,
-): PresetTarget {
-  if (
-    nativeSettingsEnabled &&
-    target.source === "global" &&
-    target.preset === "inherit" &&
-    !hasExplicitGlobalSettings(prefs)
-  )
+// An unassigned session with no saved feature settings runs pure stock OMP.
+export function stockFallbackForUnassignedGlobal(target: PresetTarget, prefs: NativePreferences): PresetTarget {
+  if (target.source === "global" && target.preset === "inherit" && !hasExplicitGlobalSettings(prefs))
     return { preset: "stock", source: "global" };
   return target;
 }
@@ -135,10 +125,6 @@ export function sharedRoleWarnings(prefs: NativePreferences, inventory: RoutingI
 }
 function presetDefinition(name: string, prefs: NativePreferences): CustomPresetDefinition | undefined {
   if (isRulePreset(name)) return { base: name, overrides: {} };
-  if (isLegacyPreset(name)) {
-    const migration = LEGACY_PRESET_MIGRATIONS[name];
-    return { base: migration.base, overrides: { ...migration.overrides } };
-  }
   const parsed = parseCustomPresets(typeof prefs.customPresets === "string" ? prefs.customPresets : "");
   return "error" in parsed ? undefined : parsed.get(name);
 }
@@ -160,7 +146,7 @@ function presetPreferenceKeys(base: RulePreset, overrides: NativePreferences): S
   return specified;
 }
 // Specific routing choices take precedence over global fields they define;
-// global target selection keeps the historic global-fields-over-preset order.
+// global target selection keeps the global-fields-over-preset order.
 // An exact model or role config is a complete definition: it replaces the global
 // feature fields rather than merging with them.
 export function resolvedPresetPreferences(prefs: NativePreferences, target: PresetTarget): NativePreferences {
@@ -180,14 +166,7 @@ export function resolvedPresetPreferences(prefs: NativePreferences, target: Pres
     }
   }
   if (target.source === "global") {
-    if (target.preset !== "inherit" && (isRulePreset(target.preset) || isLegacyPreset(target.preset))) {
-      out.preset = migratedPresetName(target.preset);
-      if (isLegacyPreset(target.preset))
-        for (const [key, value] of Object.entries(LEGACY_PRESET_MIGRATIONS[target.preset].overrides)) {
-          const settingKey = key as NativeSettingKey;
-          if (out[settingKey] === undefined || out[settingKey] === "inherit") out[settingKey] = value;
-        }
-    }
+    if (target.preset !== "inherit" && isRulePreset(target.preset)) out.preset = target.preset;
     return out;
   }
   const definition = presetDefinition(target.preset, prefs);
@@ -294,19 +273,26 @@ export function routingWarnings(prefs: NativePreferences, inventory?: RoutingInv
   }
   return warnings;
 }
+export function guardedSettingKeys(touched: readonly NativeSettingKey[]) {
+  const guarded = new Set(touched);
+  const routing: NativeSettingKey[] = ["customPresets", "targetConfigs", "preset", "agents", "models"];
+  if (routing.some((key) => guarded.has(key))) for (const key of routing) guarded.add(key);
+  return guarded;
+}
 export function settingsConflictKeys(
   before: SettingsSnapshot,
   latest: SettingsSnapshot,
   touched: readonly NativeSettingKey[],
+  repairs: ReadonlySet<NativeSettingKey> = new Set(),
 ): { ok: true } | { ok: false; reason: string; keys: NativeSettingKey[] } {
   if (latest.status !== "native")
     return { ok: false, reason: "Native plugin settings became unavailable while the editor was open.", keys: [] };
-  const guarded = new Set<NativeSettingKey>(touched);
-  // The routing keys are one document in practice, so touching any of them checks all of them.
-  const routing: NativeSettingKey[] = ["customPresets", "targetConfigs", "preset", "agents", "models"];
-  if (routing.some((key) => guarded.has(key))) for (const key of routing) guarded.add(key);
-  const conflicts = [...guarded].filter(
-    (key) => latest.ignored.includes(key) || latest.preferences[key] !== before.preferences[key],
+  const conflicts = [...guardedSettingKeys(touched)].filter(
+    (key) =>
+      !repairs.has(key) &&
+      (before.ignored.includes(key) ||
+        latest.ignored.includes(key) ||
+        latest.preferences[key] !== before.preferences[key]),
   );
   if (conflicts.length > 0) {
     return {

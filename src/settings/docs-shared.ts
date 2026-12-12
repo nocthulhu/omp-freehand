@@ -13,6 +13,6 @@ export type SettingDoc = {
 
 export const inherit = (fallback: string): ChoiceDoc => ({
   name: "Inherit",
-  description: "Use the preset or saved profile",
-  detail: `Use the value from the active preset or your saved Freehand profile; with neither, ${fallback}.`,
+  description: "Use the preset value",
+  detail: `Use the value from the active preset; if the preset sets none, ${fallback}.`,
 });

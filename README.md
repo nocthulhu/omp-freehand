@@ -14,8 +14,6 @@ omp plugin list
 omp plugin doctor
 ```
 
-If an older standalone copy of Freehand is being auto-discovered, remove or disable it first. Never load the plugin and a standalone copy at the same time.
-
 Settings are native OMP plugin settings. Inspect and change them with:
 
 ```sh
@@ -60,8 +58,6 @@ Thirteen built-ins, ordered from pure Freehand to stock OMP. `inherit` (the defa
 | `native` | OMP's normal prompt; Freehand tools available, widget telemetry, cost-gated cleanup reminders. |
 | `stock` | OMP untouched: no Freehand hooks, prompt edits or tool overrides. |
 
-Two presets were removed in an earlier release and migrate automatically when settings are read (nothing is rewritten on disk): `hybrid` becomes `freehand-core` with `memoryMode:"native"` added, unless you set `memoryMode` yourself. `economy` becomes `freehand-omp`, which now defaults to cache-aware edit timing, so nothing is lost.
-
 Presets are capability tradeoffs to choose by what you want in a session, not rankings for any particular model. Reminder defaults follow the preset table in `/freehand guide`: progress updates are on for `freehand`, `freehand-core`, `freehand-omp`, `balanced` and `guided`, and off for the rest. Context reminders are adaptive for those five plus `headless`, `raw` and `native`, periodic for `autonomous` and `lite`, and off for the rest.
 
 ### How presets are built
@@ -87,7 +83,7 @@ Every setting in a preset follows one rule based on the preset's place on the Fr
 | Context reminders | `adaptive` in every main-session preset; `periodic` for long unattended runs (every 16 rounds) and small models (every 8 rounds); off on Unchained, Subagent Worker, Full OMP and Off. |
 | All other settings | Schema defaults in every preset: project context kept, context edits enabled, essential discovery, pulse interval 8, pressure threshold 60, status bar on. |
 
-Preset entries always name the profile fields (tool access, prompt style, skill list, memory tools and the telemetry carrier) and otherwise set a field only when it differs from the resolver default, except that Freehand + OMP Tools restates the native values to cancel the pure Freehand settings it builds on. In the telemetry carrier, `telemetry=meter` stands alone, auto presets set `autoTelemetry` only, and manual, adaptive and ui presets set `autoTelemetry=false` so a saved auto profile cannot leak through. Saved profiles and explicit settings still win over unset fields, so a preset is a starting point, not a lock.
+A preset sets tool access, prompt style, skills, memory and telemetry. Other fields use your global settings unless the preset specifies a value. You can override them for a model, role or session.
 
 ## Settings workspace and precedence
 
@@ -141,6 +137,7 @@ Compaction stays OMP's; Freehand only picks the trigger. `native` leaves OMP's s
 | `/freehand statusbar on\|off` | Show or hide the `FH:` status entry. |
 | `/freehand compaction native\|last-resort` · `compaction reserve <n>` | Compaction policy and status. |
 | `/freehand access tool\|file\|both` · `transcript safe\|full` | Context surface and transcript scope. |
+| `/freehand transcript rollback` | Review the latest transcript transaction and confirm a rollback when reversible. |
 | `/freehand prompt descriptive` · `prompt context on\|off` · `skills off` | Descriptive prompt controls. |
 | `/freehand effort max` | Explicit exact-model effort permission. Presets and routing never grant effort. |
 | `/freehand perf` / `/freehand doctor` / `/freehand status` | Local counters, native-settings diagnostics, applied preset and source. |
@@ -158,7 +155,7 @@ Defaults below are the schema defaults; most settings also accept `inherit`, whi
 | `targetConfigs` | empty | Exact model and role configs, managed in **1 Targets**. |
 | `promptMode` | `inherit` | `normal` / `minimal` / `freehand` / `raw` / `descriptive`. An explicit native template takes precedence. |
 | `promptProjectContext` | `true` | Keep project/user context (AGENTS, rules, workstation, memories) in the descriptive prompt. |
-| `toolProfile` | `inherit` | `native` / `hybrid` (core tool list) / `bash` / `off`. A restricted legacy profile is never silently widened. |
+| `toolProfile` | `inherit` | `native` / `hybrid` (core tool list) / `bash` / `off`. Global `off` takes precedence over presets and routing rules. |
 | `skillMode` | `inherit` | `catalog` / `full` / `off`. |
 | `memoryMode` | `inherit` | `native` / `lean`; applies where memory tools are exposed. |
 | `telemetry` | `inherit` | `manual` / `auto` / `adaptive` / `ui` / `meter`. |
@@ -185,7 +182,7 @@ Defaults below are the schema defaults; most settings also accept `inherit`, whi
 | `quietStartup` | `true` | Suppress the routine startup notice. |
 | `promptCache` | `true` | Cache Freehand's own prompt/skill rewriting within a session. Provider cache is unaffected. |
 
-## Scripts and standalone build
+## Scripts
 
 Not needed at runtime:
 
@@ -193,9 +190,6 @@ Not needed at runtime:
 - `npm run bench:local`: synthetic local CPU numbers only; no token savings claimed.
 - `npm run bench:omp -- …` (`scripts/benchmark-omp.mjs`): external comparison runner. It prints a plan and spawns nothing by default; only an explicit `--execute` with `--model` makes model calls, in disposable profiles, with before/after hashes of your user config files, which it never writes.
 - `npm run check:result -- -- <command> [args...]` (`scripts/check-omp-result.mjs`): the completion-check validator as a standalone CLI; one JSON receipt, exit 0 pass / 1 fail / 124 timeout / 126 unsupported / 127 not found / 2 usage. The command runs directly, with no shell.
-- `node scripts/build-standalone.mjs`: build `dist/omp-freehand.ts` (generated, not committed), a single-file bundle generated from the same modules, for use as a standalone extension instead of a linked plugin (disable the plugin and remove other copies first; never load both). The bundle disables native plugin settings by default; the control center, cache, status and legacy profiles still work.
-
-A legacy profile JSON in the active agent directory is still read when no native settings are available, and is never deleted or rewritten. `scripts/migrate-profile.mjs` previews (and with `--apply`, performs) a one-way copy of a global legacy profile into native settings; existing native fields are skipped.
 
 OMP owns model calls, permissions, compaction execution, subagents and rendering. Freehand builds on those native surfaces (prompt projection, reversible context overlays, the transcript file, reporting, optional reminders); it has no subagent budget, model router or UI engine of its own.
 
@@ -218,4 +212,4 @@ Layout:
 - `src/settings/`: preset tables, setting resolution, model and role routing, custom presets, native settings IO, and the settings workspace and config editor. `src/settings.ts` is its public entry.
 - `src/transcript/`: the editable transcript file: building, parsing, adopting edits and range replacement. `src/transcript.ts` is its public entry.
 - Other `src/*.ts` files are single-purpose modules: prompt rewriting (`prompt.ts`), context replay (`context.ts`), cache economics (`context-economics.ts`), reminders, telemetry and meter (`resources.ts`), UI dialogs (`ui.ts`), the host adapter (`native.ts`).
-- `tests/`: `node:test` files; `tests/helpers/freehand-host.mjs` is a fake host for end-to-end plugin tests. `tests/fixtures/` must stay byte-exact.
+- `tests/`: `node:test` files; `tests/helpers/freehand-host.mjs` is a fake host for end-to-end plugin tests.

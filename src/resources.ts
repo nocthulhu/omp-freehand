@@ -346,7 +346,7 @@ export function treeResources(ctx: any, signal?: AbortSignal, childOffset = 0) {
               }
               // Fresh native task sessions explicitly carry forkTrigger="task".
               // They are not conversation-copy forks. Continue excluding all
-              // other fork/continuation kinds; legacy unmarked files still
+              // other fork/continuation kinds; sessions without a fork marker still
               // require an exact recorded parent task call ID.
               if (
                 header.continuationOf !== undefined ||
@@ -463,14 +463,12 @@ export function treeResources(ctx: any, signal?: AbortSignal, childOffset = 0) {
       ownAndAuxiliary: project(own),
       linkedTaskChildren: project(children),
       combined: project(combined),
-      children: childRecords
-        .slice(childOffset, childOffset + 16)
-        .map((c) => ({
-          sessionId: c.sessionId,
-          parentTaskCallId: c.parentTaskCallId,
-          parentSessionId: taskOwners.get(c.parentTaskCallId)?.size === 1 ? c.parentSessionId : null,
-          usage: project(c.usage),
-        })),
+      children: childRecords.slice(childOffset, childOffset + 16).map((c) => ({
+        sessionId: c.sessionId,
+        parentTaskCallId: c.parentTaskCallId,
+        parentSessionId: taskOwners.get(c.parentTaskCallId)?.size === 1 ? c.parentSessionId : null,
+        usage: project(c.usage),
+      })),
       childOffset,
       childTotal: childRecords.length,
       nextChildOffset: childOffset + 16 < childRecords.length ? childOffset + 16 : null,

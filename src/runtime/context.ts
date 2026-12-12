@@ -18,7 +18,6 @@ import type {
   SettingsSnapshot,
 } from "../settings.ts";
 import type { TranscriptBuildCache, TranscriptDoc } from "../transcript.ts";
-import type { resolveProfilePath } from "../compat.ts";
 import type { createRouting } from "./routing.ts";
 import type { createMode } from "./mode.ts";
 import type { createUsageEdits } from "./edits.ts";
@@ -146,9 +145,8 @@ export interface PiApi {
   exec?: CompletionExec;
 }
 // OMP's own APIs, passed in by the plugin entry (index.ts) through static
-// imports that OMP maps to its live modules. Absent in tests and old hosts.
+// imports that OMP maps to its live modules. Absent in tests.
 export type FreehandHost = PluginSettingsApi & {
-  getAgentDir?: () => unknown;
   lookup?: (id: string) => unknown;
   findScopedSettings?: (cwd?: string) => unknown;
   presetRoles?: (ctx: HookCtx, rules: readonly ModelRule[]) => readonly string[];
@@ -156,10 +154,8 @@ export type FreehandHost = PluginSettingsApi & {
   routingInventory?: (ctx: HookCtx, rules: readonly ModelRule[]) => Promise<RoutingInventory>;
 };
 export type FreehandOptions = {
-  nativeSettings?: boolean;
   readSettings?: (name: string, cwd: string) => Promise<unknown>;
   writeSetting?: NativeSettingWriter;
-  resolvePath?: typeof resolveProfilePath;
   nativeAdapter?: () => NativeAdapter;
   host?: FreehandHost;
 };

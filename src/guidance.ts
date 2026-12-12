@@ -4,9 +4,8 @@ import {
   SETTINGS_SCHEMA,
   configForTarget,
   effectiveUi,
-  mergePreferences,
+  resolvePreferences,
   parseCustomPresets,
-  resolveModeSettings,
   resolveReminderSettings,
   resolvedPresetPreferences,
 } from "./settings.ts";
@@ -223,7 +222,7 @@ function explainChoice(key: DocumentedSetting, value: string): ExplainChoice | u
   return doc.choices?.[value];
 }
 
-// Legacy saved profiles can carry a custom tool list, which no native setting names.
+// A session-chosen custom tool list has no native setting name.
 function explainName(key: DocumentedSetting, value: string): string {
   if (key === "toolProfile" && value === "custom") return "Custom list";
   return explainChoice(key, value)?.name ?? value;
@@ -244,7 +243,7 @@ function explainToolValue(profile: string): string {
 }
 
 function explainToolsLine(tool: string, contextAccess: string): string {
-  if (tool === "custom") return "Tool access: custom list from the saved legacy profile.";
+  if (tool === "custom") return "Tool access: custom list chosen for this session.";
   if ((tool === "native" || tool === "hybrid") && contextAccess === "file") {
     const detail = (explainChoice("toolProfile", tool)?.detail ?? tool).replace(", plus freehand_context.", ".");
     return `Tool access: ${explainName("toolProfile", tool)}. ${detail} freehand_context is not offered while Context access is Transcript file.`;
@@ -280,25 +279,24 @@ function explainPresetDefines(base: RulePreset, settings: NativePreferences, key
   return EXPLAIN_BUNDLE_FIELDS[key].some((field) => bundle !== undefined && field in bundle);
 }
 
-// The values the preset would run with alone, using the same merge and resolve
+// The values the preset would run with alone, using the same resolve
 // functions the session uses, so no separate baseline table exists to drift.
 function explainIntendedValues(settings: NativePreferences): Record<ExplainKey, string> {
-  const merged = mergePreferences(null, false, settings)!;
-  const mode = resolveModeSettings(settings);
+  const mode = resolvePreferences(settings);
   const ui = effectiveUi(settings);
   // Same precedence as the session's telemetry label: meter, ui, auto, adaptive, manual.
   const telemetry = mode.meter
     ? "meter"
     : ui.uiTelemetry
       ? "ui"
-      : merged.autoTelemetry
+      : mode.autoTelemetry
         ? "auto"
         : ui.adaptiveTelemetry
           ? "adaptive"
           : "manual";
   return {
-    toolProfile: explainToolValue(merged.profile),
-    promptMode: merged.promptMode,
+    toolProfile: explainToolValue(mode.profile),
+    promptMode: mode.promptMode,
     contextAccess: mode.contextAccess,
     compaction: mode.compactionMode,
     telemetry,
@@ -349,7 +347,7 @@ function explainComparison(
         unexplained = true;
         const note = saved === undefined ? "" : ` Saved ${key}=${saved} is not in effect.`;
         differences.push(
-          `- ${head} Not explained by saved settings: a session change, a saved legacy profile, or a prompt template may be the cause.${note}`,
+          `- ${head} Not explained by saved settings: a session change or a prompt template may be the cause.${note}`,
         );
       }
     } else if (saved !== undefined && saved !== actual) {
@@ -428,7 +426,7 @@ function explainChecks(active: ExplainActive, unexplained: boolean): string[] {
     );
   if (unexplained)
     checks.push(
-      "Check for a session change, a saved legacy profile, or a prompt template behind the differences not explained by saved settings.",
+      "Check for a session change or a prompt template behind the differences not explained by saved settings.",
     );
   return checks.slice(0, 2);
 }

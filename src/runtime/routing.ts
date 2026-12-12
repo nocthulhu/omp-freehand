@@ -82,7 +82,7 @@ export function createRouting(R: RoutingDeps) {
       roles,
     );
     // Option A: an unassigned session with no saved feature settings runs pure stock OMP.
-    return stockFallbackForUnassignedGlobal(resolved, prefs ?? {}, options.nativeSettings === true);
+    return stockFallbackForUnassignedGlobal(resolved, prefs ?? {});
   }
   function setActivePreset(s: State, target: PresetTarget) {
     s.preset = target.preset;

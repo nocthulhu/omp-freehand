@@ -95,9 +95,7 @@ function makeHarness(
     appendEntry: async () => {},
   };
   freehand(pi, {
-    nativeSettings: true,
     readSettings: async () => ({ ...config }),
-    resolvePath: async () => ({ path: path.join(dir, "freehand-profile.json"), source: "test" }),
     nativeAdapter: () => adapter,
     host,
     writeSetting: async (_name, _cwd, key, value) => {

@@ -12,7 +12,7 @@ test("native settings form lists every schema field, current values, and all pre
     statusIndicator: false,
     discovery: "discoverable",
   };
-  const h = await host(t, { ui: true, native: true, config });
+  const h = await host(t, { ui: true, config });
   h.formQueue.push(() => undefined);
   h.queue.push(
     (options) => options.find((option) => option.startsWith("Advanced —")),
@@ -28,7 +28,7 @@ test("native settings form lists every schema field, current values, and all pre
 });
 
 test("native settings form saves one changed field after one exact confirmation", async (t) => {
-  const h = await host(t, { ui: true, native: true, config: { preset: "inherit" } });
+  const h = await host(t, { ui: true, config: { preset: "inherit" } });
   h.formQueue.push({ data: { preset: "balanced" } });
   h.confirmQueue.push(true);
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
@@ -36,7 +36,7 @@ test("native settings form saves one changed field after one exact confirmation"
   assert.equal(h.forms.length, 1);
   assert.deepEqual(h.writes, [{ name: "omp-freehand", cwd: h.dir, key: "preset", value: "balanced" }]);
   assert.equal(h.config.preset, "balanced");
-  assert.equal(h.settingsReads, 3);
+  assert.equal(h.settingsReads, 4);
   const confirms = h.dialogs.filter((dialog) => dialog.title.startsWith("Save Freehand plugin setting"));
   assert.equal(confirms.length, 1);
   assert.equal(confirms[0].title, "Save Freehand plugin setting");
@@ -49,7 +49,7 @@ test("native settings form saves one changed field after one exact confirmation"
 });
 
 test("native settings form cancellation and unchanged submissions write nothing", async (t) => {
-  const h = await host(t, { ui: true, native: true, config: { preset: "inherit", telemetryInterval: 8 } });
+  const h = await host(t, { ui: true, config: { preset: "inherit", telemetryInterval: 8 } });
   h.formQueue.push(undefined);
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
   await h.run("settings advanced");
@@ -69,7 +69,7 @@ test("native settings form cancellation and unchanged submissions write nothing"
 });
 
 test("a section form treats blank number inputs as unchanged and saves the edited field", async (t) => {
-  const h = await host(t, { ui: true, native: true, config: { telemetryInterval: 12 } });
+  const h = await host(t, { ui: true, config: { telemetryInterval: 12 } });
   h.formQueue.push({ data: { telemetry: "ui", telemetryInterval: "", pressureThreshold: "  " } });
   h.confirmQueue.push(true);
   h.queue.push((options) => options.find((option) => option.startsWith("Telemetry & display")));
@@ -84,7 +84,7 @@ test("a section form treats blank number inputs as unchanged and saves the edite
 });
 
 test("native settings form rejects every change when one companion field is invalid", async (t) => {
-  const h = await host(t, { ui: true, native: true, config: { preset: "inherit", telemetryInterval: 8 } });
+  const h = await host(t, { ui: true, config: { preset: "inherit", telemetryInterval: 8 } });
   h.formQueue.push({ data: { preset: "balanced", telemetryInterval: 129 } });
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
   const message = await h.run("settings advanced");
@@ -100,7 +100,7 @@ test("native settings form rejects every change when one companion field is inva
 });
 
 test("native settings form saves multiple valid values in schema order and reloads", async (t) => {
-  const h = await host(t, { ui: true, native: true, config: { preset: "inherit", telemetryInterval: 8 } });
+  const h = await host(t, { ui: true, config: { preset: "inherit", telemetryInterval: 8 } });
   h.formQueue.push({ data: { telemetryInterval: 3, telemetry: "ui", preset: "balanced" } });
   h.confirmQueue.push(true);
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
@@ -116,7 +116,7 @@ test("native settings form saves multiple valid values in schema order and reloa
   assert.equal(h.config.preset, "balanced");
   assert.equal(h.config.telemetry, "ui");
   assert.equal(h.config.telemetryInterval, 3);
-  assert.equal(h.settingsReads, 3);
+  assert.equal(h.settingsReads, 4);
   const confirms = h.dialogs.filter((dialog) => dialog.title.startsWith("Save Freehand plugin setting"));
   assert.equal(confirms.length, 1);
   assert.equal(confirms[0].title, "Save Freehand plugin settings");
@@ -137,7 +137,6 @@ test("native settings form saves multiple valid values in schema order and reloa
 test("native settings confirmation keeps non-default previous values exact", async (t) => {
   const h = await host(t, {
     ui: true,
-    native: true,
     config: { preset: "balanced", telemetry: "manual", telemetryInterval: 12 },
   });
   h.formQueue.push({ data: { preset: "inherit", telemetry: "inherit", telemetryInterval: 8 } });
@@ -172,7 +171,6 @@ test("native settings form reports first writer failure without reload or succes
   const attempts = [];
   const h = await host(t, {
     ui: true,
-    native: true,
     config: { preset: "inherit", telemetryInterval: 8 },
     writeSetting: async (name, cwd, key, value) => {
       attempts.push({ name, cwd, key, value });
@@ -185,7 +183,7 @@ test("native settings form reports first writer failure without reload or succes
   const message = await h.run("settings advanced");
   assert.deepEqual(attempts, [{ name: "omp-freehand", cwd: h.dir, key: "preset", value: "balanced" }]);
   assert.equal(h.writes.length, 0);
-  assert.equal(h.settingsReads, 2);
+  assert.equal(h.settingsReads, 3);
   assert.equal(h.config.preset, "inherit");
   assert.match(message, /could not save preset/i);
   assert.match(message, /disk full/);
@@ -197,7 +195,6 @@ test("native settings form reports later writer failure, stops, and reloads save
   const attempts = [];
   const h = await host(t, {
     ui: true,
-    native: true,
     config: { preset: "inherit", telemetry: "inherit", telemetryInterval: 8 },
     writeSetting: async (name, cwd, key, value) => {
       attempts.push({ name, cwd, key, value });
@@ -216,7 +213,7 @@ test("native settings form reports later writer failure, stops, and reloads save
       ["telemetry", "ui"],
     ],
   );
-  assert.equal(h.settingsReads, 3);
+  assert.equal(h.settingsReads, 4);
   assert.equal(h.config.preset, "balanced");
   assert.equal(h.config.telemetry, "inherit");
   assert.equal(h.config.telemetryInterval, 8);
@@ -234,7 +231,6 @@ test("native settings form reports a project override after saving and reloading
   const writes = [];
   const h = await host(t, {
     ui: true,
-    native: true,
     config: { preset: "native" },
     writeSetting: async (name, cwd, key, value) => {
       writes.push({ name, cwd, key, value });
@@ -245,7 +241,7 @@ test("native settings form reports a project override after saving and reloading
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
   const message = await h.run("settings advanced");
   assert.deepEqual(writes, [{ name: "omp-freehand", cwd: h.dir, key: "preset", value: "balanced" }]);
-  assert.equal(h.settingsReads, 3);
+  assert.equal(h.settingsReads, 4);
   assert.match(message, /Saved preset = balanced/);
   assert.match(message, /Effective preset is still native; check project overrides/);
   assert.match(await h.run("status"), /prompt=normal/);

@@ -20,9 +20,6 @@ export const cfgShellMinimizerEnabled = handle("shellMinimizer.enabled");
 export const cfgTtsrEnabled = handle("ttsr.enabled");
 export const cfgProvidersCacheWarmingStrategy = handle("providers.cacheWarmingStrategy");
 export const resolveLocalRoot = options => `${options.getArtifactsDir()}/local`;
-// Behave like a host without these APIs: profile path and plugin settings fall
-// back exactly as they did before the entry supplied them.
-export const getAgentDir = () => undefined;
 export const lookup = undefined;
 export const getPluginSettings = async () => { throw new Error("stub: no native plugin settings"); };
 export const PluginManager = undefined;

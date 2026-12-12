@@ -1,41 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import fs from "node:fs";
 import path from "node:path";
-import freehand from "../src/core.ts";
-import plugin from "../src/index.ts";
-import { mergePreferences } from "../src/settings.ts";
-import { readProfile, saveProfile, validateProfile } from "../src/common.ts";
-import { legacy, model, temp, host, j } from "./helpers/freehand-host.mjs";
+import { resolvePreferences } from "../src/settings.ts";
+import { model, host, j } from "./helpers/freehand-host.mjs";
 
-test("preset never creates grant or resurrects saved off", () => {
-  assert.equal(mergePreferences(null, false, { preset: "autonomous" }).effortGrant, null);
-  assert.equal(
-    mergePreferences({ ...legacy, profile: "off" }, false, { preset: "raw", toolProfile: "native" }).profile,
-    "off",
-  );
-  assert.equal(mergePreferences(legacy, false, { preset: "off", toolProfile: "native" }).profile, "off");
-});
-
-test("restricted legacy profile cannot be widened by plugin preferences", () => {
-  const c = { ...legacy, profile: "custom", customTools: ["read"] };
-  assert.equal(mergePreferences(c, false, { preset: "raw", toolProfile: "native" }).profile, "custom");
-  assert.deepEqual(mergePreferences(c, false, { preset: "balanced" }).customTools, ["read"]);
-});
-
-test("profile roundtrip with model rows and exact grant", (t) => {
-  const d = temp(t),
-    p = path.join(d, "p.json");
-  const v = {
-    ...legacy,
-    onlyModel: "test/model",
-    effortGrant: { modelKey: "test/model", ceiling: "max" },
-    modelProfiles: [{ ...legacy, onlyModel: "test/other" }],
-  };
-  saveProfile(v, p);
-  assert.deepEqual(readProfile(p), v);
-  assert.throws(() => saveProfile(v, null));
-  assert.throws(() => validateProfile({ ...v, modelProfiles: [{ ...legacy, onlyModel: "test/model" }] }));
+test("preset off stays off, toolProfile=off is a floor, and presets never create an effort grant", async (t) => {
+  assert.equal(resolvePreferences({ preset: "off", toolProfile: "native" }).profile, "off");
+  assert.equal(resolvePreferences({ preset: "raw", toolProfile: "off" }).profile, "off");
+  assert.equal(resolvePreferences({ preset: "autonomous" }).effortGrant, undefined);
+  const h = await host(t, { config: { preset: "raw", toolProfile: "off" } });
+  assert(!h.selection.includes("freehand_context"));
+  assert.match(await h.run("status"), /preset=raw;/);
 });
 
 test("duplicate tool fails closed with selection unchanged", async (t) => {
@@ -45,8 +20,8 @@ test("duplicate tool fails closed with selection unchanged", async (t) => {
   assert.match(h.notifications.at(-1).x, /Duplicate/);
 });
 
-test("unmatched saved model remains off even with native preset", async (t) => {
-  const h = await host(t, { native: true, saved: { ...legacy, onlyModel: "test/other" }, config: { preset: "raw" } });
+test("a stock model rule keeps this model off; switching models re-evaluates at the next prompt", async (t) => {
+  const h = await host(t, { config: { preset: "raw", models: "*model*=stock" } });
   assert(!h.selection.includes("freehand_context"));
   assert.equal(await h.prep(), undefined);
   h.ctx.model = { ...model, id: "other" };
@@ -54,8 +29,9 @@ test("unmatched saved model remains off even with native preset", async (t) => {
   assert(h.selection.includes("freehand_context"));
 });
 
-test("legacy saved exact effort grant cannot cross model boundary", async (t) => {
-  const h = await host(t, { saved: { ...legacy, effortGrant: { modelKey: "test/model", ceiling: "max" } } });
+test("session effort grant cannot cross the model boundary", async (t) => {
+  const h = await host(t);
+  await h.run("effort high");
   assert.equal(j(await h.execute({ action: "effort" })).enabled, true);
   h.ctx.model = { ...model, id: "other" };
   assert.equal(j(await h.execute({ action: "effort" })).enabled, false);
@@ -92,20 +68,11 @@ test("session preset no new permission, native baseline preserved", async (t) =>
   assert.match(await h.run("status"), /prompt=minimal/);
   assert.equal(j(await h.execute({ action: "effort" })).enabled, false);
   assert(h.selection.includes("task"));
-  assert(!fs.existsSync(h.profilePath));
 });
 
-test("profile save refuses unavailable scope instead of global fallback", async (t) => {
-  const h = await host(t, { noScope: true });
-  assert.match(await h.run("profile save"), /refusing to write/);
-  assert(!fs.existsSync(h.profilePath));
-});
-
-test("freehand preset: exact-model binding gives shell-first file access; other models stay stock", async (t) => {
+test("freehand preset bound by a model rule gives shell-first file access; other models stay stock", async (t) => {
   const h = await host(t, {
-    native: true,
-    config: { preset: "freehand" },
-    saved: { ...legacy, onlyModel: "test/model" },
+    config: { preset: "stock", models: "test/model=freehand" },
   });
   assert.deepEqual(h.selection, ["bash", "task"]);
   const prompt = await h.prep();
@@ -119,7 +86,6 @@ test("freehand preset: exact-model binding gives shell-first file access; other 
 test("notes-backed OMP compaction keeps its baseline tools without affecting native delegation", async (t) => {
   let notes = true;
   const h = await host(t, {
-    native: true,
     config: { preset: "freehand", compaction: "native" },
     nativeAdapter: () => ({
       async ompFlag() {
@@ -151,7 +117,7 @@ test("notes-backed OMP compaction keeps its baseline tools without affecting nat
 });
 
 test("memory visibility round-trips without losing the baseline in native tool access", async (t) => {
-  const h = await host(t, { native: true, config: { preset: "native", memoryMode: "lean" } });
+  const h = await host(t, { config: { preset: "native", memoryMode: "lean" } });
   assert.ok(!h.selection.includes("recall"));
   await h.run("memory native");
   assert.ok(h.selection.includes("recall"));
@@ -160,7 +126,6 @@ test("memory visibility round-trips without losing the baseline in native tool a
 
 test("the shell-first preset preserves host session tools without retaining Bash-replaceable file tools", async (t) => {
   const h = await host(t, {
-    native: true,
     config: { preset: "freehand" },
     nativeTools: ["bash", "task", "wait", "yield", "checkpoint", "rewind", "read", "write", "grep", "edit"],
   });
@@ -177,10 +142,19 @@ test("the shell-first preset preserves host session tools without retaining Bash
     /coordination \(task, wait, yield\); investigation checkpoints \(checkpoint, rewind\)/,
   );
   const noTask = await host(t, {
-    native: true,
     config: { preset: "freehand" },
     nativeTools: ["bash", "wait", "read", "write"],
   });
   assert.deepEqual(noTask.selection, ["bash", "wait"]);
   assert.doesNotMatch((await noTask.prep()).systemPrompt.join("\n"), /coordination \(task|checkpoint, rewind/);
+});
+
+test("effort control requires both parts of the model identity", async (t) => {
+  const h = await host(t);
+  for (const partial of [{ ...model, provider: "" }, { ...model, id: "" }, undefined]) {
+    h.ctx.model = partial;
+    assert.match(await h.run("effort high"), /No eligible concrete model/);
+  }
+  h.ctx.model = model;
+  assert.equal(j(await h.execute({ action: "effort" })).enabled, false);
 });

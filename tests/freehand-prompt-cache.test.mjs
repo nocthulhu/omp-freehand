@@ -5,7 +5,7 @@ import path from "node:path";
 import freehand from "../src/core.ts";
 import { prepareCatalog, prepareSelectedTactics } from "../src/prompt.ts";
 import { prepareCached, promptCacheKey } from "../src/perf.ts";
-import { text, legacy, model, temp, host, j } from "./helpers/freehand-host.mjs";
+import { model, host, j } from "./helpers/freehand-host.mjs";
 
 test("exact prompt cache hit, detects text or registry mutation", () => {
   let n = 0;
@@ -44,7 +44,7 @@ test("cache bounded and switchable, copies aliased host arrays", () => {
 });
 
 test("same prompt produces identical text and cache hit counter", async (t) => {
-  const h = await host(t, { saved: legacy });
+  const h = await host(t, { config: { promptMode: "minimal", skillMode: "catalog" } });
   const a = await h.prep(["a"]),
     b = await h.prep(["a"]);
   assert.deepEqual(a, b);
@@ -70,7 +70,6 @@ test("descriptive prompt accepts host Skill objects in ctx.skills and still stri
     },
   });
   const h = await host(t, {
-    native: true,
     config: { preset: "freehand-core", memoryMode: "native" },
     nativeAdapter: adapter,
   });
@@ -108,7 +107,6 @@ test("descriptive template registers one exact pattern, follows model changes, a
     },
   });
   const h = await host(t, {
-    native: true,
     config: { preset: "freehand-core", memoryMode: "native" },
     nativeAdapter: adapter,
   });
@@ -142,7 +140,7 @@ test("compaction freehand/last-resort map to session-only native overrides; nati
       return { path: "unused", location: "temp", address: "unused", root: null };
     },
   });
-  const h = await host(t, { native: true, config: { preset: "freehand" }, nativeAdapter: adapter });
+  const h = await host(t, { config: { preset: "freehand" }, nativeAdapter: adapter });
   const last = syncs.at(-1);
   assert.equal(last.compactionMode, "freehand");
   assert.equal(last.compactionReserve, 95);

@@ -4,10 +4,10 @@ The automated tests are local mocks and pure-function checks, not OMP integratio
 
 ## Install and settings
 
-1. Close all OMP instances. Make sure no standalone copy of Freehand is in an auto-discovery path, then link this folder: `omp plugin link <absolute folder>`. `omp plugin list` should show one Freehand plugin.
+1. Close all OMP instances. Link this folder: `omp plugin link <absolute folder>`. `omp plugin list` should show one Freehand plugin.
 2. With the disposable profile, run `omp plugin config list omp-freehand --json` and check the schema. Open `/freehand settings`: pick a target in **1 Targets**, open **2 Presets**, load a preset into the draft, and cancel. Nothing saved should change. Repeat and confirm one save; check `/freehand explain` attributes the session to that config, then reset the target to inherit.
 3. With no session running, from a project directory: `node <folder>/scripts/freehand.mjs status`, `preset native`, then `disable`. Start OMP and confirm Freehand does not load; close it, run `enable`, and confirm it loads again. Repeat with a named profile and confirm the default scope is untouched.
-4. `/freehand doctor` should report native settings with `transport` of `native-api` or `native-cli` and the intended values. If native settings are unavailable, fall back to the legacy/session commands and do not assume saved values are effective.
+4. `/freehand doctor` should report native settings with `transport` of `native-api` or `native-cli` and the intended values. If native settings are unavailable, verify that no changes are written.
 5. In headless print mode, `/freehand` should fall back to text status; no dialog or widget is attempted.
 
 ## Capability spot checks

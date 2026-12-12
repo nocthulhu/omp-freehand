@@ -52,7 +52,7 @@ export const promptDocs = {
   },
   toolProfile: {
     label: "Tool access",
-    help: "Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Memory visibility is separate. Built-in profiles keep context_notes, new_context, read and grep when OMP has enabled all four and notes-backed context windows are on. Custom tool lists remain explicit. Explicit extra-tool grants (/freehand dynamic) are separate.",
+    help: "Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Memory visibility is separate. Built-in profiles keep context_notes, new_context, read and grep when OMP has enabled all four and notes-backed context windows are on. Explicit extra-tool grants (/freehand dynamic) are separate.",
     choices: {
       inherit: inherit("Native"),
       native: {
@@ -75,9 +75,9 @@ export const promptDocs = {
       },
       off: {
         name: "Off",
-        description: "Older saved value; use Preset → Off",
+        description: "Global tool-off safety floor",
         detail:
-          "Kept so older saved settings still load: it turns Freehand off for the session like Preset → Off. The editor no longer offers it, because a tool setting should not switch off other settings.",
+          "Keeps the active preset's other settings but turns tool access off for the session. As a global setting it still wins over session, model and role routing and exact model or role configs: those cannot widen tools again until it is changed. Use Preset Off instead to also reset prompt, skills and memory to their stock values.",
       },
     },
   },
@@ -89,8 +89,7 @@ export const promptDocs = {
       native: {
         name: "Native",
         description: "Keep memory tools",
-        detail:
-          "Built-in tool profiles keep the memory tools OMP enabled. With a custom profile, only the memory tools selected in its tool list are kept.",
+        detail: "Built-in tool profiles keep the memory tools OMP enabled.",
       },
       lean: {
         name: "Lean",

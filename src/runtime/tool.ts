@@ -66,7 +66,7 @@ export function createContextTool(R: ToolDeps) {
     if (R.registered) return;
     // Detect a previously loaded Freehand when OMP exposes its native inventory.
     if (typeof pi.getAllTools === "function" && pi.getAllTools().some((t) => t?.name === TOOL))
-      throw new Error("Duplicate Freehand tool detected. Load either the plugin or standalone extension, not both.");
+      throw new Error("Duplicate Freehand tool detected.");
     R.registeredLoadMode = mode;
     const handleInfoActions = async (ec: ExecCtx) => {
       const { s, ctx, params, signal } = ec;

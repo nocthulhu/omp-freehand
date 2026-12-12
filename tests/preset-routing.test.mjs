@@ -19,7 +19,7 @@ import {
   resolvedPresetPreferences,
   routingWarnings,
   writeNativeSetting,
-  mergePreferences,
+  resolvePreferences,
 } from "../src/settings.ts";
 
 const customText = "lean=freehand+compaction:native+editTiming:cache-aware;other=freehand-core+meterStyle:percent";
@@ -171,7 +171,7 @@ test("specific presets beat defined global fields while unspecified fields and o
   assert.equal(specific.editTiming, "cache-aware", "freehand leaves edit timing unset, so the global field fills it");
   assert.equal(specific.telemetry, undefined);
   assert.equal(specific.toolProfile, "off");
-  const selected = mergePreferences(null, false, specific);
+  const selected = resolvePreferences(specific);
   assert.equal(selected.profile, "off");
   assert.equal(selected.promptMode, "descriptive");
   assert.equal(selected.compactionMode, "native");
@@ -191,11 +191,7 @@ test("specific presets beat defined global fields while unspecified fields and o
   assert.equal(balanced.promptMode, undefined);
   assert.equal(balanced.telemetry, undefined);
   assert.equal(balanced.editTiming, undefined, "the global field does not leak into the preset definition");
-  assert.equal(
-    mergePreferences(null, false, balanced).editTiming,
-    "cache-aware",
-    "Balanced provides cache-aware timing",
-  );
+  assert.equal(resolvePreferences(balanced).editTiming, "cache-aware", "Balanced provides cache-aware timing");
   assert.equal(balanced.compactionReserve, 83, "Balanced leaves this global setting unspecified");
   assert.equal(balanced.toolProfile, "off");
   const global = resolvedPresetPreferences(
@@ -203,7 +199,7 @@ test("specific presets beat defined global fields while unspecified fields and o
     { preset: "balanced", source: "global" },
   );
   assert.deepEqual(global, { preset: "balanced", promptMode: "raw", editTiming: "cache-aware" });
-  assert.equal(mergePreferences(null, false, global).promptMode, "raw");
+  assert.equal(resolvePreferences(global).promptMode, "raw");
 });
 
 test("routing warnings are advisory and require category inventory evidence", () => {
