@@ -45,25 +45,15 @@ export function createContextTool(R: Runtime) {
   const nativeContextStatus = (...a: unknown[]) => R.nativeContextStatus(...a);
   const activateDynamic = (...a: unknown[]) => R.activateDynamic(...a);
   const effortStatus = (...a: unknown[]) => R.effortStatus(...a);
+  const UNHANDLED = Symbol("freehand-unhandled");
+  type ExecCtx = { s: State; ctx: any; params: any; signal: any; offset: number; branch?: any[]; savedEdits?: Map<string, string>; edits?: Map<string, string> };
   function register(mode:"essential"|"discoverable") {
     if (R.registered) return;
     // Detect a previously loaded Freehand when OMP exposes its native inventory.
     if(typeof pi.getAllTools==="function"&&pi.getAllTools().some(t=>t?.name===TOOL))throw new Error("Duplicate Freehand tool detected. Load either the plugin or standalone extension, not both.");
     R.registeredLoadMode=mode;
-    pi.registerTool({
-      name: TOOL, label: "Freehand Context", loadMode: R.registeredLoadMode,
-      description: "Freehand context controls; keeping stale output trimmed is the model's job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. Use freehand_context(action=\"inspect\") after a [FH pulse] when candidates are unclear, freehand_context(action=\"drop\", ids=[\"<exact id>\"]) for strict stale IDs (1–100 per call), freehand_context(action=\"shorten\", id=\"<exact id>\", summary=\"<faithful summary>\") for useful evidence, and freehand_context(action=\"recall\", id=\"<exact id>\") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.",
-      parameters: z.object({
-        action: z.enum(["inspect", "assistant_inspect", "archive", "cache", "output", "meter", "breakdown", "shorten", "drop", "recall", "restore", "reset", "skills", "prompt", "transcript_export", "transcript_apply", "transcript_discard", "effort", "models", "tools", "help", "pulse", "history", "groups"]),
-        id: z.string().optional(), ids: z.array(z.string()).optional(), summary: z.string().optional(), offset: z.number().optional(), query:z.string().optional(), level:z.string().optional(),
-      }),
-      async execute(_id, params, signal, _update, ctx) {
-        const s = get(ctx);
-        if (!s || s.profile === "off") return reply("Freehand is disabled for this agent.");
-        s.perf ??= { promptHits: 0, promptMisses: 0, promptBypasses: 0, contextScans: 0, contextMessages: 0, branchEntries: 0 };
-        (s.perf.actions ??= {})[params.action] = (s.perf.actions[params.action] ?? 0) + 1;
-        s.perf.lastAction = params.action;
-        s.perf.lastActionTurn = s.observedTurns;
+  const handleInfoActions = async (ec: ExecCtx) => {
+    const { s, ctx, params, signal } = ec;
         if (params.action === "help") return reply(JSON.stringify(operationHelp(params.query),null,2));
         if (params.action === "pulse") {
           if(signal?.aborted)return reply("Cancelled.");
@@ -78,6 +68,10 @@ export function createContextTool(R: Runtime) {
           try{return reply(JSON.stringify(modelDiscovery(ctx,params.query,params.offset),null,2));}
           catch{return reply(JSON.stringify({status:"unavailable",reason:"Host catalog query failed; native OMP selection remains available"}));}
         }
+    return UNHANDLED;
+  };
+  const handleEffort = async (ec: ExecCtx) => {
+    const { s, ctx, params, signal } = ec;
         if (params.action === "effort") {
           if(signal?.aborted) return reply("Cancelled.");
           try {
@@ -100,7 +94,10 @@ export function createContextTool(R: Runtime) {
             return reply(JSON.stringify({changed:true,previous:before.current,requested,...after,note:"For subsequent requests; no extra inference triggered by the extension."},null,2));
           } catch(e) {return reply(`Effort operation failed: ${String(e)}. Check current level with the native OMP selector.`);}
         }
-        const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset!)) : 0;
+    return UNHANDLED;
+  };
+  const handlePromptSkills = async (ec: ExecCtx) => {
+    const { s, ctx, params, offset } = ec;
         if (params.action === "prompt") return reply(JSON.stringify(s.promptReport??{mode:s.skillMode,promptMode:s.promptMode,status:"not-prepared-yet"},null,2));
         if (params.action === "skills") {
           const query=(params.query??"").trim().toLowerCase();
@@ -110,9 +107,10 @@ export function createContextTool(R: Runtime) {
         }
         if (params.action === "breakdown") return reply(JSON.stringify(await breakdown(ctx), null, 2));
 
-        const branch = ctx.sessionManager.getBranch();
-        const savedEdits = readEdits(branch);
-        const edits = s.editsPaused ? new Map<string,string>() : new Map([...savedEdits].filter(([id])=>!s.ambiguousIds?.has(id)));
+    return UNHANDLED;
+  };
+  const handleBranchActions = async (ec: ExecCtx) => {
+    const { s, ctx, params, signal, offset, branch, savedEdits, edits } = ec;
         if(params.action==="history")return reply(JSON.stringify(historySearch(branch,params.query,offset,signal),null,2));
         if(params.action==="groups")return reply(JSON.stringify(contextGroups(s,branch,edits,params.query,params.id,offset,signal),null,2));
         if(params.action==="assistant_inspect") {
@@ -149,6 +147,30 @@ export function createContextTool(R: Runtime) {
           } catch(e) { return reply(`Transcript operation failed: ${String(e)}`); }
           finally { s.transcriptBusy=false; }
         }
+    return UNHANDLED;
+  };
+  const handleInspectMeter = async (ec: ExecCtx) => {
+    const { s, ctx, params, signal, offset, branch, savedEdits, edits } = ec;
+        if (params.action === "inspect" || params.action === "meter") {
+          const editableIds=new Set(s.editsPaused?[]:eligible(s).map(m=>m.toolCallId));
+          const rows = s.active.map(m => ({
+            id: m.toolCallId, tool: m.toolName, chars: textOf(m).length,
+            visibleChars: edits.get(m.toolCallId)?.length ?? textOf(m).length,
+            edited: edits.has(m.toolCallId), savedEdit: savedEdits.has(m.toolCallId), editable: editableIds.has(m.toolCallId),
+          })).sort((a,b) => b.visibleChars - a.visibleChars);
+          return reply(JSON.stringify({
+            profile: s.profile, contextEdits:{mode:s.editsPaused?"paused":"active",saved:savedEdits.size}, prompt:s.promptReport??null, context: await ctx.getContextUsage(), effort:effortStatus(s,ctx),
+            usage: usageFrom(branch), resources: resourceLedger(ctx), ...(params.action === "meter" ? {treeResources:treeResources(ctx,signal,offset),nativeContext:nativeContextStatus(s,ctx)} : {}), liveUsage: liveReport(s), elapsedSinceLoadSeconds: Math.round((Date.now()-s.started)/1000),
+            usageScope: "usage is assistant-only on current branch; resources is the separate native indexed session ledger; treeResources is an alternative call-record view. Never add these views. Context is OMP's estimate, not exact post-edit wire tokens.",
+            estimatedTextCharsRemoved: rows.reduce((n,r) => n + r.chars-r.visibleChars,0),
+            assistantEdits:{enabled:assistantAllowed(s,ctx),saved:[...savedEdits.keys()].filter(id=>ASSISTANT_ID.test(id)).length,estimatedTextCharsRemoved:assistantAllowed(s,ctx)&&!s.editsPaused&&s.assistantReplay?.status!=="size-guard-bypassed"?(s.assistantRows??[]).reduce((n,r)=>n+Math.max(0,r.text.length-(edits.get(r.id)?.length??r.text.length)),0):0},
+            ...(params.action === "inspect" ? {reclaimable: await reclaimableReport(ctx, s, edits), total: rows.length, offset, pageSize:25, returned:rows.slice(offset,offset+25).length, nextOffset:offset+25<rows.length?offset+25:null, results: rows.slice(offset,offset+25)} : {}),
+          },null,2));
+        }
+    return UNHANDLED;
+  };
+  const handleResetRestore = async (ec: ExecCtx) => {
+    const { s, ctx, params, signal, branch, savedEdits } = ec;
         if(s.transcriptBusy && ["shorten","drop","restore","reset"].includes(params.action)) return reply("A context edit operation is in progress; retry afterward.");
         if(s.editsPaused && ["shorten","drop"].includes(params.action)) return reply("Context edits are paused by the user. /freehand edits resume re-enables them.");
         if (params.action === "inspect" || params.action === "meter") {
@@ -189,6 +211,10 @@ export function createContextTool(R: Runtime) {
             return reply(`Cleared ${ids.length} edits on current branch. Originals are visible if still in active context; compacted-away messages are not reinserted.`);
           } finally {s.transcriptBusy=false;}
         }
+    return UNHANDLED;
+  };
+  const handleBatchDrop = async (ec: ExecCtx) => {
+    const { s, ctx, params, signal, branch, savedEdits, edits } = ec;
         if (params.action === "drop" && Array.isArray(params.ids) && params.ids.length) {
           if (params.id !== undefined) return reply("Supply id or ids, not both.");
           const ids = params.ids;
@@ -232,6 +258,10 @@ export function createContextTool(R: Runtime) {
             return reply(`Dropped ${dropped} (≈${formatTokenCount(droppedTokens)} tokens)${skip}.${s.editTiming==="cache-aware"?" Edit timing is cache-aware, so the drop reaches the model once the cache is cold or it pays back its cache rebuild; the meter reports a held edit.":""}`);
           } finally { s.transcriptBusy = false; }
         }
+    return UNHANDLED;
+  };
+  const handleSingleEdit = async (ec: ExecCtx) => {
+    const { s, ctx, params, signal, offset, branch, savedEdits, edits } = ec;
         const id = params.id;
         if (!id) return reply("Provide a tool result ID from inspect.");
         if(ASSISTANT_ID.test(id)) {
@@ -287,6 +317,35 @@ export function createContextTool(R: Runtime) {
           (s.editedIds ??= new Set()).add(id);
           return reply(s.editTiming==="cache-aware"?"Saved; raw history and tool pairing preserved. Edit timing is cache-aware, so it reaches the model once the cache is cold or the edit pays back its cache rebuild; the meter reports a held edit.":"Saved for subsequent requests; raw history and tool pairing preserved.");
         } finally {s.transcriptBusy=false;}
+  };
+    pi.registerTool({
+      name: TOOL, label: "Freehand Context", loadMode: R.registeredLoadMode,
+      description: "Freehand context controls; keeping stale output trimmed is the model's job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. Use freehand_context(action=\"inspect\") after a [FH pulse] when candidates are unclear, freehand_context(action=\"drop\", ids=[\"<exact id>\"]) for strict stale IDs (1–100 per call), freehand_context(action=\"shorten\", id=\"<exact id>\", summary=\"<faithful summary>\") for useful evidence, and freehand_context(action=\"recall\", id=\"<exact id>\") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.",
+      parameters: z.object({
+        action: z.enum(["inspect", "assistant_inspect", "archive", "cache", "output", "meter", "breakdown", "shorten", "drop", "recall", "restore", "reset", "skills", "prompt", "transcript_export", "transcript_apply", "transcript_discard", "effort", "models", "tools", "help", "pulse", "history", "groups"]),
+        id: z.string().optional(), ids: z.array(z.string()).optional(), summary: z.string().optional(), offset: z.number().optional(), query:z.string().optional(), level:z.string().optional(),
+      }),
+      async execute(_id, params, signal, _update, ctx) {
+        const s = get(ctx);
+        if (!s || s.profile === "off") return reply("Freehand is disabled for this agent.");
+        s.perf ??= { promptHits: 0, promptMisses: 0, promptBypasses: 0, contextScans: 0, contextMessages: 0, branchEntries: 0 };
+        (s.perf.actions ??= {})[params.action] = (s.perf.actions[params.action] ?? 0) + 1;
+        s.perf.lastAction = params.action;
+        s.perf.lastActionTurn = s.observedTurns;
+        const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset!)) : 0;
+        const ec = { s, ctx, params, signal, offset };
+        const r1 = await handleInfoActions(ec); if (r1 !== UNHANDLED) return r1;
+        const r2 = await handleEffort(ec); if (r2 !== UNHANDLED) return r2;
+        const r3 = await handlePromptSkills(ec); if (r3 !== UNHANDLED) return r3;
+        const branch = ctx.sessionManager.getBranch();
+        const savedEdits = readEdits(branch);
+        const edits = s.editsPaused ? new Map<string,string>() : new Map([...savedEdits].filter(([id])=>!s.ambiguousIds?.has(id)));
+        const full = { ...ec, branch, savedEdits, edits };
+        const r4 = await handleBranchActions(full); if (r4 !== UNHANDLED) return r4;
+        const r5 = await handleInspectMeter(full); if (r5 !== UNHANDLED) return r5;
+        const r6 = await handleResetRestore(full); if (r6 !== UNHANDLED) return r6;
+        const r7 = await handleBatchDrop(full); if (r7 !== UNHANDLED) return r7;
+        return handleSingleEdit(full);
       },
     });
     R.registered = true;
