@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 
 import { markerFor } from "../context.ts";
-import { sha256Hex as digest, stripBom } from "../fs-utils.ts";
+import { sha256Hex, stripBom } from "../fs-utils.ts";
 import { byteSize } from "./file.ts";
 import { docHash } from "./hashing.ts";
 import { isPositionalGroup } from "./locate.ts";
@@ -148,7 +148,7 @@ export function planTranscriptText(text: string, lastDoc: TranscriptDoc, scope: 
     if (role === "note") {
       if (typeof rawEntry.text !== "string" || !rawEntry.text.length) return rejected(`Note entry ${index + 1} requires non-empty text.`);
       if (rawEntry.id !== undefined && !validId(rawEntry.id)) return rejected(`Note entry ${index + 1} has an invalid id.`);
-      const id = rawEntry.id ? rawEntry.id : `note:${digest(`${lastReal ?? ""}\u0000${rawEntry.text}\u0000${index}`).slice(0, 16)}`;
+      const id = rawEntry.id ? rawEntry.id : `note:${sha256Hex(`${lastReal ?? ""}\u0000${rawEntry.text}\u0000${index}`).slice(0, 16)}`;
       if (usedNoteIds.has(id) && !lastNotes.byId.has(id)) return rejected(`Note entry ${index + 1} reuses an id.`);
       usedNoteIds.add(id);
       noteOrder.push({ id, afterId: lastReal, text: rawEntry.text });

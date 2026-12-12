@@ -1,5 +1,5 @@
 import { isResult, textOnly } from "../context.ts";
-import { sha256Hex as digest } from "../fs-utils.ts";
+import { sha256Hex } from "../fs-utils.ts";
 import { adoptChanges, branchFacts, visibleAt } from "./adopt.ts";
 import type { BranchFacts } from "./adopt.ts";
 import { hasSignature, imageCount, isPositionalGroup, protectedAssistant, roleFor } from "./locate.ts";
@@ -235,8 +235,8 @@ function planGroupRange(opts: TranscriptRangeOptions, facts: BranchFacts): Trans
     }
   }
   const taken = new Set<string>([...positionOf.keys(), ...derived.map(note => note.id ?? ""), ...stateNotes.map(note => note.id)]);
-  let id = `note:${digest(`range\u0000${afterId ?? ""}\u0000${groups.join("\u0001")}\u0000${text}`).slice(0, 16)}`;
-  for (let attempt = 1; taken.has(id); attempt++) id = `note:${digest(`range\u0000${id}\u0000${attempt}`).slice(0, 16)}`;
+  let id = `note:${sha256Hex(`range\u0000${afterId ?? ""}\u0000${groups.join("\u0001")}\u0000${text}`).slice(0, 16)}`;
+  for (let attempt = 1; taken.has(id); attempt++) id = `note:${sha256Hex(`range\u0000${id}\u0000${attempt}`).slice(0, 16)}`;
   // Existing notes are restated exactly as the live branch holds them (same
   // anchors, same order), so the journal changes nothing about them; the new
   // note is appended and therefore lands after any note sharing its anchor.

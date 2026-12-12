@@ -1,4 +1,4 @@
-import { describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, resolveReminderSettings, formatAgentScope, sessionPreset, resolvedPresetPreferences, agentScopeWithLiveOverride, modelRulesWithLiveOverride, forcedSessionPreset, stockFallbackForUnassignedGlobal, customPresetsFromPreferences } from "../settings.ts";
+import { describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, resolveReminderSettings, sessionPreset, resolvedPresetPreferences, agentScopeWithLiveOverride, modelRulesWithLiveOverride, forcedSessionPreset, stockFallbackForUnassignedGlobal, customPresetsFromPreferences } from "../settings.ts";
 import type { ResolvedReminderSettings, AgentScope, NativePreferences, ModelRule, PresetTarget } from "../settings.ts";
 import { createFreehandReminderState, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "../reminders.ts";
 import type { FreehandReminderState, FreehandContextReminderDetails } from "../reminders.ts";
@@ -24,27 +24,23 @@ export function createRouting(R: RoutingDeps) {
   const isMainAgent = R.isMainAgent;
   const sessionPresets = R.sessionPresets;
   const rt = R.rt;
-  function customPresets(prefs?:NativePreferences) {
-    return customPresetsFromPreferences(prefs);
-  }
   function agentScopeText(prefs?:NativePreferences):string {
     if(R.liveAgentScope) return R.liveAgentScope;
     const configured = prefs?.agents;
     return typeof configured === "string" ? configured : "main";
   }
-  function effectiveAgentScope(prefs?:NativePreferences,custom=customPresets(prefs)):AgentScope {
+  function effectiveAgentScope(prefs?:NativePreferences,custom=customPresetsFromPreferences(prefs)):AgentScope {
     // A process override can refer to a preset defined only in another project.
     return agentScopeWithLiveOverride(R.liveAgentScope,prefs,custom);
   }
-  function effectiveModelRules(prefs?:NativePreferences,custom=customPresets(prefs)):ModelRule[] {
+  function effectiveModelRules(prefs?:NativePreferences,custom=customPresetsFromPreferences(prefs)):ModelRule[] {
     return modelRulesWithLiveOverride(R.liveModelRules,prefs,custom);
   }
-  const agentScopeLabel = formatAgentScope;
   const modelRulesLabel = (rules:ModelRule[]) => rules.map(rule=>`${rule.pattern}=${rule.preset}`).join(",") || "none";
   // The preset this session should run with its current agent and model.
   function targetPreset(ctx: HookCtx, prefs?:NativePreferences):PresetTarget {
     const forced=sessionPresets.get(ctx?.sessionManager?.getSessionId?.() ?? "");
-    const custom=customPresets(prefs);
+    const custom=customPresetsFromPreferences(prefs);
     const forcedTarget=forcedSessionPreset(forced,custom);
     if(forcedTarget)return forcedTarget;
     // Model config beats role config when both match; the host lists matched roles agent-first.
@@ -144,5 +140,5 @@ export function createRouting(R: RoutingDeps) {
     if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL), details));
     return texts.length ? texts.join("\n") : undefined;
   }
-  return { customPresets, agentScopeText, effectiveAgentScope, effectiveModelRules, agentScopeLabel, modelRulesLabel, targetPreset, setActivePreset, presetPreferences, telemetryMode, explainActive, meterDue, hasToolCalls, reminderState, reminderSettingsFor, cacheColdNow, pulseOptions, adaptiveAlertKeyOf, economicsReport, reclaimableReport, reminderPlan, claimReminders };
+  return { agentScopeText, effectiveAgentScope, effectiveModelRules, modelRulesLabel, targetPreset, setActivePreset, presetPreferences, telemetryMode, explainActive, meterDue, hasToolCalls, reminderState, reminderSettingsFor, cacheColdNow, pulseOptions, adaptiveAlertKeyOf, economicsReport, reclaimableReport, reminderPlan, claimReminders };
 }

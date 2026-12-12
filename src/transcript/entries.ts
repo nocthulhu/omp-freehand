@@ -1,5 +1,5 @@
 import { isResult, textOf } from "../context.ts";
-import { sha256Hex as digest } from "../fs-utils.ts";
+import { sha256Hex } from "../fs-utils.ts";
 import { imageCount, messageParts, roleFor } from "./locate.ts";
 import type { Located, StructuralNote, TranscriptEntry, TranscriptRole, TranscriptScope } from "./model.ts";
 
@@ -62,8 +62,8 @@ export function makeNoteEntry(note: StructuralNote): TranscriptEntry {
 }
 
 export function normalizedNoteId(note: { id?: unknown }, afterId: string | null, text: string, index: number, used: Set<string>): string {
-  let id = typeof note.id === "string" && note.id.length ? note.id : `note:${digest(`${afterId ?? ""}\u0000${text}\u0000${index}`).slice(0, 16)}`;
-  while (used.has(id)) id = `note:${digest(`${id}\u0000${index}\u0000${used.size}`).slice(0, 16)}`;
+  let id = typeof note.id === "string" && note.id.length ? note.id : `note:${sha256Hex(`${afterId ?? ""}\u0000${text}\u0000${index}`).slice(0, 16)}`;
+  while (used.has(id)) id = `note:${sha256Hex(`${id}\u0000${index}\u0000${used.size}`).slice(0, 16)}`;
   used.add(id);
   return id;
 }

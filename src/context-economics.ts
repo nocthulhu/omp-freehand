@@ -14,8 +14,7 @@
 //
 // Horizon. Copernican median: the remaining requests are about as many as the
 // requests already made, but never fewer than ten.
-import { formatCount, formatMoney, formatTokenCount, pluralWord } from "./format.ts";
-export { formatCount, formatMoney, formatTokenCount };
+import { formatCount, pluralWord } from "./format.ts";
 
 type CachePriceSource = "model" | "default";
 export type CachePrices = {

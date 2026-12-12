@@ -14,7 +14,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { sha256Hex as sha256 } from './lib.mjs';
+import { sha256Hex } from './lib.mjs';
 
 export const SCHEMA = 'omp-freehand-benchmark/v1';
 
@@ -361,7 +361,7 @@ export async function writeProbeModelsConfig(agentDir) {
   await fs.mkdir(agentDir, { recursive: true });
   const file = path.join(agentDir, 'models.yml');
   await fs.writeFile(file, PROBE_MODELS_YML, { encoding: 'utf8', mode: 0o600 });
-  return { file, sha256: sha256(PROBE_MODELS_YML) };
+  return { file, sha256: sha256Hex(PROBE_MODELS_YML) };
 }
 
 export function buildSetupSteps({ variant, repoRoot, freehandPreset }) {
@@ -503,7 +503,7 @@ function longModuleSource(mod, fixed) {
   return lines.join('\n');
 }
 
-const manifestDigest = (digests) => sha256(Object.keys(digests).sort().map((rel) => `${digests[rel]}  ${rel}\n`).join(''));
+const manifestDigest = (digests) => sha256Hex(Object.keys(digests).sort().map((rel) => `${digests[rel]}  ${rel}\n`).join(''));
 
 export function buildFixture(id, { fixed = false } = {}) {
   let files;
@@ -528,7 +528,7 @@ export function buildFixture(id, { fixed = false } = {}) {
   const digests = {};
   let bytes = 0;
   for (const rel of sorted) {
-    digests[rel] = sha256(files[rel]);
+    digests[rel] = sha256Hex(files[rel]);
     bytes += Buffer.byteLength(files[rel]);
   }
   return {
@@ -537,7 +537,7 @@ export function buildFixture(id, { fixed = false } = {}) {
     files: Object.fromEntries(sorted.map((rel) => [rel, files[rel]])),
     checks,
     prompt,
-    promptSha256: sha256(prompt),
+    promptSha256: sha256Hex(prompt),
     bugModules,
     fileCount: sorted.length,
     bytes,
@@ -1051,7 +1051,7 @@ export async function hashTree(root) {
       const abs = path.join(dir, entry.name);
       const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
       if (entry.isDirectory()) await walk(abs, rel);
-      else if (entry.isFile()) digests[rel] = sha256(await fs.readFile(abs));
+      else if (entry.isFile()) digests[rel] = sha256Hex(await fs.readFile(abs));
       else digests[rel] = 'non-regular';
     }
   };
@@ -1070,7 +1070,7 @@ export async function hashUserConfig(realHome) {
   for (const rel of USER_CONFIG_FILES) {
     const file = path.join(realHome, '.omp', ...rel.split('/'));
     try {
-      result[rel] = sha256(await fs.readFile(file));
+      result[rel] = sha256Hex(await fs.readFile(file));
     } catch (error) {
       result[rel] = error?.code === 'ENOENT' ? 'absent' : `unreadable:${String(error?.code ?? 'error')}`;
     }

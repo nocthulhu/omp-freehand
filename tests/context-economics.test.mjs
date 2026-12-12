@@ -8,12 +8,10 @@ import {
   cachePrices,
   countRecordedRequests,
   expectedRemainingRequests,
-  formatCount,
-  formatMoney,
-  formatTokenCount,
   paybackPhrase,
   textTokens,
 } from '../src/context-economics.ts';
+import { formatCount, formatMoney, formatTokenCount } from '../src/format.ts';
 import { freehandContextReminderText } from '../src/reminders.ts';
 
 // Opus-class catalog prices, $ per million tokens.

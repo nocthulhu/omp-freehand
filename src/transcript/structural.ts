@@ -1,4 +1,4 @@
-import { sha256Hex as digest } from "../fs-utils.ts";
+import { sha256Hex } from "../fs-utils.ts";
 import { transcriptOverlayRecords } from "../transcript-journal.ts";
 import { currentText, isPositionalGroup, locateMessages, protectedAssistant } from "./locate.ts";
 import { TRANSCRIPT_ENTRY } from "./model.ts";
@@ -16,7 +16,7 @@ export function normalizeStructural(value: any): StructuralState {
     if (!raw || typeof raw.text !== "string" || !raw.text.length) continue;
     const afterId = raw.afterId === undefined ? null : raw.afterId;
     if (afterId !== null && (typeof afterId !== "string" || !afterId.length)) continue;
-    const id = typeof raw.id === "string" && raw.id.length ? raw.id : `note:${digest(`${afterId ?? ""}\u0000${raw.text}\u0000${notes.length}`).slice(0, 16)}`;
+    const id = typeof raw.id === "string" && raw.id.length ? raw.id : `note:${sha256Hex(`${afterId ?? ""}\u0000${raw.text}\u0000${notes.length}`).slice(0, 16)}`;
     if (notes.some(n => n.id === id)) continue;
     notes.push({ id, afterId, text: raw.text });
   }
@@ -89,7 +89,7 @@ export function readStructural(branch: readonly any[]): StructuralState {
         const afterId = raw.afterId === undefined ? null : raw.afterId;
         if (afterId !== null && (typeof afterId !== "string" || !afterId.length)) continue;
         if (!id) {
-          do { id = `note:${digest(`${afterId ?? ""}\u0000${text}\u0000${noteCounter++}`).slice(0, 16)}`; } while (usedNoteIds.has(id));
+          do { id = `note:${sha256Hex(`${afterId ?? ""}\u0000${text}\u0000${noteCounter++}`).slice(0, 16)}`; } while (usedNoteIds.has(id));
         }
         const note = { id, afterId: afterId as string | null, text };
         const index = notes.findIndex(existing => existing.id === id);

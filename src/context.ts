@@ -72,7 +72,6 @@ export function scanContextBranch(branch:readonly any[],activeIds:ReadonlyMap<st
   return {edits,ambiguous};
 }
 // Explicit export/apply, not a raw session file rewrite. No paths supplied by the model.
-export const digest = sha256Hex;
 export const markerFor = (id:string) => `[FH ${id}; recall]`;
 // A single block identity binds the exact recorded message and block index.
 // All API names are eligible to opt in; unknown provider-owned payloads fail closed.
@@ -94,9 +93,9 @@ export function assistantBlocks(m:any):{fingerprint:string;text:string;blockInde
     // Keep v24 IDs for its original eligible singleton replies. For all other
     // cases bind to complete content, not just the editable text.
     if(m.stopReason==="stop"&&m.content.length===1&&payload==null&&["anthropic-messages","openai-completions"].includes(m.api))
-      return candidates.map((c:any)=>({...c,fingerprint:digest(JSON.stringify([m.api,m.provider,m.model,m.timestamp,c.text]))}));
-    const whole=digest(JSON.stringify([m.api,m.provider,m.model,m.timestamp,m.stopReason,m.content,payload??null]));
-    return candidates.map((c:any)=>({...c,fingerprint:digest(JSON.stringify([whole,c.blockIndex]))}));
+      return candidates.map((c:any)=>({...c,fingerprint:sha256Hex(JSON.stringify([m.api,m.provider,m.model,m.timestamp,c.text]))}));
+    const whole=sha256Hex(JSON.stringify([m.api,m.provider,m.model,m.timestamp,m.stopReason,m.content,payload??null]));
+    return candidates.map((c:any)=>({...c,fingerprint:sha256Hex(JSON.stringify([whole,c.blockIndex]))}));
   }catch{return [];}
 }
 // Compare structured JSON without depending on insertion order. Do not strip
@@ -113,7 +112,7 @@ function assistantMessageIdentity(m:any):string|null {
 // can be normalized by OMP; never copy those fields from the recorded message.
 function assistantBlockMatch(m:any,row:{text:string;blockIndex:number}):string|null {
   const identity=assistantMessageIdentity(m);if(!identity)return null;
-  try{return digest(canonicalAssistantJSON([identity,m.stopReason,m.content.map((b:any)=>b.type),m.content.filter((b:any)=>b.type==="toolCall"),row.blockIndex,row.text]));}catch{return null;}
+  try{return sha256Hex(canonicalAssistantJSON([identity,m.stopReason,m.content.map((b:any)=>b.type),m.content.filter((b:any)=>b.type==="toolCall"),row.blockIndex,row.text]));}catch{return null;}
 }
 // Native normalization can move the absolute text-block index when reasoning
 // blocks are omitted. Compare the entire remaining ordered visible layout,
@@ -495,7 +494,7 @@ export function exportTranscript(s:State, edits:Map<string,string>, id?:string, 
   let bytes=0;
   for(const m of chosen) {
     const raw=textOf(m), visible=edits.get(m.toolCallId)??raw;
-    const row={id:m.toolCallId,tool:m.toolName,rawHash:digest(raw),visibleHash:digest(visible),text:visible};
+    const row={id:m.toolCallId,tool:m.toolName,rawHash:sha256Hex(raw),visibleHash:sha256Hex(visible),text:visible};
     bytes+=Buffer.byteLength(JSON.stringify(row),"utf8")+1024;
     if(bytes>MAX_TRANSCRIPT_BYTES-4096) {
       throw new Error("Selected results exceed the export size limit; select fewer IDs. Nothing exported.");
@@ -532,7 +531,7 @@ export function prepareTranscriptEdits(s:State, edits:Map<string,string>):Edit[]
     const expected=w.rows.get(row.id), m=current.get(row.id);
     if(!expected||!m||m.toolName!==expected.tool||row.tool!==expected.tool||row.rawHash!==expected.rawHash||row.visibleHash!==expected.visibleHash) throw new Error(`Transcript metadata changed or result no longer active: ${row.id}`);
     const raw=textOf(m), visible=edits.get(row.id)??raw;
-    if(digest(raw)!==expected.rawHash||digest(visible)!==expected.visibleHash) throw new Error(`Result changed since export: ${row.id}. Discard and export again.`);
+    if(sha256Hex(raw)!==expected.rawHash||sha256Hex(visible)!==expected.visibleHash) throw new Error(`Result changed since export: ${row.id}. Discard and export again.`);
     if(row.text===visible) continue;
     if(row.text===raw) { if(edits.has(row.id)) changes.push({id:row.id,replacement:null}); continue; }
     const marker=markerFor(row.id);

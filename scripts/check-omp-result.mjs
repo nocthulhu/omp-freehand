@@ -5,7 +5,6 @@
 import { execFile } from 'node:child_process';
 import { COMPLETION_CHECK_TIMEOUT_MS, commandFromArgv, runCompletionCommand } from '../src/completion-check.ts';
 import { entryPointMatches } from './lib.mjs';
-export { entryPointMatches };
 
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const KILL_GRACE_MS = 1000;

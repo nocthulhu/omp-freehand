@@ -1,11 +1,12 @@
 import { unlinkSync } from "node:fs";
 
-import { RULE_PRESETS, effectiveUi, resolveReminderSettings, parseAgentScope, parseModelRules, VERSION } from "../settings.ts";
+import { RULE_PRESETS, effectiveUi, resolveReminderSettings, parseAgentScope, parseModelRules, VERSION, customPresetsFromPreferences, formatAgentScope } from "../settings.ts";
 import type { NativePreferences, PresetTarget, RulePreset } from "../settings.ts";
 import { resetFreehandReminderState } from "../reminders.ts";
 import { resourceLedger, treeResources, footer, reclaimableSummary } from "../resources.ts";
 import { compatibility, uiAvailable } from "../compat.ts";
-import { safeText, choose, chooseSettingsPage, choosePresetByGoal, formatNativeSettingsReview, confirmUI, controlCenter, notifyUI, refreshPulse, refreshStatus, resetUI } from "../ui.ts";
+import { choose, chooseSettingsPage, choosePresetByGoal, formatNativeSettingsReview, confirmUI, controlCenter, notifyUI, refreshPulse, refreshStatus, resetUI } from "../ui.ts";
+import { safeText } from "../format.ts";
 import type { NativeSettingChange, SettingsPage } from "../ui.ts";
 import type { WorkspaceTab } from "../settings-workspace.ts";
 import { explainConfiguration } from "../guidance.ts";
@@ -25,7 +26,7 @@ import type { createTranscriptCommands } from "./transcript-commands.ts";
 import type { createSettingsReload } from "./settings-reload.ts";
 
 type CommandDeps = BaseRuntime
-  & Pick<ReturnType<typeof createRouting>, "customPresets" | "agentScopeText" | "effectiveAgentScope" | "effectiveModelRules" | "agentScopeLabel" | "modelRulesLabel" | "pulseOptions" | "telemetryMode" | "reminderState" | "reminderSettingsFor" | "explainActive">
+  & Pick<ReturnType<typeof createRouting>, "agentScopeText" | "effectiveAgentScope" | "effectiveModelRules" | "modelRulesLabel" | "pulseOptions" | "telemetryMode" | "reminderState" | "reminderSettingsFor" | "explainActive">
   & Pick<ReturnType<typeof createMode>, "promptRouting" | "syncNative">
   & Pick<ReturnType<typeof createToolProfile>, "apply">
   & Pick<ReturnType<typeof createGrants>, "registeredNames" | "dynamicStatus" | "nativeContextStatus" | "revokeDynamic" | "toolStatus" | "memoryStatus" | "effortStatus">
@@ -50,21 +51,21 @@ export function createFreehandCommand(R: CommandDeps) {
     const value=rest.join(" ").trim();
     const prefs=await R.sessionPreferences(ctx,s);
     const live=kind==="agents"?R.liveAgentScope:R.liveModelRules;
-    const label=kind==="agents"?R.agentScopeLabel(R.effectiveAgentScope(prefs)):R.modelRulesLabel(R.effectiveModelRules(prefs));
+    const label=kind==="agents"?formatAgentScope(R.effectiveAgentScope(prefs)):R.modelRulesLabel(R.effectiveModelRules(prefs));
     const usage=kind==="agents"?"/freehand agents <main|all|names>[=preset],…":"/freehand models <pattern=preset>,… | none";
     if(!value)return notifyUI(ctx,`Freehand ${kind}: ${label}${live!==null?" (session command override)":""}. Use ${usage}; reset returns to saved settings.`,"info");
     if(value.toLowerCase()==="reset"){
       if(kind==="agents")R.liveAgentScope=null; else R.liveModelRules=null;
-      const saved=kind==="agents"?R.agentScopeLabel(R.effectiveAgentScope(prefs)):R.modelRulesLabel(R.effectiveModelRules(prefs));
+      const saved=kind==="agents"?formatAgentScope(R.effectiveAgentScope(prefs)):R.modelRulesLabel(R.effectiveModelRules(prefs));
       return notifyUI(ctx,`Freehand ${kind}: ${saved} (saved settings). Each session in this OMP process switches at its next prompt.`,"info");
     }
     if(kind==="agents"){
-      const parsed=parseAgentScope(value,R.customPresets(prefs));
+      const parsed=parseAgentScope(value,customPresetsFromPreferences(prefs));
       if("error" in parsed)return notifyUI(ctx,`Freehand agents unchanged: ${parsed.error}`,"warning");
-      R.liveAgentScope=R.agentScopeLabel(parsed);
+      R.liveAgentScope=formatAgentScope(parsed);
     } else {
       const text=value.toLowerCase()==="none"?"":value;
-      const parsed=parseModelRules(text,R.customPresets(prefs));
+      const parsed=parseModelRules(text,customPresetsFromPreferences(prefs));
       if("error" in parsed)return notifyUI(ctx,`Freehand models unchanged: ${parsed.error}`,"warning");
       R.liveModelRules=parsed.map(rule=>`${rule.pattern}=${rule.preset}`).join(",");
     }
@@ -77,7 +78,7 @@ export function createFreehandCommand(R: CommandDeps) {
   async function handlePresetCommand(cmd:string,ctx:HookCtx,s?:State):Promise<unknown> {
     const id=ctx?.sessionManager?.getSessionId?.();
     if(!id)return notifyUI(ctx,"Session identity unavailable; preset unchanged.","warning");
-    const custom=R.customPresets(await R.sessionPreferences(ctx,s));
+    const custom=customPresetsFromPreferences(await R.sessionPreferences(ctx,s));
     const options_=["auto",...RULE_PRESETS,...custom.keys()];
     let name:string|undefined;
     if(cmd==="preset"){
@@ -162,8 +163,8 @@ export function createFreehandCommand(R: CommandDeps) {
     if(cmd==="settings reload")return R.reloadPluginSettings(ctx,undefined);
     const prefs=await R.sessionPreferences(ctx);
     const target=stock.target;
-    if(cmd==="doctor"||cmd==="settings status")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:"stock",presetSource:target.source,presetRule:target.rule??null,reminderSettings:resolveReminderSettings({...prefs,preset:"stock"}),agents:R.agentScopeLabel(R.effectiveAgentScope(prefs)),models:R.modelRulesLabel(R.effectiveModelRules(prefs)),routingWarnings:await R.diagnoseRules(ctx,prefs),nativeSettings:stock.snapshot??null},null,2),"info");
-    return notifyUI(ctx,`Freehand: stock OMP for this ${ctx?.agent?.kind==="sub"?`${ctx.agent.name??"sub"} agent`:"session"} (model ${modelKey(ctx)??"unknown"}; agents=${R.agentScopeLabel(R.effectiveAgentScope(prefs))}; models=${R.modelRulesLabel(R.effectiveModelRules(prefs))}). Preset source: ${target.source}${target.rule?` (${target.rule})`:""}. Use /freehand guide to try a preset or /freehand explain to see why.`,"info");
+    if(cmd==="doctor"||cmd==="settings status")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:"stock",presetSource:target.source,presetRule:target.rule??null,reminderSettings:resolveReminderSettings({...prefs,preset:"stock"}),agents:formatAgentScope(R.effectiveAgentScope(prefs)),models:R.modelRulesLabel(R.effectiveModelRules(prefs)),routingWarnings:await R.diagnoseRules(ctx,prefs),nativeSettings:stock.snapshot??null},null,2),"info");
+    return notifyUI(ctx,`Freehand: stock OMP for this ${ctx?.agent?.kind==="sub"?`${ctx.agent.name??"sub"} agent`:"session"} (model ${modelKey(ctx)??"unknown"}; agents=${formatAgentScope(R.effectiveAgentScope(prefs))}; models=${R.modelRulesLabel(R.effectiveModelRules(prefs))}). Preset source: ${target.source}${target.rule?` (${target.rule})`:""}. Use /freehand guide to try a preset or /freehand explain to see why.`,"info");
   }
   const UNHANDLED = Symbol("freehand-command-unhandled");
   type CmdCtx = { s: State; ctx: HookCtx; cmd: string; rawArgs: string; activeTarget: PresetTarget; profileLocation: { path: string | null; source: string } };
@@ -176,9 +177,9 @@ export function createFreehandCommand(R: CommandDeps) {
         }
         return controlCenter(ctx,(next)=>handleCommand(next,ctx),s);
       }
-      if (cmd === "status") return notifyUI(ctx,`Freehand ${VERSION}: ${s.profile}; preset=${s.preset??"inherit"}; agents=${R.agentScopeLabel(R.effectiveAgentScope(s.nativeSettings?.preferences))}; models=${R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource??"global"}${s.presetRule?` (${s.presetRule})`:""}; prompt=${s.promptMode}; promptRouting=${R.promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${R.telemetryMode(s)}; effort=${R.effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
+      if (cmd === "status") return notifyUI(ctx,`Freehand ${VERSION}: ${s.profile}; preset=${s.preset??"inherit"}; agents=${formatAgentScope(R.effectiveAgentScope(s.nativeSettings?.preferences))}; models=${R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource??"global"}${s.presetRule?` (${s.presetRule})`:""}; prompt=${s.promptMode}; promptRouting=${R.promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders??"native"}; ttsr=${s.ttsr??"native"}; tracing=${s.intentTracing??"native"}; bashOutput=${s.bashOutput??"native"}; autoPrune=${s.autoPrune??"native"}; meterStyle=${s.meterStyle??"percent"}; editTiming=${s.editTiming??"immediate"}; compaction=${s.compactionMode??"native"}; memory=${s.memoryMode}; telemetry=${R.telemetryMode(s)}; effort=${R.effortStatus(s,ctx).ceiling??"off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused?"paused":"active"}; assistant=${assistantAllowed(s,ctx)?"on":"off"}; transcript=${s.transcript?"open":"none"}; file=${rt(s).pathKind??(s.contextAccess==="tool"?"off":"pending")}; tools=${pi.getActiveTools().join(", ")}`,"info");
       if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
-      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,reminderSettings:R.reminderSettingsFor(s),routingWarnings:await R.diagnoseRules(ctx,{...s.nativeSettings?.preferences,agents:R.agentScopeText(s.nativeSettings?.preferences),models:R.liveModelRules??s.nativeSettings?.preferences.models??""}),agents:R.agentScopeLabel(R.effectiveAgentScope(s.nativeSettings?.preferences)),models:R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:R.promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:R.registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
+      if(cmd==="doctor")return notifyUI(ctx,JSON.stringify({version:VERSION,preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,reminderSettings:R.reminderSettingsFor(s),routingWarnings:await R.diagnoseRules(ctx,{...s.nativeSettings?.preferences,agents:R.agentScopeText(s.nativeSettings?.preferences),models:R.liveModelRules??s.nativeSettings?.preferences.models??""}),agents:formatAgentScope(R.effectiveAgentScope(s.nativeSettings?.preferences)),models:R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences)),compatibility:compatibility(pi,ctx),nativeSettings:s.nativeSettings??null,nativeOverrides:s.nativeStatus??null,freehandMode:{ttsr:s.ttsr??"native",intentTracing:s.intentTracing??"native",bashOutput:s.bashOutput??"native",autoPrune:s.autoPrune??"native",meterStyle:s.meterStyle??"percent",editTiming:s.editTiming??"immediate",compaction:{mode:s.compactionMode??"native",reserve:s.compactionReserve??95,last:s.nativeStatus?.compaction??null}},promptRouting:R.promptRouting(s),promptTemplate:s.promptTemplate??null,promptTemplateReason:s.promptTemplateReason??null,profileLocation,requestedLoadMode:R.registeredLoadMode,presentation:"not-wire-verified",notes:["Plugin settings snapshot; restart or explicit reload after edits.","Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.","FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.","autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.","Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.","Legacy exact-model grants stay scoped; no permissions are changed.","Native Shake public editing API is not integrated.","Provider and child usage can be absent."]},null,2),"info");
       if(cmd==="perf") {
         const totalCalls=Object.values(s.perf?.actions??{}).reduce((a,b)=>a+b,0);
         return notifyUI(ctx,JSON.stringify({counters:s.perf??{},usageSummary:{totalCalls,missedOpportunities:s.perf?.missedOpportunities??0,cleanupOpportunityOpen:!!s.cleanupOpportunityOpen,reclaimableChars:reclaimableSummary(s).reclaimableChars,telemetryMode:R.telemetryMode(s)},cacheEnabled:s.uiPrefs?.promptCache!==false,cached:!!s.promptCache,scope:"Local projection work only; not model token/time savings. No polling or cached mutable journal."},null,2),"info");
@@ -188,7 +189,7 @@ export function createFreehandCommand(R: CommandDeps) {
   const handleConfigurationFamily = async (cc: CmdCtx) => {
     const { s, ctx, cmd, activeTarget, profileLocation } = cc;      if(isConfigurationCommand(cmd,ctx))return handleConfiguration(cmd,ctx,activeTarget,s.nativeSettings?.preferences??{},s);
       if(cmd==="settings"||cmd==="settings status"){
-        return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,agents:R.agentScopeLabel(R.effectiveAgentScope(s.nativeSettings?.preferences)),models:R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences)),prompt:s.promptMode,tools:s.profile,telemetry:R.telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"In the terminal, /freehand opens the settings workspace; /freehand menu opens the quick actions; /freehand explain shows the active settings; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control."},null,2),"info");
+        return notifyUI(ctx,JSON.stringify({settings:s.nativeSettings??null,live:{preset:s.preset??"inherit",presetSource:s.presetSource??"global",presetRule:s.presetRule??null,agents:formatAgentScope(R.effectiveAgentScope(s.nativeSettings?.preferences)),models:R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences)),prompt:s.promptMode,tools:s.profile,telemetry:R.telemetryMode(s),interval:s.uiPrefs?.telemetryInterval??8,pressureThreshold:s.uiPrefs?.pressureThreshold??60,editsPaused:!!s.editsPaused},path:profileLocation.path,note:"In the terminal, /freehand opens the settings workspace; /freehand menu opens the quick actions; /freehand explain shows the active settings; /freehand configure changes only this session. Use /freehand settings reload after changes made outside Freehand. Discovery changes require restart. Native settings cannot grant effort control."},null,2),"info");
       }
       if(cmd==="settings reload")return R.reloadPluginSettings(ctx,s);
       if(cmd==="preset"||cmd.startsWith("preset "))return handlePresetCommand(cmd,ctx,s);

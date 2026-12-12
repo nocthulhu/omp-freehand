@@ -7,8 +7,6 @@ import {reminderPolicyText} from "./guidance.ts";
 import type {ConfigEditorField,ConfigEditorPreset,ConfigEditorResult} from "./config-editor.ts";
 import { plural, safeText } from "./format.ts";
 import { modelKey } from "./common.ts";
-export { safeText };
-export { modelKey as modelIdentity };
 const UI_KEY="omp-freehand";
 export function notifyUI(ctx:any,message:string,level:"info"|"warning"|"error"="info"):void {
   if(typeof ctx?.ui?.notify!=="function")return;

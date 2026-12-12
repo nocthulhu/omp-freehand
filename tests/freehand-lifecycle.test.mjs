@@ -6,7 +6,8 @@ import { compatibility } from '../src/compat.ts';
 import { stageTranscriptTransaction } from '../src/transcript-journal.ts';
 import { BATCH_ENTRY } from '../src/common.ts';
 import { readEdits } from '../src/context.ts';
-import { statusLine, safeText, notifyUI } from '../src/ui.ts';
+import { statusLine, notifyUI } from '../src/ui.ts';
+import { safeText } from '../src/format.ts';
 import { text, usage, legacy, model, sample, z, host, j, transactionRollbacks } from './helpers/freehand-host.mjs';
 
 test('headless startup: native selection, no dialogs/widgets, no precompact hook',async t=> {

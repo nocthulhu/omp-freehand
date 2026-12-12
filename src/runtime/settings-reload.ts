@@ -1,5 +1,5 @@
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, readNativeSettings, writeNativeSetting, loadMode, parseModelRules, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, activeSessionPresetPins, removedCustomPresetNames, sharedRoleWarnings, staleLiveRuleReferences as findStaleLiveRuleReferences } from "../settings.ts";
+import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, readNativeSettings, writeNativeSetting, loadMode, parseModelRules, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, activeSessionPresetPins, customPresetsFromPreferences, removedCustomPresetNames, sharedRoleWarnings, staleLiveRuleReferences } from "../settings.ts";
 import type { NativePreferences, PresetTarget, RoutingInventory, SettingsSnapshot } from "../settings.ts";
 import { uiAvailable } from "../compat.ts";
 import { managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, notifyUI, finishWorkspaceDraft, workspacePresetAction, resetUI } from "../ui.ts";
@@ -22,7 +22,7 @@ type CommandHandlers = {
   handleCommand: (args: string, ctx: HookCtx) => Promise<unknown>;
 };
 type SettingsReloadDeps = BaseRuntime & CommandHandlers
-  & Pick<ReturnType<typeof createRouting>, "customPresets" | "targetPreset" | "telemetryMode" | "explainActive">
+  & Pick<ReturnType<typeof createRouting>, "targetPreset" | "telemetryMode" | "explainActive">
   & Pick<ReturnType<typeof createMode>, "promptRouting">
   & Pick<ReturnType<typeof createToolProfile>, "apply">
   & Pick<ReturnType<typeof createLifecycle>, "retarget">;
@@ -68,7 +68,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
   async function diagnoseRules(ctx:HookCtx,prefs:NativePreferences):Promise<string[]> {
     if(!prefs.agents&&!prefs.models)return [];
     try {
-      const rules=parseModelRules(prefs.models??"",R.customPresets(prefs));
+      const rules=parseModelRules(prefs.models??"",customPresetsFromPreferences(prefs));
       let inventory=null;
       try {inventory=await options.host?.routingInventory?.(ctx,"error" in rules?[]:rules)??null;} catch { inventory=null; }
       return routingWarnings(prefs,inventory);
@@ -77,15 +77,6 @@ export function createSettingsReload(R: SettingsReloadDeps) {
   // ---- Settings workspace integration -------------------------------------
   // Active session pins: session id -> preset name, from the process-wide
   // /freehand preset map. Used for commit-time pin rejection (not just UI).
-  function activePinMap():Map<string,string>{
-    return activeSessionPresetPins(sessionPresets);
-  }
-  // Preset names a live process override (agents/models raw text) still references.
-  // Deleting or renaming a library entry must not leave a stale process rule that
-  // resolves to a missing preset. Returns blocking preset names still in live text.
-  function staleLiveRuleReferences(names:Iterable<string>,savedPrefs?:NativePreferences):string[]{
-    return findStaleLiveRuleReferences(names,R.customPresets(savedPrefs),R.liveAgentScope,R.liveModelRules);
-  }
   const MANAGER_DOC_KEYS=["customPresets","targetConfigs"] as const;
   function ignoredManagerDocs(snapshot:SettingsSnapshot):string[]{
     return MANAGER_DOC_KEYS.filter(key=>snapshot.ignored.includes(key));
@@ -124,7 +115,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       //    then removes the old). The UI also blocks these, but pins and live overrides
       //    can change between review and commit, so re-check authoritatively here
       //    before any byte is written.
-      const pinMap=activePinMap();
+      const pinMap=activeSessionPresetPins(sessionPresets);
       const affectedNames=new Set<string>();
       if(opts.removedPreset)affectedNames.add(opts.removedPreset);
       if(result.removedPreset)affectedNames.add(result.removedPreset);
@@ -141,7 +132,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
         }
         // A live process override (agents/models) naming the removed/renamed-away
         // preset would dangle after the library change. Block and direct to reset.
-        const stale=staleLiveRuleReferences([name],latest.preferences);
+        const stale=staleLiveRuleReferences([name],customPresetsFromPreferences(latest.preferences),R.liveAgentScope,R.liveModelRules);
         if(stale.length){
           notifyUI(ctx,`Preset ${name} is still referenced by a live process override (${stale.join(", ")}). Run /freehand agents reset and /freehand models reset to return to saved settings, then apply this change again. No settings were written.`,"warning");
           return {committed:0,failure:"stale-live-reference"};
@@ -198,7 +189,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     const prefs=snapshot.preferences;
     const id=ctx?.sessionManager?.getSessionId?.();
     const sessionPin=id?sessionPresets.get(id):undefined;
-    const activeSessionPins=activePinMap();
+    const activeSessionPins=activeSessionPresetPins(sessionPresets);
     let inventory:RoutingInventory={};
     try{inventory=await options.host?.routingInventory?.(ctx,[])??{};}catch{inventory={};}
     const explainActive=s?R.explainActive(s):undefined;
@@ -291,7 +282,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     let inventory:RoutingInventory={};
     try{inventory=await options.host?.routingInventory?.(ctx,[])??{};}catch{/* the picker still lists saved targets when OMP listing fails */}
     result=await manageTargetConfigs(ctx,snapshot.preferences,inventory,page==="select-model"?"model":page==="select-role"?"role":undefined,active);
-  }else result=await managePresets(ctx,snapshot.preferences,activePinMap());
+  }else result=await managePresets(ctx,snapshot.preferences,activeSessionPresetPins(sessionPresets));
   if(!result)return;
   if(result.kind==="session")return R.handlePresetCommand(`preset ${result.name}`,ctx,s);
   if(!await confirmUI(ctx,result.title,`${result.review}\n\nSave to your OMP user preferences for omp-freehand? If this changes the active configuration, it is reloaded.`))return;
@@ -312,5 +303,5 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     if(snapshot)return snapshot.preferences;
     try {return (await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host)).preferences;} catch {return {};}
   }
-  return { commandDescription, reloadPluginSettings, diagnoseRules, activePinMap, staleLiveRuleReferences, MANAGER_DOC_KEYS, ignoredManagerDocs, detectRemovedPresets: removedCustomPresetNames, commitManagerResult, sharedRoleWarnings, buildWorkspaceOptions, finishWorkspaceResult, openWorkspace, savePluginSettings, managePresetsPage, sessionPreferences };
+  return { commandDescription, reloadPluginSettings, diagnoseRules, MANAGER_DOC_KEYS, ignoredManagerDocs, commitManagerResult, buildWorkspaceOptions, finishWorkspaceResult, openWorkspace, savePluginSettings, managePresetsPage, sessionPreferences };
 }

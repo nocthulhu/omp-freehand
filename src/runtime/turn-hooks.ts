@@ -6,7 +6,7 @@ import { notifyUI, refreshPulse, refreshStatus } from "../ui.ts";
 import { TOOL, modelKey, sampleTurn } from "../common.ts";
 import type { AssistantRow, State } from "../common.ts";
 import { isResult, textOf, readEdits, scanContextBranch, markerFor, assistantIdentity, assistantBlocks, assistantAllowed, assistantCandidates, replayBytes, eligible, discardTranscript } from "../context.ts";
-import { sha256Hex as digest } from "../fs-utils.ts";
+import { sha256Hex } from "../fs-utils.ts";
 import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision } from "../transcript.ts";
 import { stripProjectContext, prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt } from "../prompt.ts";
 import { cacheDecisionContext } from "./edits.ts";
@@ -324,7 +324,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
     if(s.transcript && !s.transcriptBusy) {
       const active=new Map(eligible(s).map(m=>[m.toolCallId,m]));
       const stale=[...s.transcript.rows].some(([id,row])=>{
-        const m=active.get(id); return !m||m.toolName!==row.tool||digest(textOf(m))!==row.rawHash;
+        const m=active.get(id); return !m||m.toolName!==row.tool||sha256Hex(textOf(m))!==row.rawHash;
       });
       if(stale) {try {discardTranscript(s);} catch { /* apply still validates every row */ }}
     }

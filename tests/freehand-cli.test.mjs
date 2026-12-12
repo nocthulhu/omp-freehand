@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runFreehand, runOmpWith, entryPointMatches } from '../scripts/freehand.mjs';
-import { entryPointMatches as checkEntryPointMatches } from '../scripts/check-omp-result.mjs';
+import { runFreehand, runOmpWith } from '../scripts/freehand.mjs';
+import { entryPointMatches } from '../scripts/lib.mjs';
 
 function host({ installed = true, enabled = true, preset, projectPreset, projectDisabled = false, brokenSettings = false } = {}) {
   let calls = 0;
@@ -117,7 +117,7 @@ test('entry-point matching resolves symlinks on both sides', async (t) => {
   assert.equal(entryPointMatches(fileURLToPath(new URL('.', import.meta.url)), self), false);
   assert.equal(entryPointMatches(fileURLToPath(self), self), true);
   const checkSelf = new URL('../scripts/check-omp-result.mjs', import.meta.url);
-  assert.equal(checkEntryPointMatches(fileURLToPath(checkSelf), checkSelf), true);
+  assert.equal(entryPointMatches(fileURLToPath(checkSelf), checkSelf), true);
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');

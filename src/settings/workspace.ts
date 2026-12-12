@@ -4,11 +4,13 @@ import type {ConfigTarget} from "../settings.ts";
 import {clipConfigText, configOverlayOptions, configSectionStrip, createConfigEditorComponent, createTerminalInputParser, followListCursor, padConfigText, settingsViewport, visibleTextWidth, wrapConfigLines, wrapConfigText} from "../config-editor.ts";
 import type {ConfigEditorComponent, ConfigEditorHost, ConfigEditorOptions, ConfigEditorTheme} from "./config-editor-types.ts";
 import type {ConfigEditorContext} from "./config-editor.ts";
-import {PRESET_SECTIONS, buildTargetReviewLines, configEditorField, modelIdentity} from "../ui.ts";
+import {PRESET_SECTIONS, buildTargetReviewLines, configEditorField} from "../ui.ts";
+import {modelKey} from "../common.ts";
+import {plural, singleLineText} from "../format.ts";
 import type {PresetDraft} from "../ui.ts";
 import type {WorkspaceAction, WorkspaceActionOptions, WorkspaceTab, SettingsWorkspaceComponent, SwScope, SwListKey, SwMode, SwRow, SwConfirm, SwWorkspaceUi, SwPreset} from "./workspace-types.ts";
 import {swTabs, swTabLabels, swPresetsTab, swConfigTab, swKindWords, swMinColumns, swMinRows, swWideColumns, swOnboardingHint, swBuiltinLockedNotice} from "./workspace-types.ts";
-import {swLine, swCycle, swPlural, swListContentWidth, swReadOnlyReason, swEffectiveSourceLine, swLiveBanner, swSelectedLine, swBuildModelRows, swBuildRoleRows, swBuildPresetRows, swBuildAdvancedRows} from "./workspace-rows.ts";
+import {swCycle, swListContentWidth, swReadOnlyReason, swEffectiveSourceLine, swLiveBanner, swSelectedLine, swBuildModelRows, swBuildRoleRows, swBuildPresetRows, swBuildAdvancedRows} from "./workspace-rows.ts";
 export function createSettingsWorkspaceComponent(
   options: WorkspaceActionOptions,
   currentModel: string | null,
@@ -99,7 +101,7 @@ export function createSettingsWorkspaceComponent(
     const before = getTargetConfig(prefs, target);
     const defaults = targetDefaultDraft(prefs) as PresetDraft;
     const editorOptions: ConfigEditorOptions = {
-      title: `${swKindWords[target.kind]} · ${swLine(target.id, 80)}`,
+      title: `${swKindWords[target.kind]} · ${singleLineText(target.id, 80)}`,
       effectiveSource,
       readOnlyReason,
       start: before,
@@ -166,7 +168,7 @@ export function createSettingsWorkspaceComponent(
         return;
       case "advanced-session-preset":
         openConfirm(
-          `Review session preset · ${swLine(kind.name, 64)}`,
+          `Review session preset · ${singleLineText(kind.name, 64)}`,
           [...row.detailLines, "Press Enter to apply to this session, or Esc to go back."],
           { kind: "session-preset", name: kind.name },
         );
@@ -229,14 +231,14 @@ export function createSettingsWorkspaceComponent(
     const refs = presetReferences(prefs, name, options.activeSessionPins);
     if (action === "rename") {
       if (refs.some((ref) => ref.includes("active session"))) {
-        notice = `Cannot rename ${swLine(name, 48)}: an active session pin uses it. Run /freehand preset auto in pinned sessions first.`;
+        notice = `Cannot rename ${singleLineText(name, 48)}: an active session pin uses it. Run /freehand preset auto in pinned sessions first.`;
         return;
       }
       finish({ kind: "preset-action", name, action: "rename" });
       return;
     }
     if (refs.length) {
-      notice = `Cannot delete ${swLine(name, 48)}: still used by ${refs.map((ref) => swLine(ref, 80)).join(", ")}.`;
+      notice = `Cannot delete ${singleLineText(name, 48)}: still used by ${refs.map((ref) => singleLineText(ref, 80)).join(", ")}.`;
       return;
     }
     finish({ kind: "preset-action", name, action: "delete" });
@@ -275,7 +277,7 @@ export function createSettingsWorkspaceComponent(
     const head = [
       selectedBanner(W),
       theme.bold(theme.fg("accent", fit(`Search ${listLabel()}`, W))),
-      fit(`Query: ${swLine(search.query, 64)}█  (${swPlural(matches.length, "match")})`, W),
+      fit(`Query: ${singleLineText(search.query, 64)}█  (${plural(matches.length, "match")})`, W),
       theme.fg("muted", "─".repeat(W)),
     ];
     const foot = [
@@ -579,7 +581,7 @@ export async function openSettingsWorkspace(
   if (typeof ctx?.ui?.custom !== "function") return undefined;
   return (ctx?.ui as unknown as SwWorkspaceUi).custom(
     (host: ConfigEditorHost, theme: ConfigEditorTheme, _keys: unknown, done: (action: WorkspaceAction) => void) =>
-      createSettingsWorkspaceComponent(options, modelIdentity(ctx), host, theme, done),
+      createSettingsWorkspaceComponent(options, modelKey(ctx), host, theme, done),
     configOverlayOptions,
   );
 }
