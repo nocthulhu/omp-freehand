@@ -1,13 +1,13 @@
 // Choosing the preset a session runs, and warning about routing that cannot take effect.
 import {LEGACY_PRESET_MIGRATIONS, SETTINGS_SCHEMA, hasOwn, isLegacyPreset, migratedPresetName} from "./schema.ts";
 import type {NativePreferences, NativeSettingKey, RulePreset, SettingsSnapshot} from "./schema.ts";
-import {isRulePreset, presetBundle} from "./presets.ts";
+import {isRulePreset, knownPreset, presetBundle} from "./presets.ts";
 import {agentInScope, formatAgentScope, parseAgentScope} from "./agent-scope.ts";
 import type {AgentScope} from "./agent-scope.ts";
 import {matchModelRule, modelPatternMatches, normalizeRole, parseModelRules} from "./model-rules.ts";
 import type {ModelRule} from "./model-rules.ts";
-import {PRESET_OVERRIDE_KEYS, customPresetsFromPreferences, parseCustomPresets} from "./custom-presets.ts";
-import type {CustomPresetDefinition} from "./custom-presets.ts";
+import {PRESET_OVERRIDE_KEYS, customPresetsFromPreferences, hasExplicitGlobalSettings, parseCustomPresets} from "./custom-presets.ts";
+import type {CustomPresetDefinition, CustomPresetMap} from "./custom-presets.ts";
 import {configForTarget, configuredTargetIds, validConfigTarget} from "./targets.ts";
 export type PresetTarget = {preset:string;source:"session"|"scope"|"model"|"agent"|"global"|"model-config"|"role-config";rule?:string};
 // The preset a session runs: stock outside the agent scope; otherwise the first
@@ -21,6 +21,69 @@ export function sessionPreset(scope:AgentScope,rules:readonly ModelRule[],agent:
   if(hasOwn(scope.presets,name))return {preset:scope.presets[name],source:"agent",rule:name};
   if(agent?.kind==="sub"&&hasOwn(scope.presets,"all"))return {preset:scope.presets.all,source:"agent",rule:"all"};
   return {preset:typeof global==="string"&&(isRulePreset(global)||isLegacyPreset(global))?global:"inherit",source:"global"};
+}
+// A session-pinned preset name, when it still names a known preset.
+export function forcedSessionPreset(forced:string|undefined,custom:CustomPresetMap):PresetTarget|undefined {
+  return forced&&knownPreset(forced,custom)?{preset:forced,source:"session"}:undefined;
+}
+// An unassigned session with no saved feature settings runs pure stock OMP
+// instead of inheriting the legacy profile.
+export function stockFallbackForUnassignedGlobal(target:PresetTarget,prefs:NativePreferences,nativeSettingsEnabled:boolean):PresetTarget {
+  if(nativeSettingsEnabled&&target.source==="global"&&target.preset==="inherit"&&!hasExplicitGlobalSettings(prefs))return {preset:"stock",source:"global"};
+  return target;
+}
+// The effective agent scope: a live process override wins, parsed saved
+// settings are the fallback, then the permissive main-only default.
+export function agentScopeWithLiveOverride(liveText:string|null|undefined,prefs:NativePreferences|undefined,custom:CustomPresetMap):AgentScope {
+  const live=liveText?liveText:typeof prefs?.agents==="string"?prefs.agents:"main";
+  const parsed=parseAgentScope(live,custom);
+  if(!("error" in parsed))return parsed;
+  const saved=parseAgentScope(prefs?.agents??"main",custom);
+  return "error" in saved?{main:true,all:false,names:[],presets:{}}:saved;
+}
+export function modelRulesWithLiveOverride(liveText:string|null|undefined,prefs:NativePreferences|undefined,custom:CustomPresetMap):ModelRule[] {
+  const parsed=parseModelRules(liveText??prefs?.models??"",custom);
+  if(!("error" in parsed))return parsed;
+  const saved=parseModelRules(prefs?.models??"",custom);
+  return "error" in saved?[]:saved;
+}
+// Preset names a live process override (agents/models raw text) still
+// references. Deleting or renaming a library entry must not leave a stale
+// process rule that resolves to a missing preset.
+export function staleLiveRuleReferences(names:Iterable<string>,custom:CustomPresetMap,liveAgentScope:string|null,liveModelRules:string|null):string[] {
+  const wanted=new Set(names);
+  if(!wanted.size)return [];
+  const stale=new Set<string>();
+  const scan=(text:string|null,kind:"agents"|"models")=>{
+    if(!text)return;
+    if(kind==="agents"){
+      const parsed=parseAgentScope(text,custom);
+      if("error" in parsed)return;
+      for(const preset of Object.values(parsed.presets))if(wanted.has(preset))stale.add(preset);
+    }else{
+      const parsed=parseModelRules(text,custom);
+      if("error" in parsed)return;
+      for(const rule of parsed)if(wanted.has(rule.preset))stale.add(rule.preset);
+    }
+  };
+  scan(liveAgentScope,"agents");
+  scan(liveModelRules,"models");
+  return [...stale];
+}
+// Session pins still in force: session id -> preset name, excluding auto.
+export function activeSessionPresetPins(sessionPresets:ReadonlyMap<string,string>):Map<string,string> {
+  const pins=new Map<string,string>();
+  for(const [id,name] of sessionPresets)if(name&&name!=="auto")pins.set(id,name);
+  return pins;
+}
+// Roles bound to one model: a session applies one role config, so name the overlap.
+export function sharedRoleWarnings(prefs:NativePreferences,inventory:RoutingInventory):string[] {
+  const byModel=new Map<string,string[]>();
+  for(const role of configuredTargetIds(prefs,"role")){
+    const model=inventory.roleModels?.[role];
+    if(model)byModel.set(model,[...(byModel.get(model)??[]),role]);
+  }
+  return [...byModel].filter(([,roles])=>roles.length>1).map(([model,roles])=>`Roles ${roles.join(", ")} all use ${model}. A session applies one role config: the role matching its agent first (main: default; sub-agent: its name), then the rest in configured order. A model config still wins over every role.`);
 }
 function presetDefinition(name:string,prefs:NativePreferences):CustomPresetDefinition|undefined {
   if(isRulePreset(name))return {base:name,overrides:{}};

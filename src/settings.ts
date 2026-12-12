@@ -6,11 +6,11 @@
 export {ACTIVE_PRESET_BASES, PLUGIN_NAME, PRESET_SPECTRUM, RULE_PRESETS, SETTINGS_SCHEMA, VERSION, isLegacyPreset} from "./settings/schema.ts";
 export {PRESETS} from "./settings/presets.ts";
 export {DEFAULT_UI, SETTING_PARAMETERS, effectiveSettingValue, effectiveUi, inactiveSettings, loadMode, mergePreferences, presetBaseValue, resolveModeSettings, resolveReminderSettings} from "./settings/resolve.ts";
-export {PRESET_OVERRIDE_KEYS, agentsWithMainPreset, customPresetNameError, formatCustomPresets, hasExplicitGlobalSettings, parseCustomPresets, presetReferences, renamedPresetReferences, targetDefaultDraft} from "./settings/custom-presets.ts";
+export {PRESET_OVERRIDE_KEYS, agentsWithMainPreset, customPresetNameError, customPresetsFromPreferences, formatCustomPresets, hasExplicitGlobalSettings, parseCustomPresets, presetReferences, removedCustomPresetNames, renamedPresetReferences, targetDefaultDraft} from "./settings/custom-presets.ts";
 export {agentInScope, formatAgentScope, parseAgentScope} from "./settings/agent-scope.ts";
 export {matchModelRule, parseModelRules} from "./settings/model-rules.ts";
 export {configForTarget, configuredTargetIds, describeTargetPreset, exactConfigTarget, getTargetConfig, targetShadowingNotes, validConfigTarget, withTargetConfig} from "./settings/targets.ts";
-export {classifyModelInventory, resolvedPresetPreferences, routingWarnings, sessionPreset, settingsConflictKeys} from "./settings/routing.ts";
+export {activeSessionPresetPins, agentScopeWithLiveOverride, classifyModelInventory, forcedSessionPreset, modelRulesWithLiveOverride, resolvedPresetPreferences, routingWarnings, sessionPreset, settingsConflictKeys, sharedRoleWarnings, staleLiveRuleReferences, stockFallbackForUnassignedGlobal} from "./settings/routing.ts";
 export {nativeOmpCommand, nativeTextError, readNativeSettings, validateNativePreferences, writeNativeSetting} from "./settings/native-io.ts";
 export type {NativePreferences, NativeSettingKey, NativeSettingValue, NativeSettingWriter, RulePreset, SettingsSnapshot} from "./settings/schema.ts";
 export type {AutoPruneMode, BashOutputMode, CompactionMode, ContextAccess, CueMode, EditTiming, IntentTracingMode, MeterStyle, RemindersMode, ResolvedModeSettings, ResolvedReminderSettings, TranscriptScope, TtsrMode, UiPreferences} from "./settings/resolve.ts";

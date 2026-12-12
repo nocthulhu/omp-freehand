@@ -113,6 +113,15 @@ export function presetReferences(prefs:NativePreferences,name:string,activeSessi
   }
   return out;
 }
+/** Names present in the before text but absent after, by parsed diff. */
+export function removedCustomPresetNames(beforeText:string|undefined,afterText:string|undefined):string[] {
+  const before=parseCustomPresets(beforeText??"");
+  const after=parseCustomPresets(afterText??"");
+  if("error" in before||"error" in after)return [];
+  const removed:string[]=[];
+  for(const name of before.keys())if(!after.has(name))removed.push(name);
+  return removed;
+}
 /** Settings that must change so every reference to `from` names `to` instead. */
 export function renamedPresetReferences(prefs:NativePreferences,from:string,to:string):Partial<Record<"preset"|"agents"|"models",string>> {
   const out:Partial<Record<"preset"|"agents"|"models",string>>={};

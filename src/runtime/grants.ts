@@ -1,4 +1,4 @@
-import { TOOL, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, EFFORTS, modelKey, effortChoices } from "../common.ts";
+import { TOOL, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, modelKey, effortChoices, allowedEfforts } from "../common.ts";
 import type { State } from "../common.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
 import { OMP_NOTES_TOOLS } from "./edits.ts";
@@ -109,7 +109,7 @@ export function createGrants(R: BaseRuntime) {
     const current=pi.getThinkingLevel()??null;
     const advertised=effortChoices(ctx);
     const ceiling=s.effortGrant?.ceiling??null;
-    const allowed=ceiling===null?[]:advertised.filter(e=>EFFORTS.indexOf(e)<=EFFORTS.indexOf(ceiling));
+    const allowed=s.effortGrant?allowedEfforts(ctx,s.effortGrant.ceiling):[];
     return {model,current,enabled:!!s.effortGrant&&s.profile!=="off",ceiling,advertised,allowed,
       scope:"Effective session effort reported by OMP, not a provider wire measurement. Manual changes remain available. No automatic effort changes or global default writes."};
   }

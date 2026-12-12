@@ -6,8 +6,8 @@ import type { PresetTarget, SettingsSnapshot } from "../settings.ts";
 import { resetFreehandReminderState } from "../reminders.ts";
 import { reclaimableSummary } from "../resources.ts";
 import { resolveProfilePath } from "../compat.ts";
-import { clearUI, notifyUI } from "../ui.ts";
-import { TOOL, isRestricted, EFFORTS, isEffort, modelKey, effortChoices, readProfile } from "../common.ts";
+import { clearUI, notifyUI, refreshStatus, resetUI } from "../ui.ts";
+import { TOOL, isRestricted, modelKey, effortCeilingEligible, readProfile } from "../common.ts";
 import type { SavedProfile, State } from "../common.ts";
 import { discardTranscript } from "../context.ts";
 import type { SessionStopEvent } from "../completion-check.ts";
@@ -20,7 +20,7 @@ import type { createContextTool } from "./tool.ts";
 import type { createTransactions } from "./transactions.ts";
 
 type LifecycleDeps = BaseRuntime
-  & Pick<ReturnType<typeof createRouting>, "targetPreset" | "setActivePreset" | "presetPreferences" | "refreshStatus" | "resetUI" | "reminderState">
+  & Pick<ReturnType<typeof createRouting>, "targetPreset" | "setActivePreset" | "presetPreferences" | "reminderState">
   & Pick<ReturnType<typeof createMode>, "applyMode" | "syncNative" | "clearNative">
   & Pick<ReturnType<typeof createUsageEdits>, "readOmpNotes">
   & Pick<ReturnType<typeof createToolProfile>, "apply">
@@ -83,7 +83,7 @@ export function createLifecycle(R: LifecycleDeps) {
     if(s.meter&&typeof pref.telemetryInterval!=="number")s.uiPrefs={...s.uiPrefs,telemetryInterval:1};
     s.effortGrant=undefined;s.customTools=selected?.customTools;
     const g=selected?.effortGrant;
-    if(selected?.profile!=="off" && g && g.modelKey===modelKey(ctx) && isEffort(pi.getThinkingLevel()) && effortChoices(ctx).some(e=>EFFORTS.indexOf(e)<=EFFORTS.indexOf(g.ceiling))) s.effortGrant=g;
+    if(selected?.profile!=="off" && g && g.modelKey===modelKey(ctx) && effortCeilingEligible(ctx,g.ceiling,pi.getThinkingLevel())) s.effortGrant=g;
     s.ompNotes=(await R.readOmpNotes(ctx))??undefined;
     try {await R.apply(s,targetProfile);}
     catch(e) {
@@ -137,7 +137,7 @@ export function createLifecycle(R: LifecycleDeps) {
     if(isMainAgent(ctx)&&s.nativeSettings.ignored.length)notifyUI(ctx,`Freehand: invalid native preferences ignored (${s.nativeSettings.ignored.join(", ")}); /freehand doctor`,"warning");
     if(isMainAgent(ctx)&&options.nativeSettings&&s.nativeSettings.status!=="native")notifyUI(ctx,"Freehand: native plugin settings unavailable; using scoped legacy preferences. /freehand doctor", "warning");
     if(!await activateSession(ctx,id,s))return;
-    R.refreshStatus(ctx,s);
+    refreshStatus(ctx,s,modelKey(ctx),isMainAgent(ctx));
     if(isMainAgent(ctx)&&!s.uiPrefs?.quietStartup)notifyUI(ctx,`Freehand ${VERSION}: ${s.profile}; effort=${s.effortGrant?.ceiling??"off"}. /freehand`,"info");
   });
   function removeTemporaryTranscript(s:State) {
@@ -174,7 +174,7 @@ export function createLifecycle(R: LifecycleDeps) {
       await R.apply(s,"off");
       await R.clearNative(s,ctx);
       removeTemporaryTranscript(s);
-      R.resetUI(ctx,s);
+      resetUI(ctx,s,isMainAgent(ctx));
       states.delete(id);sessionAgents.delete(id);runtimes.delete(s);
       await isolateSession(ctx,id,s.nativeSettings,target);
       if(!quiet)notifyUI(ctx,`Freehand: stock OMP (${target.source}) for ${modelKey(ctx)??"this model"}.`,"info");
@@ -209,7 +209,7 @@ export function createLifecycle(R: LifecycleDeps) {
     const perf=s.perf??={promptHits:0,promptMisses:0,promptBypasses:0,contextScans:0,contextMessages:0,branchEntries:0};
     perf.missedOpportunities=(perf.missedOpportunities??0)+1;
   }
-  function clearTransient(ctx: HookCtx) { const s=get(ctx); if(s) { const prev=runtimes.get(s);runtimes.set(s,{path:prev?.path,pathKind:prev?.pathKind,localUrl:prev?.localUrl});s.interventionCounts=undefined;try{discardTranscript(s);}catch{/* temporary file may need manual cleanup */} s.active=[];s.assistantRows=undefined;s.assistantGrant=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantRecovery=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined; s.samples=[]; s.observedTurns=0; s.telemetryPrepared=0; s.lastFooter=undefined; s.coldCachePending=undefined; s.cleanupOpportunityOpen=false; s.lastAlertKey=undefined; s.catalog=[]; s.promptReport=undefined; s.promptCache=undefined; s.effortGrant=undefined; R.resetUI(ctx,s); R.refreshStatus(ctx,s);}else if(isMainAgent(ctx))clearUI(ctx); }
+  function clearTransient(ctx: HookCtx) { const s=get(ctx); if(s) { const prev=runtimes.get(s);runtimes.set(s,{path:prev?.path,pathKind:prev?.pathKind,localUrl:prev?.localUrl});s.interventionCounts=undefined;try{discardTranscript(s);}catch{/* temporary file may need manual cleanup */} s.active=[];s.assistantRows=undefined;s.assistantGrant=undefined;s.assistantDiagnostics=undefined;s.assistantReplay=undefined;s.assistantRecovery=undefined;s.assistantApplied=0;s.layout=undefined;s.ambiguousIds=undefined;s.editedIds=undefined; s.samples=[]; s.observedTurns=0; s.telemetryPrepared=0; s.lastFooter=undefined; s.coldCachePending=undefined; s.cleanupOpportunityOpen=false; s.lastAlertKey=undefined; s.catalog=[]; s.promptReport=undefined; s.promptCache=undefined; s.effortGrant=undefined; resetUI(ctx,s,isMainAgent(ctx)); refreshStatus(ctx,s,modelKey(ctx),isMainAgent(ctx));}else if(isMainAgent(ctx))clearUI(ctx); }
   for(const name of ["ttsr_triggered","todo_reminder","auto_compaction_start","auto_retry_start"] as const) {
     pi.on(name, (_event:{reason?:unknown},ctx) => {
       const s=get(ctx);if(!s||s.profile==="off")return;
@@ -242,7 +242,7 @@ export function createLifecycle(R: LifecycleDeps) {
     try {discardTranscript(s);} catch {notifyUI(ctx,"Freehand: temporary transcript cleanup failed; discard it before exporting again.","warning");}
     // Preserve model-specific effort, profile, catalog, usage, and branch journal.
   });
-  pi.on("agent_view_changed", (event:{agentId?:unknown}, ctx) => { const s = get(ctx); if (!s) return; if (event?.agentId) { R.resetUI(ctx, s); return; } R.refreshStatus(ctx, s); });
+  pi.on("agent_view_changed", (event:{agentId?:unknown}, ctx) => { const s = get(ctx); if (!s) return; if (event?.agentId) { resetUI(ctx, s, isMainAgent(ctx)); return; } refreshStatus(ctx, s, modelKey(ctx), isMainAgent(ctx)); });
   pi.on("session_shutdown", async (_event:unknown,ctx) => {
     const id=ctx.sessionManager.getSessionId();
     const s=get(ctx);
@@ -259,7 +259,7 @@ export function createLifecycle(R: LifecycleDeps) {
     try {discardTranscript(s);} catch { /* unexpected filesystem failure may leave a temporary file */ }
     // Native artifacts persist across resume.
     removeTemporaryTranscript(s);
-    R.resetUI(ctx,s);
+    resetUI(ctx,s,isMainAgent(ctx));
     if(id){states.delete(id);sessionAgents.delete(id);isolatedSessions.delete(id);sessionPresets.delete(id);rebuildNext.delete(id);}
   });
   // The user enables this per session; the check is the only model-facing

@@ -5,11 +5,11 @@ import type { NativePreferences, PresetTarget, RulePreset } from "../settings.ts
 import { resetFreehandReminderState } from "../reminders.ts";
 import { resourceLedger, treeResources, footer, reclaimableSummary } from "../resources.ts";
 import { compatibility, uiAvailable } from "../compat.ts";
-import { safeText, choose, chooseSettingsPage, choosePresetByGoal, formatNativeSettingsReview, confirmUI, controlCenter, notifyUI } from "../ui.ts";
+import { safeText, choose, chooseSettingsPage, choosePresetByGoal, formatNativeSettingsReview, confirmUI, controlCenter, notifyUI, refreshPulse, refreshStatus, resetUI } from "../ui.ts";
 import type { NativeSettingChange, SettingsPage } from "../ui.ts";
 import type { WorkspaceTab } from "../settings-workspace.ts";
 import { explainConfiguration } from "../guidance.ts";
-import { TOOL, BATCH_ENTRY, EFFORTS, isEffort, isRestricted, modelKey, effortChoices, readProfile, saveProfile, validateCustomTools } from "../common.ts";
+import { TOOL, BATCH_ENTRY, isEffort, isRestricted, modelKey, effortChoices, effortCeilingEligible, readProfile, saveProfile, validateCustomTools } from "../common.ts";
 import type { Edit, Profile, PromptMode, State, Result } from "../common.ts";
 import { ASSISTANT_ID, assistantAllowed, assistantIdentity, discardTranscript, historySearch, contextGroups, isResult, readEdits, textOf } from "../context.ts";
 import { readInterventionSettings } from "../interventions.ts";
@@ -25,7 +25,7 @@ import type { createTranscriptCommands } from "./transcript-commands.ts";
 import type { createSettingsReload } from "./settings-reload.ts";
 
 type CommandDeps = BaseRuntime
-  & Pick<ReturnType<typeof createRouting>, "customPresets" | "agentScopeText" | "effectiveAgentScope" | "effectiveModelRules" | "agentScopeLabel" | "modelRulesLabel" | "refreshStatus" | "refreshPulse" | "resetUI" | "telemetryMode" | "reminderState" | "reminderSettingsFor" | "explainActive">
+  & Pick<ReturnType<typeof createRouting>, "customPresets" | "agentScopeText" | "effectiveAgentScope" | "effectiveModelRules" | "agentScopeLabel" | "modelRulesLabel" | "pulseOptions" | "telemetryMode" | "reminderState" | "reminderSettingsFor" | "explainActive">
   & Pick<ReturnType<typeof createMode>, "promptRouting" | "syncNative">
   & Pick<ReturnType<typeof createToolProfile>, "apply">
   & Pick<ReturnType<typeof createGrants>, "registeredNames" | "dynamicStatus" | "nativeContextStatus" | "revokeDynamic" | "toolStatus" | "memoryStatus" | "effortStatus">
@@ -40,6 +40,7 @@ export function createFreehandCommand(R: CommandDeps) {
   const get = R.get;
   const sessionPresets = R.sessionPresets;
   const rt = R.rt;
+  const isMainAgent = R.isMainAgent;
   const rebuildNext = R.rebuildNext;
   // /freehand agents and /freehand models: process-wide overrides that every
   // session re-resolves at its next prompt.
@@ -398,8 +399,8 @@ export function createFreehandCommand(R: CommandDeps) {
           return notifyUI(ctx,"Freehand effort control off. Current session level unchanged; use OMP's native effort selector to change it.","info");
         }
         if(s.profile==="off" || !isEffort(value)) return notifyUI(ctx,"Enable Freehand first; choose a concrete ceiling: minimal, low, medium, high, xhigh, max.","warning");
-        const key=modelKey(ctx), supported=effortChoices(ctx), current=pi.getThinkingLevel();
-        if(!key || !isEffort(current) || !supported.some(e=>EFFORTS.indexOf(e)<=EFFORTS.indexOf(value))) return notifyUI(ctx,"No eligible concrete model effort metadata for that ceiling. Leave OMP in control.","warning");
+        const key=modelKey(ctx), current=pi.getThinkingLevel();
+        if(!key || !effortCeilingEligible(ctx,value,current)) return notifyUI(ctx,"No eligible concrete model effort metadata for that ceiling. Leave OMP in control.","warning");
         s.effortGrant={modelKey:key,ceiling:value};
         return notifyUI(ctx,`Freehand effort enabled for ${key}; ceiling=${value}; current unchanged (${current}). This grants session-level changes, not a spending limit. /freehand effort off revokes access.`,"info");
       }
@@ -410,7 +411,7 @@ export function createFreehandCommand(R: CommandDeps) {
     void rawArgs; void activeTarget; void profileLocation;
         s.meter=true;s.autoTelemetry=false;
         s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:false,adaptiveTelemetry:false,...(typeof s.nativeSettings?.preferences?.telemetryInterval!=="number"?{telemetryInterval:1}:{})};
-        rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;s.lastFooter=undefined;s.lastAlertKey=undefined;R.resetUI(ctx,s);
+        rt(s).meterCache=undefined;rt(s).lastMeterTurnIndex=undefined;s.lastFooter=undefined;s.lastAlertKey=undefined;resetUI(ctx,s,isMainAgent(ctx));
         await R.syncNative(s,ctx);
         return notifyUI(ctx,`Freehand telemetry: meter (one neutral line every ${s.uiPrefs.telemetryInterval} turn(s), delivered as passive context after the turn's tool results; no advice).`,"info");
       }
@@ -421,7 +422,7 @@ export function createFreehandCommand(R: CommandDeps) {
         s.uiPrefs={...s.uiPrefs??effectiveUi({}),uiTelemetry:cmd==="telemetry ui",adaptiveTelemetry:adaptive};
         s.lastFooter=undefined;
         s.lastAlertKey=undefined;
-        R.resetUI(ctx,s);
+        resetUI(ctx,s,isMainAgent(ctx));
         await R.syncNative(s,ctx);
         return notifyUI(ctx,`Freehand telemetry: ${adaptive?"adaptive (model-visible only on flagged pressure or cold cache)":s.uiPrefs.uiTelemetry?"UI-only (no model tokens)":s.autoTelemetry?"auto (passive tool-result context)":"manual (meter)"}.`,"info");
       }
@@ -558,7 +559,7 @@ export function createFreehandCommand(R: CommandDeps) {
   }
   pi.registerCommand("freehand",{description:R.commandDescription,async handler(args,ctx){
     try{await handleCommand(args,ctx);}catch(e){notifyUI(ctx,`Freehand command failed: ${String(e)}`,"warning");}
-    finally{const active=get(ctx);if(active){R.refreshStatus(ctx,active);await R.refreshPulse(ctx,active);}}
+    finally{const active=get(ctx);if(active){refreshStatus(ctx,active,modelKey(ctx),isMainAgent(ctx));await refreshPulse(ctx,active,isMainAgent(ctx),()=>footer(ctx,active,R.pulseOptions(ctx,active)));}}
   }});
   return { handleRulesCommand, handlePresetCommand, canChoose, canEditSettings, isConfigurationCommand, workspaceTabForPage, configurationPage, handleConfiguration, handleStockCommand, handleCommand };
 }

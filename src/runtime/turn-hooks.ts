@@ -2,7 +2,7 @@ import { resetFreehandReminderState, observeFreehandAssistantMessage } from "../
 import { footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, cleanupEconomicsOf, rememberContextSource } from "../resources.ts";
 import type { PulseObservation } from "../resources.ts";
 import { prepareCached } from "../perf.ts";
-import { notifyUI } from "../ui.ts";
+import { notifyUI, refreshPulse, refreshStatus } from "../ui.ts";
 import { TOOL, modelKey, sampleTurn } from "../common.ts";
 import type { AssistantRow, State } from "../common.ts";
 import { isResult, textOf, readEdits, scanContextBranch, markerFor, assistantIdentity, assistantBlocks, assistantAllowed, assistantCandidates, replayBytes, eligible, discardTranscript } from "../context.ts";
@@ -19,7 +19,7 @@ import type { createLifecycle } from "./lifecycle.ts";
 import type { createTransactions } from "./transactions.ts";
 
 type TurnHooksDeps = BaseRuntime
-  & Pick<ReturnType<typeof createRouting>, "refreshStatus" | "refreshPulse" | "telemetryMode" | "meterDue" | "hasToolCalls" | "reminderState" | "reminderSettingsFor" | "cacheColdNow" | "pulseOptions" | "adaptiveAlertKeyOf" | "reminderPlan" | "claimReminders">
+  & Pick<ReturnType<typeof createRouting>, "telemetryMode" | "meterDue" | "hasToolCalls" | "reminderState" | "reminderSettingsFor" | "cacheColdNow" | "pulseOptions" | "adaptiveAlertKeyOf" | "reminderPlan" | "claimReminders">
   & Pick<ReturnType<typeof createMode>, "syncNative">
   & Pick<ReturnType<typeof createUsageEdits>, "contextReading" | "rejectionReason" | "refreshOmpNotes" | "timedToolEdits">
   & Pick<ReturnType<typeof createGrants>, "revokeDynamic" | "ompSessionTools" | "effortStatus">
@@ -183,8 +183,8 @@ export function createTurnHooks(R: TurnHooksDeps) {
     if (pressure !== null) s.perf.peakContextPercent = Math.max(s.perf.peakContextPercent ?? 0, Number(pressure.toFixed(1)));
     const economics = cleanupEconomicsOf(ctx, s, rec, { cold: R.cacheColdNow(ctx, s), pressure });
     R.observeCleanupOpportunity(s, shouldAlertPulse(s, pressure, rec, !!s.coldCachePending, economics, contextWindow).triggered);
-    R.refreshStatus(ctx,s);
-    await R.refreshPulse(ctx,s);
+    refreshStatus(ctx,s,modelKey(ctx),isMainAgent(ctx));
+    await refreshPulse(ctx,s,isMainAgent(ctx),()=>footer(ctx,s,R.pulseOptions(ctx,s)));
   });
   // The tool-result hook runs before the next provider request. It returns passive
   // context, not a queued message. Report the previous completed turn explicitly.
@@ -422,7 +422,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
       await R.syncNative(s,ctx);
     }
     if (currentModel) s.lastModel = currentModel;
-    if (s.profile === "off") {R.refreshStatus(ctx,s);await R.refreshPulse(ctx,s);return;}
+    if (s.profile === "off") {refreshStatus(ctx,s,modelKey(ctx),isMainAgent(ctx));await refreshPulse(ctx,s,isMainAgent(ctx),()=>footer(ctx,s,R.pulseOptions(ctx,s)));return;}
     const effort=R.effortStatus(s,ctx);
     const policy = `Context hygiene is the model's job: when a [Freehand context] reminder or an alerted [FH pulse] appears, clean stale tool output in one batch at a natural break, because stale tokens are re-read and billed on every request. Never drop constraints or evidence still needed. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context(action="inspect"). Use freehand_context(action="drop", ids=["<exact id>"]) only for strict stale IDs, freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") to keep useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
     const fr=rt(s);
@@ -474,7 +474,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
       if(groups.length)guidance.push(`Native OMP session tools: ${groups.join("; ")}. Use these tools for live session operations rather than starting a separate shell process.`);
       const d=buildDescriptivePrompt(base,{transcriptPath:s.contextAccess==="tool"?null:(fr.localUrl??fr.path??null),contextAccess:s.contextAccess??"tool",meter:!!s.meter,projectContext:s.promptProjectContext!==false,skills:s.skillMode,skillBlocks:skillRegistryRows(ctx.skills),transcriptScope:s.transcriptScope});
       s.catalog=[];s.promptReport=undefined;fr.descriptive=d.report;
-      R.refreshStatus(ctx,s);
+      refreshStatus(ctx,s,modelKey(ctx),isMainAgent(ctx));
       return {systemPrompt:[...d.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
     }
     fr.descriptive=undefined;
@@ -488,7 +488,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
       return {prepared,tactics,report:{mode:s.skillMode,status:prepared.status,skills:prepared.rows.length,originalChars,preparedChars,savedChars:originalChars-preparedChars,diagnostics:prepared.diagnostics,tactics:tactics.report}};
     });
     s.catalog=prepared.rows;s.promptReport=report;
-    R.refreshStatus(ctx,s);
+    refreshStatus(ctx,s,modelKey(ctx),isMainAgent(ctx));
     return {systemPrompt:[...tactics.blocks,...guidance],...(meterMessage?{message:meterMessage}:{})};
   });
   return { ensureTranscriptPath, adoptPending, writeTranscript, toolResultBatchKey, skillRegistryRows };

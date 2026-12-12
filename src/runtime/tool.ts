@@ -1,5 +1,5 @@
 import { usageFrom, resourceLedger, treeResources, footer } from "../resources.ts";
-import { TOOL, ENTRY, BATCH_ENTRY, isEffort, liveReport, breakdown } from "../common.ts";
+import { TOOL, ENTRY, BATCH_ENTRY, isEffort, liveReport, breakdown, allowedEfforts } from "../common.ts";
 import type { Edit, Result, State } from "../common.ts";
 import { isResult, textOf, searchRecordedText, textOnly, readEdits, markerFor, ASSISTANT_ID, recordedAssistants, assistantAllowed, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "../context.ts";
 import { textTokens } from "../context-economics.ts";
@@ -57,7 +57,7 @@ export function createContextTool(R: ToolDeps) {
             const requested=(params.level??"").trim().toLowerCase();
             if(!requested) return R.reply(JSON.stringify(before,null,2));
             if(!before.enabled) return R.reply("Effort control is off. Only the user can enable it with /freehand effort <ceiling>.");
-            if(!isEffort(requested)||!before.allowed.includes(requested)) return R.reply(JSON.stringify({changed:false,reason:"Level is not supported or exceeds the user ceiling",...before},null,2));
+            if(!isEffort(requested)||!allowedEfforts(ctx,before.ceiling).includes(requested)) return R.reply(JSON.stringify({changed:false,reason:"Level is not supported or exceeds the user ceiling",...before},null,2));
             if(!isEffort(before.current)) return R.reply(JSON.stringify({changed:false,reason:"Current concrete effort unavailable; leave OMP in control",...before},null,2));
             if(requested===before.current) return R.reply(JSON.stringify({changed:false,reason:"Already at requested level",...before},null,2));
             // The host applies effort via session.setThinkingLevel(level), with persist=false by default.

@@ -53,6 +53,17 @@ export function effortChoices(ctx:any):Effort[] {
   const advertised=ctx.model?.thinking?.efforts;
   return Array.isArray(advertised) ? EFFORTS.filter(e=>advertised.includes(e)) : [];
 }
+export function allowedEfforts(ctx:any,ceiling:Effort|null|undefined):Effort[] {
+  if(!ceiling)return [];
+  const at=EFFORTS.indexOf(ceiling);
+  return effortChoices(ctx).filter(e=>EFFORTS.indexOf(e)<=at);
+}
+// One eligibility rule for granting or restoring an effort ceiling: a known
+// model, a concrete current level, and at least one advertised effort at or
+// under the ceiling.
+export function effortCeilingEligible(ctx:any,ceiling:Effort,current:unknown):boolean {
+  return modelKey(ctx)!==null&&isEffort(current)&&allowedEfforts(ctx,ceiling).length>0;
+}
 export type ContextLayout = {messageCount:number; positions:Map<string,number[]>};
 export type AssistantRow = {id:string; fingerprint:string; activeFingerprint?:string; text:string; index:number; blockIndex:number};
 export type DynamicGrant = {model:string; names:string[]; added:Set<string>; revoked?:boolean};

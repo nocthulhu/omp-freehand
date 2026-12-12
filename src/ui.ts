@@ -34,6 +34,11 @@ export async function updateUiPulse(ctx:any,s:any,makePulse:()=>Promise<string>)
   if(s.lastUiPulse!==undefined&&count-s.lastUiPulse<(s.uiPrefs.telemetryInterval??8))return;
   try{const text=await makePulse();ctx.ui.setWidget(UI_KEY,[safeText(text,320)]);s.lastUiPulse=count;}catch{/* UI-only */}
 }
+// Main-agent-only refresh entry points: subagents never touch the status
+// bar or pulse widget; resetUI only drops their cached UI state.
+export function refreshStatus(ctx:any,s:any,model:string|null,isMain:boolean):void{if(isMain)updateStatus(ctx,s,model);}
+export async function refreshPulse(ctx:any,s:any,isMain:boolean,makePulse:()=>Promise<string>):Promise<void>{if(isMain)await updateUiPulse(ctx,s,makePulse);}
+export function resetUI(ctx:any,s:any,isMain:boolean):void{if(isMain)clearUI(ctx,s);else if(s){s.uiStatusKnown=false;s.lastUiPulse=undefined;}}
 export async function choose(ctx:any,title:string,options:string[]):Promise<string|undefined>{
   if(!uiAvailable(ctx)||typeof ctx.ui.select!=="function")return undefined;
   const value=await ctx.ui.select(title,options);return typeof value==="string"&&options.includes(value)?value:undefined;

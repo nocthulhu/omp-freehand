@@ -1,11 +1,10 @@
-import { RULE_PRESETS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, isLegacyPreset } from "../settings.ts";
+import { describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, resolveReminderSettings, formatAgentScope, sessionPreset, resolvedPresetPreferences, agentScopeWithLiveOverride, modelRulesWithLiveOverride, forcedSessionPreset, stockFallbackForUnassignedGlobal, customPresetsFromPreferences } from "../settings.ts";
 import type { ResolvedReminderSettings, AgentScope, NativePreferences, ModelRule, PresetTarget } from "../settings.ts";
 import { createFreehandReminderState, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "../reminders.ts";
 import type { FreehandReminderState, FreehandContextReminderDetails } from "../reminders.ts";
-import { footer, observePulse, reclaimableSummary, cleanupEconomicsOf } from "../resources.ts";
+import { observePulse, reclaimableSummary, cleanupEconomicsOf } from "../resources.ts";
 import type { PulseObservation } from "../resources.ts";
 import { uiAvailable } from "../compat.ts";
-import { updateStatus, clearUI, updateUiPulse } from "../ui.ts";
 import { TOOL, modelKey, finite } from "../common.ts";
 import type { State } from "../common.ts";
 import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket } from "../context-economics.ts";
@@ -26,8 +25,7 @@ export function createRouting(R: RoutingDeps) {
   const sessionPresets = R.sessionPresets;
   const rt = R.rt;
   function customPresets(prefs?:NativePreferences) {
-    const parsed=parseCustomPresets(prefs?.customPresets??"");
-    return "error" in parsed?new Map():parsed;
+    return customPresetsFromPreferences(prefs);
   }
   function agentScopeText(prefs?:NativePreferences):string {
     if(R.liveAgentScope) return R.liveAgentScope;
@@ -35,17 +33,11 @@ export function createRouting(R: RoutingDeps) {
     return typeof configured === "string" ? configured : "main";
   }
   function effectiveAgentScope(prefs?:NativePreferences,custom=customPresets(prefs)):AgentScope {
-    const parsed=parseAgentScope(agentScopeText(prefs),custom);
-    if(!("error" in parsed))return parsed;
     // A process override can refer to a preset defined only in another project.
-    const saved=parseAgentScope(prefs?.agents??"main",custom);
-    return "error" in saved?{main:true,all:false,names:[],presets:{}}:saved;
+    return agentScopeWithLiveOverride(R.liveAgentScope,prefs,custom);
   }
   function effectiveModelRules(prefs?:NativePreferences,custom=customPresets(prefs)):ModelRule[] {
-    const parsed=parseModelRules(R.liveModelRules??prefs?.models??"",custom);
-    if(!("error" in parsed))return parsed;
-    const saved=parseModelRules(prefs?.models??"",custom);
-    return "error" in saved?[]:saved;
+    return modelRulesWithLiveOverride(R.liveModelRules,prefs,custom);
   }
   const agentScopeLabel = formatAgentScope;
   const modelRulesLabel = (rules:ModelRule[]) => rules.map(rule=>`${rule.pattern}=${rule.preset}`).join(",") || "none";
@@ -53,7 +45,8 @@ export function createRouting(R: RoutingDeps) {
   function targetPreset(ctx: HookCtx, prefs?:NativePreferences):PresetTarget {
     const forced=sessionPresets.get(ctx?.sessionManager?.getSessionId?.() ?? "");
     const custom=customPresets(prefs);
-    if(forced&&(isLegacyPreset(forced)||(RULE_PRESETS as readonly string[]).includes(forced)||custom.has(forced)))return {preset:forced,source:"session"};
+    const forcedTarget=forcedSessionPreset(forced,custom);
+    if(forcedTarget)return forcedTarget;
     // Model config beats role config when both match; the host lists matched roles agent-first.
     const matchedRoles=options.host?.matchedRoles?.(ctx,configuredTargetIds(prefs??{},"role"))??[];
     const exact=exactConfigTarget(prefs??{},modelKey(ctx),matchedRoles);
@@ -62,8 +55,7 @@ export function createRouting(R: RoutingDeps) {
     const roles=rules.some(rule=>rule.pattern.startsWith("@"))?options.host?.presetRoles?.(ctx,rules):undefined;
     const resolved=sessionPreset(effectiveAgentScope(prefs,custom),rules,ctx?.agent,modelKey(ctx),prefs?.preset,roles);
     // Option A: an unassigned session with no saved feature settings runs pure stock OMP.
-    if(options.nativeSettings===true&&resolved.source==="global"&&resolved.preset==="inherit"&&!hasExplicitGlobalSettings(prefs??{}))return {preset:"stock",source:"global"};
-    return resolved;
+    return stockFallbackForUnassignedGlobal(resolved,prefs??{},options.nativeSettings===true);
   }
   function setActivePreset(s:State,target:PresetTarget) {
     s.preset=target.preset;s.presetSource=target.source;s.presetRule=target.rule;
@@ -81,9 +73,6 @@ export function createRouting(R: RoutingDeps) {
     const prefs=s.nativeSettings?.preferences??{};
     return resolvedPresetPreferences(prefs,{preset:s.preset??"inherit",source:s.presetSource??"global",rule:s.presetRule});
   }
-  const refreshStatus = (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) updateStatus(ctx,s,modelKey(ctx)); };
-  const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s,pulseOptions(ctx,s))); };
-  const resetUI = (ctx:AgentContext|undefined,s?:State) => { if(isMainAgent(ctx)) clearUI(ctx,s); else if(s){s.uiStatusKnown=false;s.lastUiPulse=undefined;} };
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
   // The active-session snapshot explainConfiguration reports on.
   function explainActive(s: State) {
@@ -155,5 +144,5 @@ export function createRouting(R: RoutingDeps) {
     if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL), details));
     return texts.length ? texts.join("\n") : undefined;
   }
-  return { customPresets, agentScopeText, effectiveAgentScope, effectiveModelRules, agentScopeLabel, modelRulesLabel, targetPreset, setActivePreset, presetPreferences, refreshStatus, refreshPulse, resetUI, telemetryMode, explainActive, meterDue, hasToolCalls, reminderState, reminderSettingsFor, cacheColdNow, pulseOptions, adaptiveAlertKeyOf, economicsReport, reclaimableReport, reminderPlan, claimReminders };
+  return { customPresets, agentScopeText, effectiveAgentScope, effectiveModelRules, agentScopeLabel, modelRulesLabel, targetPreset, setActivePreset, presetPreferences, telemetryMode, explainActive, meterDue, hasToolCalls, reminderState, reminderSettingsFor, cacheColdNow, pulseOptions, adaptiveAlertKeyOf, economicsReport, reclaimableReport, reminderPlan, claimReminders };
 }

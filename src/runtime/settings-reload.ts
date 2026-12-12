@@ -1,8 +1,8 @@
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, configuredTargetIds, readNativeSettings, writeNativeSetting, loadMode, parseAgentScope, parseModelRules, parseCustomPresets, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION } from "../settings.ts";
-import type { CustomPresetMap, NativePreferences, PresetTarget, RoutingInventory, SettingsSnapshot } from "../settings.ts";
+import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, readNativeSettings, writeNativeSetting, loadMode, parseModelRules, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, activeSessionPresetPins, removedCustomPresetNames, sharedRoleWarnings, staleLiveRuleReferences as findStaleLiveRuleReferences } from "../settings.ts";
+import type { NativePreferences, PresetTarget, RoutingInventory, SettingsSnapshot } from "../settings.ts";
 import { uiAvailable } from "../compat.ts";
-import { managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, notifyUI, finishWorkspaceDraft, workspacePresetAction } from "../ui.ts";
+import { managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, notifyUI, finishWorkspaceDraft, workspacePresetAction, resetUI } from "../ui.ts";
 import type { NativeSettingChange, PresetManagerResult, SettingsPage } from "../ui.ts";
 import { openSettingsWorkspace } from "../settings-workspace.ts";
 import type { WorkspaceAction, WorkspaceActionOptions, WorkspaceTab } from "../settings-workspace.ts";
@@ -22,7 +22,7 @@ type CommandHandlers = {
   handleCommand: (args: string, ctx: HookCtx) => Promise<unknown>;
 };
 type SettingsReloadDeps = BaseRuntime & CommandHandlers
-  & Pick<ReturnType<typeof createRouting>, "customPresets" | "targetPreset" | "resetUI" | "telemetryMode" | "explainActive">
+  & Pick<ReturnType<typeof createRouting>, "customPresets" | "targetPreset" | "telemetryMode" | "explainActive">
   & Pick<ReturnType<typeof createMode>, "promptRouting">
   & Pick<ReturnType<typeof createToolProfile>, "apply">
   & Pick<ReturnType<typeof createLifecycle>, "retarget">;
@@ -59,7 +59,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     if(!preserveUnchanged)sessionPresets.delete(id ?? "");
     if(await R.retarget(ctx,true,true))rebuildNext.add(id ?? "");
     const active=get(ctx);
-    if(s&&active)R.resetUI(ctx,active);
+    if(s&&active)resetUI(ctx,active,R.isMainAgent(ctx));
     const overrides=changes.filter(({key,value})=>next.preferences[key]!==value);
     const overridden=overrides.length?` ${overrides.map(({key})=>`Effective ${key} is still ${next.preferences[key]??"unset"}`).join("; ")}; check project overrides.`:"";
     const applied=active?`Saved/native preferences applied; requested discovery=${loadMode(next.preferences)} (registered=${R.registeredLoadMode}; restart if different). Session-only changes replaced.`:"Saved preferences applied: this session now runs stock OMP.";
@@ -78,47 +78,17 @@ export function createSettingsReload(R: SettingsReloadDeps) {
   // Active session pins: session id -> preset name, from the process-wide
   // /freehand preset map. Used for commit-time pin rejection (not just UI).
   function activePinMap():Map<string,string>{
-    const pins=new Map<string,string>();
-    for(const [id,name] of sessionPresets)if(name&&name!=="auto")pins.set(id,name);
-    return pins;
+    return activeSessionPresetPins(sessionPresets);
   }
   // Preset names a live process override (agents/models raw text) still references.
   // Deleting or renaming a library entry must not leave a stale process rule that
   // resolves to a missing preset. Returns blocking preset names still in live text.
   function staleLiveRuleReferences(names:Iterable<string>,savedPrefs?:NativePreferences):string[]{
-    const wanted=new Set(names);
-    if(!wanted.size)return [];
-    const custom:CustomPresetMap=R.customPresets(savedPrefs);
-    const stale=new Set<string>();
-    const scan=(text:string|null,kind:"agents"|"models")=>{
-      if(!text)return;
-      if(kind==="agents"){
-        const parsed=parseAgentScope(text,custom);
-        if("error" in parsed)return;
-        for(const preset of Object.values(parsed.presets))if(wanted.has(preset))stale.add(preset);
-      }else{
-        const parsed=parseModelRules(text,custom);
-        if("error" in parsed)return;
-        for(const rule of parsed)if(wanted.has(rule.preset))stale.add(rule.preset);
-      }
-    };
-    scan(R.liveAgentScope,"agents");
-    scan(R.liveModelRules,"models");
-    return [...stale];
+    return findStaleLiveRuleReferences(names,R.customPresets(savedPrefs),R.liveAgentScope,R.liveModelRules);
   }
   const MANAGER_DOC_KEYS=["customPresets","targetConfigs"] as const;
   function ignoredManagerDocs(snapshot:SettingsSnapshot):string[]{
     return MANAGER_DOC_KEYS.filter(key=>snapshot.ignored.includes(key));
-  }
-  // Detect a library removal between the review base and the committed candidate
-  // by parsed diff: names present before but absent after. Returns removed names.
-  function detectRemovedPresets(beforeText:string|undefined,afterText:string|undefined):string[]{
-    const before=parseCustomPresets(beforeText??"");
-    const after=parseCustomPresets(afterText??"");
-    if("error" in before||"error" in after)return [];
-    const removed:string[]=[];
-    for(const name of before.keys())if(!after.has(name))removed.push(name);
-    return removed;
   }
   type CommitOutcome={committed:number;failure?:string;conflict?:string;removedPreset?:string;partialRename?:boolean};
   // Shared optimistic commit for every manager/workspace write. Serialized across
@@ -161,7 +131,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       if(touched.includes("customPresets")){
         const beforeText=latest.preferences.customPresets;
         const finalCustom=result.steps.filter(step=>step.key==="customPresets").map(step=>String(step.value)).at(-1);
-        for(const name of detectRemovedPresets(typeof beforeText==="string"?beforeText:undefined,finalCustom))affectedNames.add(name);
+        for(const name of removedCustomPresetNames(typeof beforeText==="string"?beforeText:undefined,finalCustom))affectedNames.add(name);
       }
       for(const name of affectedNames){
         const pins=[...pinMap.values()].filter(p=>p===name).length;
@@ -208,7 +178,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       if(touched.includes("customPresets")){
         const beforeText=base.preferences.customPresets;
         const afterText=result.steps.filter(step=>step.key==="customPresets").map(step=>String(step.value)).at(-1);
-        const removed=detectRemovedPresets(typeof beforeText==="string"?beforeText:undefined,afterText);
+        const removed=removedCustomPresetNames(typeof beforeText==="string"?beforeText:undefined,afterText);
         if(removed.length)committedRemoved=removed[0];
       }
       const finalValues=new Map<NativeSettingChange["key"],NativeSettingChange["value"]>();
@@ -221,15 +191,6 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       await reloadPluginSettings(ctx,s,changes,note,true);
       return {committed:saved,failure,removedPreset:committedRemoved,partialRename};
     });
-  }
-  // Roles bound to one model: a session applies one role config, so name the overlap.
-  function sharedRoleWarnings(prefs:NativePreferences,inventory:RoutingInventory):string[]{
-    const byModel=new Map<string,string[]>();
-    for(const role of configuredTargetIds(prefs,"role")){
-      const model=inventory.roleModels?.[role];
-      if(model)byModel.set(model,[...(byModel.get(model)??[]),role]);
-    }
-    return [...byModel].filter(([,roles])=>roles.length>1).map(([model,roles])=>`Roles ${roles.join(", ")} all use ${model}. A session applies one role config: the role matching its agent first (main: default; sub-agent: its name), then the rest in configured order. A model config still wins over every role.`);
   }
   // Build the authoritative workspace options for the current session/context.
   async function buildWorkspaceOptions(ctx:HookCtx,s:State|undefined,active:PresetTarget,initialTab?:WorkspaceActionOptions["initialTab"]):Promise<{options:WorkspaceActionOptions;snapshot:SettingsSnapshot}|undefined>{
@@ -351,5 +312,5 @@ export function createSettingsReload(R: SettingsReloadDeps) {
     if(snapshot)return snapshot.preferences;
     try {return (await readNativeSettings(ctx.cwd,options.nativeSettings===true,options.readSettings,options.host)).preferences;} catch {return {};}
   }
-  return { commandDescription, reloadPluginSettings, diagnoseRules, activePinMap, staleLiveRuleReferences, MANAGER_DOC_KEYS, ignoredManagerDocs, detectRemovedPresets, commitManagerResult, sharedRoleWarnings, buildWorkspaceOptions, finishWorkspaceResult, openWorkspace, savePluginSettings, managePresetsPage, sessionPreferences };
+  return { commandDescription, reloadPluginSettings, diagnoseRules, activePinMap, staleLiveRuleReferences, MANAGER_DOC_KEYS, ignoredManagerDocs, detectRemovedPresets: removedCustomPresetNames, commitManagerResult, sharedRoleWarnings, buildWorkspaceOptions, finishWorkspaceResult, openWorkspace, savePluginSettings, managePresetsPage, sessionPreferences };
 }
