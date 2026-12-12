@@ -183,7 +183,7 @@ test("adaptive threshold: 8k tokens, or 2% of a larger window", () => {
   assert.equal(adaptiveCleanupThreshold(1_000_000), 20_000);
 });
 
-test("alert key changes only on reason change or size doubling, and never below threshold or when not paying", () => {
+test("alert key changes on reason change, size doubling or pressure band, and never below threshold or when not paying", () => {
   const tail = (removedTokens, extra = {}) =>
     assessCleanupEconomics({ removedTokens, tailTokens: 0, cost: OPUS, ...extra });
   assert.equal(adaptiveCleanupAlertKey(tail(7_999)), null, "below the 8k floor");
@@ -200,7 +200,7 @@ test("alert key changes only on reason change or size doubling, and never below 
   );
   assert.equal(
     adaptiveCleanupAlertKey(tail(15_000, { pressure: 80, pressureThreshold: 60 })),
-    "pressure:13",
+    "pressure:13:8",
     "reason change re-fires",
   );
   assert.equal(adaptiveCleanupAlertKey(tail(15_000, { cold: true })), "cold-cache:13");
@@ -337,4 +337,19 @@ test("reminder without a known context size omits the share", () => {
     text,
     /^\[Freehand context\] ≈259k tokens of stale output are re-read on every request: ≈\$0\.13\/request\./,
   );
+});
+
+test("adaptive pressure alerts escalate by ten-point bands", () => {
+  const pressure = (value) => ({
+    ...assessCleanupEconomics({
+      removedTokens: 10_000,
+      tailTokens: 100_000,
+      pressure: value,
+      pressureThreshold: 60,
+      requestsSoFar: 0,
+    }),
+  });
+  assert.equal(adaptiveCleanupAlertKey(pressure(60)), adaptiveCleanupAlertKey(pressure(69.9)));
+  assert.notEqual(adaptiveCleanupAlertKey(pressure(69.9)), adaptiveCleanupAlertKey(pressure(70)));
+  assert.equal(adaptiveCleanupAlertKey(pressure(100)), "pressure:13:9");
 });

@@ -22,7 +22,7 @@ function host({
     const [action, verb, name, key, value] = args;
     if (action === "list")
       return JSON.stringify({
-        npm: installed ? [{ name: "omp-freehand", version: "0.40.1", enabled: enabled && !projectDisabled }] : [],
+        npm: installed ? [{ name: "omp-freehand", version: "1.0.0", enabled: enabled && !projectDisabled }] : [],
       });
     if (action === "config") {
       assert.equal(name, "omp-freehand");

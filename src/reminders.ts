@@ -45,7 +45,7 @@ export function resetFreehandReminderState(
   if (scope === "all") state.lastBatchKey = null;
 }
 // `toolRound` must already account for pause: callers pass false while context
-// edits are paused, so paused rounds never accumulate for periodic context.
+// edits are paused, so paused rounds never advance context intervals.
 // Progress counting is independent of pause and always observes visible text.
 export type FreehandAssistantReply = { visible: boolean; toolRound: boolean };
 export function observeFreehandAssistantMessage(
@@ -96,11 +96,13 @@ export function claimFreehandReminders(
   let contextDue = false;
   if (settings.contextReminders === "adaptive") {
     const alertKey = options.adaptiveAlertKey ?? null;
-    if (alertKey === null) state.lastContextAlertKey = null;
-    else if (alertKey !== state.lastContextAlertKey) {
-      contextDue = true;
-      state.lastContextAlertKey = alertKey;
-    }
+    const repeat = settings.contextReminderRepeat;
+    contextDue =
+      alertKey !== null &&
+      (alertKey !== state.lastContextAlertKey || (repeat > 0 && state.toolRoundsSinceContext >= repeat));
+    state.lastContextAlertKey = alertKey;
+    // A pulse that already recommends cleanup starts a fresh interval too.
+    if (options.hasActionableCleanupHint) state.toolRoundsSinceContext = 0;
   } else if (settings.contextReminders === "periodic") {
     contextDue = state.toolRoundsSinceContext >= Math.max(1, settings.contextReminderInterval);
   }
@@ -114,7 +116,7 @@ export function claimFreehandReminders(
   }
   let context = false;
   if (contextDue) {
-    if (settings.contextReminders === "periodic") state.toolRoundsSinceContext = 0;
+    state.toolRoundsSinceContext = 0;
     context = !options.hasActionableCleanupHint;
   }
   return { progress, context };

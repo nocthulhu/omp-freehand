@@ -20,6 +20,7 @@ export type ResolvedReminderSettings = {
   progressMaxReminders: number;
   contextReminders: ContextRemindersMode;
   contextReminderInterval: number;
+  contextReminderRepeat: number;
 };
 export type MeterStyle = "freehand" | "percent";
 export type EditTiming = "immediate" | "cache-aware";
@@ -158,7 +159,12 @@ export function resolveReminderSettings(p: NativePreferences): ResolvedReminderS
         ? preset.contextReminders
         : "off";
   const numberValue = (
-    key: "progressSilentTurns" | "progressSilentSeconds" | "progressMaxReminders" | "contextReminderInterval",
+    key:
+      | "progressSilentTurns"
+      | "progressSilentSeconds"
+      | "progressMaxReminders"
+      | "contextReminderInterval"
+      | "contextReminderRepeat",
   ): number => {
     const field = SETTINGS_SCHEMA[key];
     const valid = (v: unknown): v is number =>
@@ -172,6 +178,7 @@ export function resolveReminderSettings(p: NativePreferences): ResolvedReminderS
     progressMaxReminders: numberValue("progressMaxReminders"),
     contextReminders,
     contextReminderInterval: numberValue("contextReminderInterval"),
+    contextReminderRepeat: numberValue("contextReminderRepeat"),
   };
 }
 export const DEFAULT_UI = {
@@ -205,7 +212,8 @@ export function effectiveSettingValue(prefs: NativePreferences, key: NativeSetti
     key === "progressSilentSeconds" ||
     key === "progressMaxReminders" ||
     key === "contextReminders" ||
-    key === "contextReminderInterval"
+    key === "contextReminderInterval" ||
+    key === "contextReminderRepeat"
   )
     return resolveReminderSettings(prefs)[key];
   const explicit = prefs[key];
@@ -319,6 +327,11 @@ export const SETTING_PARAMETERS: Partial<
     owner: "contextReminders",
     when: (p) => effectiveSettingValue(p, "contextReminders") === "periodic",
     needs: "Context reminders are Periodic",
+  },
+  contextReminderRepeat: {
+    owner: "contextReminders",
+    when: (p) => effectiveSettingValue(p, "contextReminders") === "adaptive",
+    needs: "Context reminders are Adaptive",
   },
 };
 /** Explicitly saved parameters that do nothing with these preferences, and what would make them apply. */

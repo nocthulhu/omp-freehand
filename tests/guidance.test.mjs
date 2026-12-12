@@ -485,3 +485,50 @@ test("global reminder overrides differ from the preset in the comparison; cadenc
   assert.match(contextOff, /^- Context reminders: Off instead of Adaptive\./m);
   assert.doesNotMatch(contextOff, /^- Context reminder interval:/m);
 });
+
+test("adaptive context reminders show their repeat interval in the policy text", () => {
+  const text = explainConfiguration({
+    target: { preset: "freehand", source: "global" },
+    preferences: { preset: "freehand", contextReminderRepeat: 3 },
+    active: freehandBash,
+  });
+  assert.match(
+    text,
+    /^- Reminders \(context\): Context reminders Adaptive:.*\bRepeats every 3 tool rounds while cleanup is still available\./m,
+  );
+  const off = explainConfiguration({
+    target: { preset: "freehand", source: "global" },
+    preferences: { preset: "freehand", contextReminders: "off", contextReminderRepeat: 3 },
+    active: freehandBash,
+  });
+  assert.doesNotMatch(off, /Repeats every/);
+});
+
+test("a saved adaptive repeat differs from the preset only while adaptive reminders are on", () => {
+  const active = {
+    profile: "context",
+    promptMode: "minimal",
+    contextAccess: "tool",
+    compactionMode: "native",
+    telemetry: "auto",
+    editTiming: "cache-aware",
+    editsPaused: false,
+    promptRouting: "per-turn replacement (promptMode=minimal)",
+  };
+  const adaptive = explainConfiguration({
+    target: { preset: "balanced", source: "global" },
+    preferences: { preset: "balanced", contextReminderRepeat: 4 },
+    active,
+  });
+  assert.match(
+    adaptive,
+    /^- Adaptive reminder repeat: 4 instead of 16\. Saved contextReminderRepeat=4 is a global setting and beats the Balanced preset\.$/m,
+  );
+  const periodic = explainConfiguration({
+    target: { preset: "balanced", source: "global" },
+    preferences: { preset: "balanced", contextReminders: "periodic", contextReminderRepeat: 4 },
+    active,
+  });
+  assert.match(periodic, /^- Context reminders: Periodic instead of Adaptive\./m);
+  assert.doesNotMatch(periodic, /^- Adaptive reminder repeat:/m);
+});

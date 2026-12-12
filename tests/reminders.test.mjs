@@ -15,6 +15,7 @@ const settings = (over = {}) => ({
   progressMaxReminders: 2,
   contextReminders: "off",
   contextReminderInterval: 2,
+  contextReminderRepeat: 0,
   ...over,
 });
 const SILENT = { visible: false, toolRound: true };
@@ -174,4 +175,46 @@ test("off modes never claim", () => {
     claimFreehandReminders(st, cfg, { nowMs: 4000, batchKey: "z1", adaptiveAlertKey: "pressure:x:1" }),
     undefined,
   );
+});
+
+test("adaptive repeats count only tool rounds since the last actionable cleanup hint", () => {
+  const st = createFreehandReminderState();
+  const cfg = settings({ progressUpdates: "off", contextReminders: "adaptive", contextReminderRepeat: 3 });
+  let batch = 0;
+  const step = (key = "paid", hint = false, reply = SILENT) => {
+    observeFreehandAssistantMessage(st, reply, ++batch);
+    return claimFreehandReminders(st, cfg, {
+      nowMs: batch,
+      batchKey: String(batch),
+      adaptiveAlertKey: key,
+      hasActionableCleanupHint: hint,
+    })?.context;
+  };
+  assert.equal(step(), true);
+  assert.equal(step(), undefined);
+  assert.equal(step("paid", false, VISIBLE), undefined);
+  assert.equal(step(), undefined);
+  assert.equal(step(), true);
+  assert.equal(step(), undefined);
+  assert.equal(step("paid", true), undefined);
+  assert.equal(step(), undefined);
+  assert.equal(step(), undefined);
+  assert.equal(step("paid", true), false);
+  assert.equal(step(), undefined);
+  assert.equal(step("pressure"), true);
+  for (let i = 0; i < 5; i++) assert.equal(step(null), undefined);
+  assert.equal(step("pressure"), true);
+});
+
+test("zero disables adaptive repeats, not first alerts or changes", () => {
+  const st = createFreehandReminderState();
+  const cfg = settings({ progressUpdates: "off", contextReminders: "adaptive", contextReminderRepeat: 0 });
+  for (let i = 0; i < 132; i++) {
+    observeFreehandAssistantMessage(st, SILENT, i);
+    assert.equal(
+      claimFreehandReminders(st, cfg, { nowMs: i, batchKey: String(i), adaptiveAlertKey: i === 131 ? "cold" : "paid" })
+        ?.context,
+      i === 0 || i === 131 ? true : undefined,
+    );
+  }
 });

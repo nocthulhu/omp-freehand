@@ -351,8 +351,9 @@ const REMINDER_KEYS = [
   "progressMaxReminders",
   "contextReminders",
   "contextReminderInterval",
+  "contextReminderRepeat",
 ];
-test("the Reminders section sits after Telemetry and before OMP behavior in the preset editor, with the six keys in order", () => {
+test("the Reminders section sits after Telemetry and before OMP behavior in the preset editor, with the seven keys in order", () => {
   const names = PRESET_SECTIONS.map((section) => section.name);
   const at = names.indexOf("Reminders");
   assert.ok(at > 0, `sections: ${names.join(", ")}`);
@@ -362,7 +363,7 @@ test("the Reminders section sits after Telemetry and before OMP behavior in the 
   assert.equal(names.filter((name) => name === "Reminders").length, 1);
 });
 
-test("the native Reminders form shows only the six Freehand fields and distinguishes OMP todo reminders and cues", () => {
+test("the native Reminders form shows only the seven Freehand fields and distinguishes OMP todo reminders and cues", () => {
   const section = PRESET_SECTIONS.find((item) => item.name === "Reminders");
   const values = Object.fromEntries(Object.entries(SETTINGS_SCHEMA).map(([key, field]) => [key, field.default]));
   const html = nativeSettingsForm(values, section);
@@ -476,6 +477,12 @@ test("target editor fields show resolved reminder bases, ranges and inactive cad
     step: 1,
     defaultValue: 16,
   });
+  assert.deepEqual(configEditorField("contextReminderRepeat", guided).range, {
+    min: 0,
+    max: 128,
+    step: 1,
+    defaultValue: 12,
+  });
   const native = { base: "native", overrides: {} };
   assert.equal(configEditorField("progressUpdates", native).base.label, "Off · default");
   assert.match(
@@ -486,12 +493,20 @@ test("target editor fields show resolved reminder bases, ranges and inactive cad
     configEditorField("contextReminderInterval", guided).help,
     /^Inactive now\. Applies when Context reminders are Periodic\. /,
   );
+  assert.match(
+    configEditorField("contextReminderRepeat", { base: "lite", overrides: {} }).help,
+    /^Inactive now\. Applies when Context reminders are Adaptive\. /,
+  );
   assert.doesNotMatch(
     configEditorField("progressSilentTurns", { base: "native", overrides: { progressUpdates: "on" } }).help,
     /^Inactive now/,
   );
   assert.doesNotMatch(
     configEditorField("contextReminderInterval", { base: "native", overrides: { contextReminders: "periodic" } }).help,
+    /^Inactive now/,
+  );
+  assert.doesNotMatch(
+    configEditorField("contextReminderRepeat", { base: "native", overrides: { contextReminders: "adaptive" } }).help,
     /^Inactive now/,
   );
 });

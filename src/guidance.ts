@@ -74,7 +74,7 @@ function reminderProgressText(values: ResolvedReminderSettings): string {
 function reminderContextText(values: ResolvedReminderSettings, editsPaused = false): string {
   const base =
     values.contextReminders === "adaptive"
-      ? "Context reminders Adaptive: when context pressure or reclaimable output crosses the cleanup thresholds."
+      ? `Context reminders Adaptive: when context pressure or reclaimable output crosses the cleanup thresholds.${values.contextReminderRepeat > 0 ? ` Repeats every ${values.contextReminderRepeat} tool rounds while cleanup is still available.` : ""}`
       : values.contextReminders === "periodic"
         ? `Context reminders Periodic: every ${values.contextReminderInterval} tool rounds.`
         : "Context reminders Off.";
@@ -379,6 +379,7 @@ const REMINDER_DIFF_KEYS: readonly (keyof ResolvedReminderSettings)[] = [
   "progressMaxReminders",
   "contextReminders",
   "contextReminderInterval",
+  "contextReminderRepeat",
 ];
 function explainReminderDifferences(
   target: PresetTarget,
@@ -394,6 +395,7 @@ function explainReminderDifferences(
       key === "progressSilentTurns" || key === "progressSilentSeconds" || key === "progressMaxReminders";
     if (progressCadence && effective.progressUpdates !== "on") continue;
     if (key === "contextReminderInterval" && effective.contextReminders !== "periodic") continue;
+    if (key === "contextReminderRepeat" && effective.contextReminders !== "adaptive") continue;
     const wanted = intended[key];
     const actual = effective[key];
     if (actual === wanted) continue;

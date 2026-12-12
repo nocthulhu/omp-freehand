@@ -228,6 +228,7 @@ const swSummaryKeys: Record<string, true> = {
   progressMaxReminders: true,
   contextReminders: true,
   contextReminderInterval: true,
+  contextReminderRepeat: true,
   contextAccess: true,
   transcriptScope: true,
   editTiming: true,
@@ -248,7 +249,9 @@ export function swPresetSummaryLines(base: string, overrides: NativePreferences)
   const contextPart =
     contextMode === "periodic"
       ? `Context reminders: Periodic — every ${reminders.contextReminderInterval} completed tool rounds`
-      : `Context reminders: ${presetValueLabel("contextReminders", contextMode)}`;
+      : contextMode === "adaptive" && reminders.contextReminderRepeat > 0
+        ? `Context reminders: Adaptive — repeats every ${reminders.contextReminderRepeat} completed tool rounds while cleanup is available`
+        : `Context reminders: ${presetValueLabel("contextReminders", contextMode)}`;
   const suppression = paused && contextMode !== "off" ? " (suppressed while context edits are paused)" : "";
   const access = String(effectiveSettingValue(prefs, "contextAccess"));
   const scopePart =

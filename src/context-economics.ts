@@ -179,16 +179,20 @@ export function cleanupSizeBucket(tokens: number): number {
 }
 
 /**
- * Stable key for an adaptive context alert. It changes only when the economic
- * reason changes (cache turns cold, pressure crosses, payback starts or stops)
- * or the removable amount doubles. Null when the cleanup is too small or does not pay.
+ * Stable key for an adaptive context alert. It changes when the economic
+ * reason changes, the removable amount doubles, or pressure enters a higher
+ * ten-point band. Null when the cleanup is too small or does not pay.
  */
 export function adaptiveCleanupAlertKey(
   economics: CleanupEconomics | null | undefined,
   contextWindow?: number | null,
 ): string | null {
   if (!economics || !economics.pays || economics.removedTokens < adaptiveCleanupThreshold(contextWindow)) return null;
-  return `${economics.reason}:${cleanupSizeBucket(economics.removedTokens)}`;
+  const pressureBand =
+    economics.reason === "pressure" && economics.pressure !== null
+      ? `:${Math.min(9, Math.floor(economics.pressure / 10))}`
+      : "";
+  return `${economics.reason}:${cleanupSizeBucket(economics.removedTokens)}${pressureBand}`;
 }
 
 /** Provider requests already made: assistant messages that carry a usage object. Null when the branch is unknown. */

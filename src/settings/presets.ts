@@ -21,6 +21,7 @@ const PURE_FREEHAND = {
   meterStyle: "freehand",
   progressUpdates: "on",
   contextReminders: "adaptive",
+  contextReminderRepeat: 12,
 } as const;
 export const PRESETS = {
   native: {
@@ -31,6 +32,7 @@ export const PRESETS = {
     autoTelemetry: false,
     telemetry: "ui",
     contextReminders: "adaptive",
+    contextReminderRepeat: 32,
   },
   balanced: {
     profile: "context",
@@ -41,6 +43,7 @@ export const PRESETS = {
     editTiming: "cache-aware",
     progressUpdates: "on",
     contextReminders: "adaptive",
+    contextReminderRepeat: 16,
   },
   autonomous: {
     profile: "context",
@@ -62,6 +65,7 @@ export const PRESETS = {
     compaction: "last-resort",
     compactionMode: "last-resort",
     contextReminders: "adaptive",
+    contextReminderRepeat: 24,
   },
   off: { profile: "off", promptMode: "normal", skillMode: "full", memoryMode: "native", autoTelemetry: false },
   unchained: {
@@ -72,6 +76,7 @@ export const PRESETS = {
     autoPrune: "off",
     progressUpdates: "off",
     contextReminders: "off",
+    contextReminderRepeat: 0,
   },
   freehand: PURE_FREEHAND,
   "freehand-core": { ...PURE_FREEHAND, profile: "hybrid", contextAccess: "both" },
@@ -97,6 +102,7 @@ export const PRESETS = {
     cues: "off",
     editTiming: "cache-aware",
     contextReminders: "adaptive",
+    contextReminderRepeat: 16,
   },
   lite: {
     profile: "hybrid",
@@ -125,6 +131,7 @@ export const PRESETS = {
     telemetry: "adaptive",
     progressUpdates: "on",
     contextReminders: "adaptive",
+    contextReminderRepeat: 12,
   },
 } as const;
 export function presetBundle(name: unknown): Record<string, unknown> | null {

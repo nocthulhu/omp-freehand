@@ -260,6 +260,7 @@ test("reminders: doctor exposes effective settings and native overrides win", as
     progressMaxReminders: 2,
     contextReminders: "periodic",
     contextReminderInterval: 3,
+    contextReminderRepeat: 12,
   });
 });
 

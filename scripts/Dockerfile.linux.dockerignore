@@ -1,0 +1,15 @@
+*
+!package.json
+!package-lock.json
+!README.md
+!LICENSE
+!CHANGELOG.md
+!tsconfig.json
+!.prettierrc.json
+!.prettierignore
+!.omp-plugin/
+!docs/
+!scripts/
+!src/
+!tests/
+!types/

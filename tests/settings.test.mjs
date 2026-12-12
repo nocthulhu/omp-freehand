@@ -165,6 +165,7 @@ test("freehand-omp, headless, lite and worker resolve to their stated settings a
     progressMaxReminders: 3,
     contextReminders: "adaptive",
     contextReminderInterval: 16,
+    contextReminderRepeat: 12,
   });
   const headless = resolved("headless");
   assert.equal(headless.profile, "context");
@@ -286,6 +287,7 @@ test("reminder settings follow the preset matrix, explicit overrides, bounds and
     progressMaxReminders: 3,
     contextReminders: "off",
     contextReminderInterval: 16,
+    contextReminderRepeat: 0,
   };
   assert.deepEqual(resolveReminderSettings({}), offDefaults);
   assert.deepEqual(resolveReminderSettings({ preset: "inherit" }), offDefaults);
@@ -330,6 +332,7 @@ test("reminder settings follow the preset matrix, explicit overrides, bounds and
       progressMaxReminders: 1,
       contextReminders: "periodic",
       contextReminderInterval: 1,
+      contextReminderRepeat: 0,
     },
   );
   assert.equal(resolveReminderSettings({ preset: "guided", progressUpdates: "off" }).progressUpdates, "off");
@@ -377,6 +380,30 @@ test("reminder settings follow the preset matrix, explicit overrides, bounds and
     ["contextReminderInterval"],
   );
   assert.deepEqual(inactiveSettings({ contextReminders: "periodic", contextReminderInterval: 9 }), []);
+  const repeats = {
+    freehand: 12,
+    "freehand-core": 12,
+    "freehand-omp": 12,
+    guided: 12,
+    balanced: 16,
+    headless: 16,
+    raw: 24,
+    native: 32,
+    unchained: 0,
+    autonomous: 0,
+    lite: 0,
+    worker: 0,
+    stock: 0,
+    off: 0,
+  };
+  for (const [preset, repeat] of Object.entries(repeats))
+    assert.equal(resolveReminderSettings({ preset }).contextReminderRepeat, repeat, preset);
+  assert.equal(resolveReminderSettings({ preset: "freehand", contextReminderRepeat: 0 }).contextReminderRepeat, 0);
+  assert.equal(resolveReminderSettings({ preset: "native", contextReminderRepeat: 129 }).contextReminderRepeat, 32);
+  assert.deepEqual(
+    inactiveSettings({ contextReminders: "periodic", contextReminderRepeat: 9 }).map((x) => x.key),
+    ["contextReminderRepeat"],
+  );
 });
 
 test("built-in presets pin every varying axis of the resolved matrix", () => {

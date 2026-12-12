@@ -168,6 +168,7 @@ const SETTING_SECTIONS = [
       "progressMaxReminders",
       "contextReminders",
       "contextReminderInterval",
+      "contextReminderRepeat",
     ],
   },
   {

@@ -102,6 +102,7 @@ Every setting in a preset follows one rule based on the preset's place on the Fr
 | Edit timing | `cache-aware` on Freehand + OMP Tools, for long unattended and headless runs, and on Balanced; `immediate` everywhere else. |
 | Progress updates | On where a person watches an interactive session (Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Balanced, Guided); off everywhere else. Silent thresholds stay at the defaults. |
 | Context reminders | `adaptive` in every main-session preset; `periodic` for long unattended runs (every 16 rounds) and small models (every 8 rounds); off on Unchained, Subagent Worker, Full OMP and Off. |
+| Adaptive reminder repeat | Every 12 tool rounds on the Freehand rungs and Guided, 16 on Balanced and headless runs, 24 on Raw, 32 on Native, while cleanup still pays. `0` (no repeat) elsewhere. |
 | All other settings | Schema defaults in every preset: project context kept, context edits enabled, essential discovery, pulse interval 8, pressure threshold 60, status bar on. |
 
 A preset sets tool access, prompt style, skills, memory and telemetry. Other fields use your global settings unless the preset specifies a value. You can override them for a model, role or session.
@@ -225,6 +226,11 @@ Use Node.js 22.19 or newer and `npm ci` for development. The plugin has no runti
 - `npm test`: the test suite (Node 22+, no install needed).
 - `npm run typecheck`: strict `tsc` over `src/`. Host modules are declared in `types/omp-host.d.ts`.
 - `npm run format` / `npm run format:check`: Prettier.
+
+Run the full platform checks locally. Both commands run type checking, formatting, tests and a Marketplace install/configuration/uninstall check in a disposable OMP profile.
+
+- Linux: run `npm run test:linux` with Docker Desktop (Linux containers) or Docker Engine. The build downloads Node 22, npm dependencies and a checksum-verified OMP 19.5.1 binary. Tests run offline in a temporary Linux x64 container.
+- macOS: on a Mac with Node 22 and OMP on PATH, run `npm ci` then `npm run test:macos`. The script checks the OS before running. A Linux container on a Mac is not a macOS test.
 
 Sources use only erasable TypeScript syntax (no enums, namespaces or parameter properties) because OMP strips types instead of compiling them.
 

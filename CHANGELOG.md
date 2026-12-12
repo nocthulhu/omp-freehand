@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 - `freehand`, `freehand-core` and `freehand-omp` now explain how to act on context cleanup alerts. Set `cues=off` to opt out. `unchained` still omits this guidance.
+- Adaptive context reminders repeat after `contextReminderRepeat` completed tool rounds while cleanup still pays (12 on the Freehand rungs and Guided, 16 on Balanced and Headless, 24 on Raw, 32 on Native; 0 disables repeats). They also fire again when context pressure enters a higher ten-point band, and a cleanup-recommending pulse restarts the count.
+- Local platform checks: `npm run test:linux` runs the full suite and a Marketplace install in an offline Linux container; `npm run test:macos` runs the same on a Mac.
 - Scenario presets: `headless` for non-interactive runs (CI, scripts), `lite` for small or cheap models, and `worker` for subagents.
 - Cost-gated context reminders and cache-aware edit timing now share one model: cleanup or an edit goes ahead only when it repays its prompt-cache rebuild within the expected remaining requests, when the cache is cold, or under pressure. Adaptive reminders state the measured cost when catalog prices are known. `freehand-omp` now defaults to cache-aware edit timing.
 - `freehand_context` drop accepts 1–100 exact IDs in a single reversible entry and reports skipped IDs by reason; it fails only when none can be dropped. Restore and reset accept up to 100 IDs as well.

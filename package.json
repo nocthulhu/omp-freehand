@@ -1,6 +1,6 @@
 {
   "name": "omp-freehand",
-  "version": "0.40.1",
+  "version": "1.0.0",
   "type": "module",
   "description": "Native-first model autonomy and reversible context management for OMP",
   "license": "MIT",
@@ -185,7 +185,7 @@
           "periodic"
         ],
         "default": "inherit",
-        "description": "Optional model-facing reminders about context pressure, for the active main session only. They ride on the next model request after tool calls, never start a new inference, and are never sent while context edits are paused or when a telemetry, Policy cue or cleanup hint already covers the same batch. Separate from Todo reminders and from telemetry pulses. inherit: Use the value from the active preset; if the preset sets none, Off. off: No context reminders are added, even when the window fills or repeated cleanup would help. Todo reminders, telemetry pulses and Policy cues are unaffected. adaptive: A reminder is added only when at least 8k stale tokens (or 2% of the window, if larger) can be removed and the cleanup pays for its cache rebuild: the cache is cold, pressure is at the telemetry threshold, or the rebuild repays within the expected remaining requests (at least 10, and about as many as the session has already made). When the model's prices are known, the reminder states the measured cost. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule. periodic: A reminder is added every Context reminder interval completed assistant tool rounds (rounds, not individual tools), whether or not pressure has built up. Best for long runs where you want regular housekeeping prompts; choose Off or Adaptive if fixed prompts would feel like noise."
+        "description": "Optional model-facing reminders about context pressure, for the active main session only. They ride on the next model request after tool calls, never start a new inference, and are never sent while context edits are paused or when a telemetry, Policy cue or cleanup hint already covers the same batch. Separate from Todo reminders and from telemetry pulses. inherit: Use the value from the active preset; if the preset sets none, Off. off: No context reminders are added, even when the window fills or repeated cleanup would help. Todo reminders, telemetry pulses and Policy cues are unaffected. adaptive: A reminder is added only when at least 8k stale tokens (or 2% of the window, if larger) can be removed and the cleanup pays for its cache rebuild: the cache is cold, pressure is at the telemetry threshold, or the rebuild repays within the expected remaining requests (at least 10, and about as many as the session has already made). It fires again when the reason changes, the removable amount doubles or pressure climbs into a higher ten-point band, and after Adaptive reminder repeat tool rounds while cleanup still pays. When the model's prices are known, the reminder states the measured cost. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule. periodic: A reminder is added every Context reminder interval completed assistant tool rounds (rounds, not individual tools), whether or not pressure has built up. Best for long runs where you want regular housekeeping prompts; choose Off or Adaptive if fixed prompts would feel like noise."
       },
       "contextReminderInterval": {
         "type": "number",
@@ -194,6 +194,14 @@
         "step": 1,
         "default": 16,
         "description": "Completed assistant tool rounds between Periodic context reminders, 1-128 in steps of 1 (default 16). A round is one assistant tool-using response, however many tools it called. Only used while Context reminders is Periodic."
+      },
+      "contextReminderRepeat": {
+        "type": "number",
+        "min": 0,
+        "max": 128,
+        "step": 1,
+        "default": 0,
+        "description": "Completed assistant tool rounds before an Adaptive context reminder repeats while cleanup still pays, 0-128 in steps of 1 (default 0; presets set their own). A round is one assistant tool-using response, however many tools it called. A pulse that already recommends cleanup restarts the count. 0 disables repeats; the first reminder, a changed reason, a doubled amount and a higher pressure band still fire. Only used while Context reminders is Adaptive."
       },
       "ttsr": {
         "type": "enum",
@@ -368,7 +376,9 @@
     "check:result": "node --experimental-strip-types scripts/check-omp-result.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "test:linux": "docker build --platform linux/amd64 -f scripts/Dockerfile.linux -t omp-freehand-test:linux . && docker run --rm --platform linux/amd64 --network none omp-freehand-test:linux",
+    "test:macos": "sh scripts/test-platform.sh Darwin"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
