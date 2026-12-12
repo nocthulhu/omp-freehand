@@ -160,7 +160,6 @@ test("control center exposes the six session commands with their exact actions",
     [/^Summarize transcript range —/, "transcript range"],
     [/^Review transcript rollback —/, "transcript rollback"],
     [/^Completion check —/, "completion"],
-    [/^Attach image —/, "image attach"],
   ];
   for (const [pattern, command] of routes) {
     const { ctx, calls } = scriptedUI({ pick: pickMatching(pattern) });

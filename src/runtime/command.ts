@@ -95,7 +95,6 @@ type CommandDeps = BaseRuntime &
     | "transcriptRollbackCommand"
     | "meterDetailsCommand"
     | "completionCommand"
-    | "imageAttachCommand"
   > &
   Pick<
     ReturnType<typeof createSettingsReload>,
@@ -331,7 +330,6 @@ export function createFreehandCommand(R: CommandDeps) {
       return handleRulesCommand(rawArgs, ctx);
     if (cmd === "meter details") return R.meterDetailsCommand(undefined, ctx);
     if (cmd === "completion" || cmd.startsWith("completion ")) return R.completionCommand(ctx, rawArgs);
-    if (cmd === "image attach" || cmd.startsWith("image attach ")) return R.imageAttachCommand(ctx, rawArgs);
     const stock = id ? isolatedSessions.get(id) : undefined;
     if (!stock) return notifyUI(ctx, "Freehand is not active for this agent or has not initialized.", "warning");
     if (cmd !== "status" && typeof ctx.waitForIdle === "function") await ctx.waitForIdle();
@@ -1393,7 +1391,7 @@ export function createFreehandCommand(R: CommandDeps) {
     }
     notifyUI(
       ctx,
-      "Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | completion | completion set <JSON argv> | completion off | image attach [path] | effort off | effort <ceiling> | memory | memory native | memory lean | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain",
+      "Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | completion | completion set <JSON argv> | completion off | effort off | effort <ceiling> | memory | memory native | memory lean | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain",
       "warning",
     );
   };
@@ -1406,7 +1404,6 @@ export function createFreehandCommand(R: CommandDeps) {
       return handleRulesCommand(rawArgs, ctx, s);
     if (cmd === "meter details") return R.meterDetailsCommand(s, ctx);
     if (cmd === "completion" || cmd.startsWith("completion ")) return R.completionCommand(ctx, rawArgs);
-    if (cmd === "image attach" || cmd.startsWith("image attach ")) return R.imageAttachCommand(ctx, rawArgs);
     const activeTarget: PresetTarget = {
       preset: s.preset ?? "inherit",
       source: s.presetSource ?? "global",

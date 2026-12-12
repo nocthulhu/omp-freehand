@@ -160,26 +160,3 @@ test("session_stop without a host exec API reports completion check unsupported"
   assert.equal(await h.events.session_stop(stop, h.ctx), undefined);
   assert.match(h.notifications.at(-1).x, /not supported here: the host exposes no exec API/);
 });
-
-test("image attach uses the native composer paste without reading the file", async (t) => {
-  const h = await host(t, { ui: true });
-  const pasted = [];
-  h.ctx.ui.supportsEditor = true;
-  h.ctx.ui.pasteToEditor = async (pathValue) => pasted.push(pathValue);
-  h.confirmQueue.push(true);
-  assert.match(await h.run("image attach ./missing image.png"), /pasted into the native OMP composer/);
-  assert.deepEqual(pasted, ["./missing image.png"]);
-  h.queue.push("./input.png");
-  h.confirmQueue.push(true);
-  await h.run("image attach");
-  assert.equal(pasted.at(-1), "./input.png");
-  h.ctx.ui.supportsEditor = false;
-  h.confirmQueue.push(true);
-  assert.match(await h.run("image attach ./other.png"), /native image paste|composer attachment/);
-  assert.equal(pasted.length, 2);
-  h.ctx.ui.supportsEditor = true;
-  h.confirmQueue.push(false);
-  await h.run("image attach ./cancel.png");
-  assert.equal(pasted.length, 2, "a declined confirmation never reaches the composer");
-  assert.equal(h.branch.length, sample().length, "no model message or branch change");
-});

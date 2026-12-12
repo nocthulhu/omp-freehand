@@ -1089,16 +1089,8 @@ const SESSION_COMMAND_LABELS = [
   "This session · Summarize transcript range",
   "This session · Review transcript rollback",
   "This session · Completion check",
-  "This session · Attach image",
 ];
-const SESSION_COMMANDS = [
-  "meter details",
-  "transcript edit",
-  "transcript range",
-  "transcript rollback",
-  "completion",
-  "image attach",
-];
+const SESSION_COMMANDS = ["meter details", "transcript edit", "transcript range", "transcript rollback", "completion"];
 // Four later rows follow the session-command cluster: diagnostics, edit, reload, reset-all.
 const SESSION_COMMAND_TAIL_ROWS = 4;
 function pressSessionCommand(ws, index, key = KEY.enter) {
@@ -1150,7 +1142,6 @@ test("session command details state ownership and safety limits", () => {
       "Completion check",
       [/default off/i, /explicit argv/i, /one native continuation/i, /one recheck/i, /session-only/i],
     ],
-    ["Attach image", [/user-selected path/i, /OMP's native composer/i, /never reads the file/i, /model message/i]],
   ];
   expectations.forEach(([name, patterns], index) => {
     const ws = mountWorkspace({ initialTab: "advanced" }, { columns: 120, rows: 40 });

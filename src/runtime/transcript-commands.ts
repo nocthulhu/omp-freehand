@@ -415,48 +415,6 @@ export function createTranscriptCommands(R: TranscriptCommandsDeps) {
     }
     return notifyUI(ctx, "Usage: /freehand completion | completion set <JSON argv> | completion off", "warning");
   }
-  async function imageAttachCommand(ctx: HookCtx, rawArgs: string): Promise<unknown> {
-    let pathText = rawArgs.replace(/^image attach\b/i, "").trim();
-    if (!pathText) {
-      if (typeof ctx.ui?.input !== "function")
-        return notifyUI(
-          ctx,
-          "Image attach needs a path, and interactive input is unavailable. Use the native composer's image paste instead.",
-          "warning",
-        );
-      const typed = await ctx.ui.input("Image path", "Path to the image file");
-      pathText = typeof typed === "string" ? typed.trim() : "";
-      if (!pathText) return notifyUI(ctx, "No image path was given; nothing attached.", "info");
-    }
-    if (
-      !(await confirmUI(
-        ctx,
-        "Attach image through the native composer",
-        `Paste this exact path into the OMP composer as an image attachment?\n\n${pathText}\n\nFreehand will not read the file, attach it as a model message, or change provider budgets.`,
-      ))
-    )
-      return notifyUI(ctx, "Image attach cancelled; nothing changed.", "info");
-    if (ctx.ui?.supportsEditor !== true || typeof ctx.ui.pasteToEditor !== "function")
-      return notifyUI(
-        ctx,
-        "This host does not expose the native composer paste API (ctx.ui.supportsEditor === true and ctx.ui.pasteToEditor). Use the native image paste/composer attachment instead; Freehand did not read or attach the file.",
-        "warning",
-      );
-    try {
-      await ctx.ui.pasteToEditor(pathText);
-      return notifyUI(
-        ctx,
-        `Image path pasted into the native OMP composer: ${pathText}. OMP owns loading, attachment and provider budgets.`,
-        "info",
-      );
-    } catch (e) {
-      return notifyUI(
-        ctx,
-        `The native composer did not accept the image path: ${String(e)}. Freehand did not read the file.`,
-        "warning",
-      );
-    }
-  }
   return {
     transcriptCommandGuard,
     editableTranscriptDoc,
@@ -471,6 +429,5 @@ export function createTranscriptCommands(R: TranscriptCommandsDeps) {
     transcriptRollbackCommand,
     meterDetailsCommand,
     completionCommand,
-    imageAttachCommand,
   };
 }

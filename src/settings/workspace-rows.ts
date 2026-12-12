@@ -453,14 +453,6 @@ export function swSessionCommandLines(command: FreehandSessionCommand): string[]
         "",
         "Scope: this session only. No saved plugin setting changes.",
       ];
-    case "image attach":
-      return [
-        "Only stages a user-selected path in OMP's native composer after you choose it.",
-        "OMP owns file loading, attachment, validation and provider budgets; Freehand never reads the file or adds a model message.",
-        "Cancel stages nothing.",
-        "",
-        "Scope: this session only. No saved plugin setting changes.",
-      ];
   }
 }
 

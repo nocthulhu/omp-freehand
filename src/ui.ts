@@ -531,11 +531,6 @@ export const FREEHAND_SESSION_ACTIONS = [
     menu: "Review transcript rollback — review and confirm",
   },
   { label: "Completion check", command: "completion", menu: "Completion check — default off, session-only argv" },
-  {
-    label: "Attach image",
-    command: "image attach",
-    menu: "Attach image — stage a user-selected path in OMP's composer",
-  },
 ] as const;
 export type FreehandSessionCommand = (typeof FREEHAND_SESSION_ACTIONS)[number]["command"];
 export async function controlCenter(ctx: any, run: (cmd: string) => Promise<unknown>, s: any) {

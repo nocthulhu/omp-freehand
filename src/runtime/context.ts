@@ -73,8 +73,6 @@ export type HookUi = {
   editor?: (title: string, prefill: string) => Promise<string | null | undefined>;
   custom?: (...args: unknown[]) => Promise<unknown>;
   formDialog?: (...args: unknown[]) => Promise<unknown> | unknown;
-  pasteToEditor?: (text: string) => unknown;
-  supportsEditor?: boolean;
 };
 export type HookCtx = {
   cwd: string;
