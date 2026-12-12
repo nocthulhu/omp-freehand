@@ -1,55 +1,29 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { lstatSync, unlinkSync, rmSync } from "node:fs";
-import { join, isAbsolute, dirname, basename } from "node:path";
+import { meterDetails } from "../resources.ts";
+import { uiAvailable } from "../compat.ts";
+import { choose, confirmUI, notifyUI } from "../ui.ts";
+import type { State } from "../common.ts";
+import { readEdits } from "../context.ts";
+import { buildTranscript, readStructural, prepareTranscriptEdit, prepareTranscriptRange } from "../transcript.ts";
+import type { AdoptResult, TranscriptDoc } from "../transcript.ts";
+import { transcriptRecovery, rollbackTranscriptTransaction } from "../transcript-journal.ts";
+import { parseCompletionCommand } from "../completion-check.ts";
+import type { BaseRuntime, FileRuntime, HookCtx } from "./context.ts";
+import type { createLifecycle } from "./lifecycle.ts";
+import type { createTransactions } from "./transactions.ts";
+import type { createTurnHooks } from "./turn-hooks.ts";
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, isLegacyPreset } from "../settings.ts";
-import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "../settings.ts";
-import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "../reminders.ts";
-import type { FreehandReminderState, FreehandContextReminderDetails } from "../reminders.ts";
-import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest, cleanupEconomicsOf, rememberContextSource } from "../resources.ts";
-import { resolveProfilePath, uiAvailable, compatibility } from "../compat.ts";
-import type { ContextEditMeasurement, RecordedRequest, PulseObservation } from "../resources.ts";
-import { prepareCached } from "../perf.ts";
-import { safeText, updateStatus, clearUI, updateUiPulse, choose, chooseSettingsPage, choosePresetByGoal, managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, controlCenter, notifyUI, finishWorkspaceDraft, workspacePresetAction } from "../ui.ts";
-import type { NativeSettingChange, SettingsPage, PresetManagerResult } from "../ui.ts";
-import { openSettingsWorkspace } from "../settings-workspace.ts";
-import type { WorkspaceAction, WorkspaceActionOptions, WorkspaceTab } from "../settings-workspace.ts";
-import { explainConfiguration } from "../guidance.ts";
-import { TOOL, ENTRY, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown, finite } from "../common.ts";
-import type { Profile, Edit, Result, PromptMode, Effort, AssistantRow, State, SavedProfile } from "../common.ts";
-import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextBranch, digest, markerFor, ASSISTANT_ID, assistantIdentity, assistantBlocks, recordedAssistants, assistantAllowed, assistantCandidates, replayBytes, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "../context.ts";
-import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision, emptyStructural, prepareTranscriptEdit, prepareTranscriptRange } from "../transcript.ts";
-import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket, countRecordedRequests, formatTokenCount, textTokens } from "../context-economics.ts";
-import type { CleanupEconomics } from "../context-economics.ts";
-import type { TranscriptBuildCache, TranscriptDoc, AdoptResult } from "../transcript.ts";
-import { stageTranscriptTransaction, settleTranscriptTransaction, transcriptRecovery, rollbackTranscriptTransaction } from "../transcript-journal.ts";
-import { createCompletionCheck, parseCompletionCommand } from "../completion-check.ts";
-import { operationHelp, modelDiscovery } from "../capabilities.ts";
-import { stripProjectContext, prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt, writeDescriptiveTemplate, DESCRIPTIVE_TEMPLATE_FILENAME } from "../prompt.ts";
-import type { DescriptiveReport } from "../prompt.ts";
-import { readInterventionSettings } from "../interventions.ts";
-import { SETTING_DOCS } from "../setting-docs.ts";
-import type { DocumentedSetting, SettingDoc } from "../setting-docs.ts";
-import { createNativeAdapter, sessionFileName } from "../native.ts";
-import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "../native.ts";
-import type { Runtime, FileRuntime } from "./context.ts";
+type TranscriptCommandsDeps = BaseRuntime
+  & Pick<ReturnType<typeof createLifecycle>, "fileStat">
+  & Pick<ReturnType<typeof createTransactions>, "transactionOwner" | "rawMessagesFor" | "stageAndAppendTransaction" | "refreshMeasurement">
+  & Pick<ReturnType<typeof createTurnHooks>, "writeTranscript">;
 
-export function createTranscriptCommands(R: Runtime) {
+export function createTranscriptCommands(R: TranscriptCommandsDeps) {
   const pi = R.pi;
-  const native = R.native;
   const completionCheck = R.completionCheck;
   const isMainAgent = R.isMainAgent;
-  const get = R.get;
   const rt = R.rt;
-  const apply = (...a: unknown[]) => R.apply(...a);
-  const fileStat = (...a: unknown[]) => R.fileStat(...a);
-  const transactionOwner = (...a: unknown[]) => R.transactionOwner(...a);
-  const rawMessagesFor = (...a: unknown[]) => R.rawMessagesFor(...a);
-  const stageAndAppendTransaction = (...a: unknown[]) => R.stageAndAppendTransaction(...a);
-  const refreshMeasurement = (...a: unknown[]) => R.refreshMeasurement(...a);
-  const writeTranscript = (...a: unknown[]) => R.writeTranscript(...a);
   // ---- User-invoked commands ----------------------------------------------
-  function transcriptCommandGuard(s:State,ctx:any,needsEditor:boolean):string|undefined {
+  function transcriptCommandGuard(s:State,ctx:HookCtx,needsEditor:boolean):string|undefined {
     if(s.profile==="off")return "Freehand is off for this session; transcript editing is unavailable.";
     if(s.transcriptBusy)return "A transcript operation is already in progress; nothing changed.";
     if(s.editsPaused)return "Context edits are paused. Run /freehand edits resume before editing the transcript.";
@@ -58,13 +32,13 @@ export function createTranscriptCommands(R: Runtime) {
   }
   // Prefill and validate against the current document. A file-based session is
   // refreshed first; tool-only sessions still get an in-memory document.
-  async function editableTranscriptDoc(s:State,ctx:any):Promise<{doc:TranscriptDoc;raw:any[];file:boolean}> {
+  async function editableTranscriptDoc(s:State,ctx:HookCtx):Promise<{doc:TranscriptDoc;raw:unknown[];file:boolean}> {
     const r=rt(s);
     const branch=ctx.sessionManager.getBranch();
-    const raw=rawMessagesFor(s,ctx);
+    const raw=R.rawMessagesFor(s,ctx);
     if((s.contextAccess??"tool")!=="tool"){
       if(r.deferred)throw new Error("a cache-aware transcript edit is deferred; apply it before editing the transcript");
-      await writeTranscript(s,ctx,raw);
+      await R.writeTranscript(s,ctx,raw);
       if(!r.path||!r.lastDoc)throw new Error("the transcript file is unavailable in this session");
       return {doc:r.lastDoc,raw,file:true};
     }
@@ -72,7 +46,7 @@ export function createTranscriptCommands(R: Runtime) {
   }
   function transcriptFileStillCurrent(r:FileRuntime):boolean {
     if(!r.path||!r.writtenStat)return true;
-    const stat=fileStat(r.path);
+    const stat=R.fileStat(r.path);
     return !!stat&&stat.size===r.writtenStat.size&&Math.abs(stat.mtimeMs-r.writtenStat.mtimeMs)<1;
   }
   function transcriptChangeSummary(res:AdoptResult):string {
@@ -86,16 +60,16 @@ export function createTranscriptCommands(R: Runtime) {
     if(changes.textEdits?.length)parts.push(`${changes.textEdits.length} text edit(s)`);
     return parts.join(", ")||"one overlay change";
   }
-  async function applyTranscriptCommand(s:State,ctx:any,res:AdoptResult,raw:any[],file:boolean,label:string):Promise<void> {
-    const {id}=await stageAndAppendTransaction(s,ctx,res,raw,"user");
+  async function applyTranscriptCommand(s:State,ctx:HookCtx,res:AdoptResult,raw:readonly unknown[],file:boolean,label:string):Promise<void> {
+    const {id}=await R.stageAndAppendTransaction(s,ctx,res,raw,"user");
     let warning="";
     if(file){
-      try {await writeTranscript(s,ctx,raw);}
+      try {await R.writeTranscript(s,ctx,[...raw]);}
       catch(e) {warning=` The transcript file could not be rewritten: ${String(e)}.`;}
     }
     notifyUI(ctx,`${label} applied as one reversible transaction (${id}).${warning}`,"info");
   }
-  async function transcriptEditCommand(s:State,ctx:any):Promise<unknown> {
+  async function transcriptEditCommand(s:State,ctx:HookCtx):Promise<unknown> {
     const guard=transcriptCommandGuard(s,ctx,true);
     if(guard)return notifyUI(ctx,guard,"warning");
     const r=rt(s);
@@ -104,7 +78,7 @@ export function createTranscriptCommands(R: Runtime) {
     catch(e) {return notifyUI(ctx,`Transcript edit unavailable: ${String(e)}`,"warning");}
     const prefill=JSON.stringify(prepared.doc,null,2);
     let text;
-    try {text=await ctx.ui.editor("Freehand transcript (JSON)",prefill);}
+    try {text=await ctx.ui.editor?.("Freehand transcript (JSON)",prefill);}
     catch(e) {return notifyUI(ctx,`Transcript editor failed: ${String(e)}. Nothing changed.`,"warning");}
     if(text===undefined||text===null)return notifyUI(ctx,"Transcript edit cancelled; no changes.","info");
     if(text===prefill)return notifyUI(ctx,"Transcript unchanged; no transaction recorded.","info");
@@ -129,7 +103,7 @@ export function createTranscriptCommands(R: Runtime) {
     }
     return [...groups].map(([id,group])=>({id,label:`${id} — ${group.entries} entry(s), ${group.chars} chars`}));
   }
-  async function pickTranscriptGroup(ctx:any,title:string,choices:{id:string;label:string}[]):Promise<string|undefined> {
+  async function pickTranscriptGroup(ctx:HookCtx,title:string,choices:{id:string;label:string}[]):Promise<string|undefined> {
     if(uiAvailable(ctx)&&typeof ctx.ui.select==="function"){
       const picked=await choose(ctx,title,choices.map(choice=>choice.label));
       return choices.find(choice=>choice.label===picked)?.id;
@@ -144,7 +118,7 @@ export function createTranscriptCommands(R: Runtime) {
     }
     return id;
   }
-  async function transcriptRangeSummary(ctx:any,first:string,last:string):Promise<string|undefined> {
+  async function transcriptRangeSummary(ctx:HookCtx,first:string,last:string):Promise<string|undefined> {
     const title=`Summary replacing ${first} … ${last}`;
     if(typeof ctx.ui?.editor==="function"){
       const text=await ctx.ui.editor(title,"");
@@ -156,7 +130,7 @@ export function createTranscriptCommands(R: Runtime) {
     }
     return undefined;
   }
-  async function transcriptRangeCommand(s:State,ctx:any,argsText:string):Promise<unknown> {
+  async function transcriptRangeCommand(s:State,ctx:HookCtx,argsText:string):Promise<unknown> {
     const guard=transcriptCommandGuard(s,ctx,false);
     if(guard)return notifyUI(ctx,guard,"warning");
     if(typeof ctx.ui?.editor!=="function"&&typeof ctx.ui?.input!=="function")return notifyUI(ctx,"A transcript range needs an editor or text input for its summary; none is available in this host.","warning");
@@ -192,10 +166,10 @@ export function createTranscriptCommands(R: Runtime) {
     try {await applyTranscriptCommand(s,ctx,res,prepared.raw,prepared.file,`Transcript range ${first} … ${last}`);}
     catch(e) {return notifyUI(ctx,`Transcript range rejected: ${String(e)}. Nothing changed.`,"warning");}
   }
-  async function transcriptRollbackCommand(s:State,ctx:any):Promise<unknown> {
+  async function transcriptRollbackCommand(s:State,ctx:HookCtx):Promise<unknown> {
     if(s.profile==="off")return notifyUI(ctx,"Freehand is off for this session; there is no transcript transaction to roll back.","warning");
     if(s.transcriptBusy)return notifyUI(ctx,"A transcript operation is already in progress; nothing changed.","warning");
-    const owner=transactionOwner(ctx);
+    const owner=R.transactionOwner(ctx);
     if(!owner)return notifyUI(ctx,"Native session identity is unavailable; no transaction can be rolled back.","warning");
     let recovery;
     try {recovery=transcriptRecovery(ctx.sessionManager.getBranch(),owner);}
@@ -212,16 +186,16 @@ export function createTranscriptCommands(R: Runtime) {
     if(r.pendingTransaction?.id===recovery.id)r.pendingTransaction=undefined;
     r.deferred=false;
     if((s.contextAccess??"tool")!=="tool"&&r.path){
-      try {await writeTranscript(s,ctx,rawMessagesFor(s,ctx));}
+      try {await R.writeTranscript(s,ctx,R.rawMessagesFor(s,ctx));}
       catch(e) {return notifyUI(ctx,`Transaction ${recovery.id} was rolled back, but the transcript file could not be rewritten: ${String(e)}.`,"warning");}
     }
     return notifyUI(ctx,`Transcript transaction ${recovery.id} rolled back exactly; the recorded inverse is now active.`,"info");
   }
-  async function meterDetailsCommand(s:State|undefined,ctx:any):Promise<unknown> {
-    if(s)refreshMeasurement(s,ctx);
+  async function meterDetailsCommand(s:State|undefined,ctx:HookCtx):Promise<unknown> {
+    if(s)R.refreshMeasurement(s,ctx);
     return notifyUI(ctx,JSON.stringify(await meterDetails(ctx,s?rt(s).lastMeasurement:undefined),null,2),"info");
   }
-  async function completionCommand(ctx:any,rawArgs:string):Promise<unknown> {
+  async function completionCommand(ctx:HookCtx,rawArgs:string):Promise<unknown> {
     if(!isMainAgent(ctx))return notifyUI(ctx,"The completion check is main-session only; nothing changed.","warning");
     const rest=rawArgs.replace(/^completion\b/i,"").trim();
     const lower=rest.toLowerCase();
@@ -246,7 +220,7 @@ export function createTranscriptCommands(R: Runtime) {
     }
     return notifyUI(ctx,"Usage: /freehand completion | completion set <JSON argv> | completion off","warning");
   }
-  async function imageAttachCommand(ctx:any,rawArgs:string):Promise<unknown> {
+  async function imageAttachCommand(ctx:HookCtx,rawArgs:string):Promise<unknown> {
     let pathText=rawArgs.replace(/^image attach\b/i,"").trim();
     if(!pathText){
       if(typeof ctx.ui?.input!=="function")return notifyUI(ctx,"Image attach needs a path, and interactive input is unavailable. Use the native composer's image paste instead.","warning");

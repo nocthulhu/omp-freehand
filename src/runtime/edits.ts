@@ -1,44 +1,30 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { lstatSync, unlinkSync, rmSync } from "node:fs";
-import { join, isAbsolute, dirname, basename } from "node:path";
+import { notifyUI } from "../ui.ts";
+import { modelKey } from "../common.ts";
+import type { State } from "../common.ts";
+import { ASSISTANT_ID } from "../context.ts";
+import { buildTranscript, cacheEditDecision, emptyStructural } from "../transcript.ts";
+import { countRecordedRequests } from "../context-economics.ts";
+import type { BaseRuntime, FileRuntime, HookCtx } from "./context.ts";
+import type { createToolProfile } from "./profile.ts";
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, isLegacyPreset } from "../settings.ts";
-import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "../settings.ts";
-import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "../reminders.ts";
-import type { FreehandReminderState, FreehandContextReminderDetails } from "../reminders.ts";
-import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest, cleanupEconomicsOf, rememberContextSource } from "../resources.ts";
-import { resolveProfilePath, uiAvailable, compatibility } from "../compat.ts";
-import type { ContextEditMeasurement, RecordedRequest, PulseObservation } from "../resources.ts";
-import { prepareCached } from "../perf.ts";
-import { safeText, updateStatus, clearUI, updateUiPulse, choose, chooseSettingsPage, choosePresetByGoal, managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, controlCenter, notifyUI, finishWorkspaceDraft, workspacePresetAction } from "../ui.ts";
-import type { NativeSettingChange, SettingsPage, PresetManagerResult } from "../ui.ts";
-import { openSettingsWorkspace } from "../settings-workspace.ts";
-import type { WorkspaceAction, WorkspaceActionOptions, WorkspaceTab } from "../settings-workspace.ts";
-import { explainConfiguration } from "../guidance.ts";
-import { TOOL, ENTRY, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown, finite } from "../common.ts";
-import type { Profile, Edit, Result, PromptMode, Effort, AssistantRow, State, SavedProfile } from "../common.ts";
-import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextBranch, digest, markerFor, ASSISTANT_ID, assistantIdentity, assistantBlocks, recordedAssistants, assistantAllowed, assistantCandidates, replayBytes, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "../context.ts";
-import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision, emptyStructural, prepareTranscriptEdit, prepareTranscriptRange } from "../transcript.ts";
-import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket, countRecordedRequests, formatTokenCount, textTokens } from "../context-economics.ts";
-import type { CleanupEconomics } from "../context-economics.ts";
-import type { TranscriptBuildCache, TranscriptDoc, AdoptResult } from "../transcript.ts";
-import { stageTranscriptTransaction, settleTranscriptTransaction, transcriptRecovery, rollbackTranscriptTransaction } from "../transcript-journal.ts";
-import { createCompletionCheck, parseCompletionCommand } from "../completion-check.ts";
-import { operationHelp, modelDiscovery } from "../capabilities.ts";
-import { stripProjectContext, prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt, writeDescriptiveTemplate, DESCRIPTIVE_TEMPLATE_FILENAME } from "../prompt.ts";
-import type { DescriptiveReport } from "../prompt.ts";
-import { readInterventionSettings } from "../interventions.ts";
-import { SETTING_DOCS } from "../setting-docs.ts";
-import type { DocumentedSetting, SettingDoc } from "../setting-docs.ts";
-import { createNativeAdapter, sessionFileName } from "../native.ts";
-import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "../native.ts";
-import type { Runtime } from "./context.ts";
+// OMP runs notes-backed context windows only while all four tools are active
+// (agent-session EXPERIMENTAL_CONTEXT_REQUIRED_TOOLS). Read-only: Freehand never sets the flag.
+export const OMP_NOTES_TOOLS = ["context_notes", "new_context", "read", "grep"];
 
-export function createUsageEdits(R: Runtime) {
+// The cost/model context both cache-aware edit sites decide from.
+export function cacheDecisionContext(ctx: HookCtx, r: FileRuntime, branch: readonly unknown[]) {
+  return {
+    model: modelKey(ctx), lastModel: r.lastRequestModel ?? null, lastRequestAt: r.lastRequestAt,
+    now: Date.now(), inputCost: ctx.model?.cost?.input, cacheReadCost: ctx.model?.cost?.cacheRead,
+    cacheWriteCost: ctx.model?.cost?.cacheWrite, requestsSoFar: countRecordedRequests(branch),
+  };
+}
+
+type UsageEditsDeps = BaseRuntime & Pick<ReturnType<typeof createToolProfile>, "apply">;
+
+export function createUsageEdits(R: UsageEditsDeps) {
   const native = R.native;
-  const get = R.get;
   const rt = R.rt;
-  const apply = (...a: unknown[]) => R.apply(...a);
   // Pressure (percent) and window from one host usage reading; unknown fields stay null.
   function usageReading(usage: unknown): { pressure: number | null; contextWindow: number | null } {
     if (!usage || typeof usage !== "object") return { pressure: null, contextWindow: null };
@@ -80,20 +66,17 @@ export function createUsageEdits(R: Runtime) {
     return null;
   }
 
-  // OMP runs notes-backed context windows only while all four tools are active
-  // (agent-session EXPERIMENTAL_CONTEXT_REQUIRED_TOOLS). Read-only: Freehand never sets the flag.
-  const OMP_NOTES_TOOLS=["context_notes","new_context","read","grep"];
-  async function readOmpNotes(ctx:any):Promise<boolean|null> {
+  async function readOmpNotes(ctx:HookCtx):Promise<boolean|null> {
     try {return await native.ompFlag?.(ctx,"compactionExperimentalContextManagement")??null;} catch {return null;}
   }
-  async function refreshOmpNotes(s:State,ctx:any) {
+  async function refreshOmpNotes(s:State,ctx:HookCtx) {
     const on=await readOmpNotes(ctx);
     if(on===null||on===s.ompNotes)return;
     const before=s.ompNotes;
     s.ompNotes=on;
     // Other built-in profiles already retain these tools. Custom is an exact list.
     if(s.profile==="bash"&&OMP_NOTES_TOOLS.every(t=>s.original.includes(t))){
-      try {await apply(s,s.profile);} catch(e) {
+      try {await R.apply(s,s.profile);} catch(e) {
         s.ompNotes=before;
         notifyUI(ctx,`Freehand: tool selection unchanged after OMP notes setting changed: ${String(e)}`,"warning");
       }
@@ -102,7 +85,7 @@ export function createUsageEdits(R: Runtime) {
   // Edit timing owns when every context edit reaches the model. With cache-aware timing a
   // new or changed freehand_context edit is held, like a transcript-file edit, until the
   // cache is cold or the edit pays back its cache rebuild; immediate applies it at once.
-  function timedToolEdits(s:State,ctx:any,messages:any[],branch:readonly any[],edits:Map<string,string>):Map<string,string> {
+  function timedToolEdits(s:State,ctx:HookCtx,messages:unknown[],branch:readonly unknown[],edits:Map<string,string>):Map<string,string> {
     const r=rt(s);
     const previous=r.appliedToolEdits;
     const commit=(out:Map<string,string>)=>{r.appliedToolEdits=out;return out;};
@@ -118,12 +101,12 @@ export function createUsageEdits(R: Runtime) {
     let decision;
     try {
       const doc=buildTranscript(messages,branch,new Map([...visible].filter(([id])=>!ASSISTANT_ID.test(id))),emptyStructural(),"safe",{incremental:false});
-      decision=cacheEditDecision({doc,changes:{status:"changed",toolEdits:pending.map(([id,replacement])=>({id,replacement})),omitGroups:[],restoreGroups:[],notes:[],textEdits:[],assistantEdits:[],noteDrops:[],notesChanged:false} as any,model:modelKey(ctx),lastModel:r.lastRequestModel??null,lastRequestAt:r.lastRequestAt,now:Date.now(),inputCost:ctx.model?.cost?.input,cacheReadCost:ctx.model?.cost?.cacheRead,cacheWriteCost:ctx.model?.cost?.cacheWrite,requestsSoFar:countRecordedRequests(branch)});
+      decision=cacheEditDecision({doc,changes:{status:"changed",toolEdits:pending.map(([id,replacement])=>({id,replacement})),omitGroups:[],restoreGroups:[],notes:[],textEdits:[],assistantEdits:[],noteDrops:[],notesChanged:false},...cacheDecisionContext(ctx,r,branch)});
     } catch { return commit(edits); }
     if(decision.apply)return commit(edits);
     const calls=Number.isFinite(decision.breakEvenCalls)?Math.ceil(decision.breakEvenCalls):"∞";
     r.status=`freehand_context edit held (cache-aware edit timing, ~${calls} calls to break even)`;
     return commit(visible);
   }
-  return { usageReading, contextReading, reply, rejectionReason, OMP_NOTES_TOOLS, readOmpNotes, refreshOmpNotes, timedToolEdits };
+  return { usageReading, contextReading, reply, rejectionReason, readOmpNotes, refreshOmpNotes, timedToolEdits };
 }

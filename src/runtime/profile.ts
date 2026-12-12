@@ -1,43 +1,10 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { lstatSync, unlinkSync, rmSync } from "node:fs";
-import { join, isAbsolute, dirname, basename } from "node:path";
+import { TOOL, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools } from "../common.ts";
+import type { Profile, State } from "../common.ts";
+import type { BaseRuntime } from "./context.ts";
+import { OMP_NOTES_TOOLS } from "./edits.ts";
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, isLegacyPreset } from "../settings.ts";
-import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "../settings.ts";
-import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "../reminders.ts";
-import type { FreehandReminderState, FreehandContextReminderDetails } from "../reminders.ts";
-import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest, cleanupEconomicsOf, rememberContextSource } from "../resources.ts";
-import { resolveProfilePath, uiAvailable, compatibility } from "../compat.ts";
-import type { ContextEditMeasurement, RecordedRequest, PulseObservation } from "../resources.ts";
-import { prepareCached } from "../perf.ts";
-import { safeText, updateStatus, clearUI, updateUiPulse, choose, chooseSettingsPage, choosePresetByGoal, managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, controlCenter, notifyUI, finishWorkspaceDraft, workspacePresetAction } from "../ui.ts";
-import type { NativeSettingChange, SettingsPage, PresetManagerResult } from "../ui.ts";
-import { openSettingsWorkspace } from "../settings-workspace.ts";
-import type { WorkspaceAction, WorkspaceActionOptions, WorkspaceTab } from "../settings-workspace.ts";
-import { explainConfiguration } from "../guidance.ts";
-import { TOOL, ENTRY, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown, finite } from "../common.ts";
-import type { Profile, Edit, Result, PromptMode, Effort, AssistantRow, State, SavedProfile } from "../common.ts";
-import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextBranch, digest, markerFor, ASSISTANT_ID, assistantIdentity, assistantBlocks, recordedAssistants, assistantAllowed, assistantCandidates, replayBytes, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "../context.ts";
-import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision, emptyStructural, prepareTranscriptEdit, prepareTranscriptRange } from "../transcript.ts";
-import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket, countRecordedRequests, formatTokenCount, textTokens } from "../context-economics.ts";
-import type { CleanupEconomics } from "../context-economics.ts";
-import type { TranscriptBuildCache, TranscriptDoc, AdoptResult } from "../transcript.ts";
-import { stageTranscriptTransaction, settleTranscriptTransaction, transcriptRecovery, rollbackTranscriptTransaction } from "../transcript-journal.ts";
-import { createCompletionCheck, parseCompletionCommand } from "../completion-check.ts";
-import { operationHelp, modelDiscovery } from "../capabilities.ts";
-import { stripProjectContext, prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt, writeDescriptiveTemplate, DESCRIPTIVE_TEMPLATE_FILENAME } from "../prompt.ts";
-import type { DescriptiveReport } from "../prompt.ts";
-import { readInterventionSettings } from "../interventions.ts";
-import { SETTING_DOCS } from "../setting-docs.ts";
-import type { DocumentedSetting, SettingDoc } from "../setting-docs.ts";
-import { createNativeAdapter, sessionFileName } from "../native.ts";
-import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "../native.ts";
-import type { Runtime } from "./context.ts";
-
-export function createToolProfile(R: Runtime) {
+export function createToolProfile(R: BaseRuntime) {
   const pi = R.pi;
-  const native = R.native;
-  const OMP_NOTES_TOOLS = R.OMP_NOTES_TOOLS;
   async function apply(s: State, profile: Profile, requestedCustom?:string[]) {
     // Keep the full pre-filter native selection across all restricted profiles.
     // Never discover/activate tools that were absent from this baseline.

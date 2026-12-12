@@ -1,43 +1,10 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { lstatSync, unlinkSync, rmSync } from "node:fs";
-import { join, isAbsolute, dirname, basename } from "node:path";
+import { TOOL, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, EFFORTS, modelKey, effortChoices } from "../common.ts";
+import type { State } from "../common.ts";
+import type { BaseRuntime, HookCtx } from "./context.ts";
+import { OMP_NOTES_TOOLS } from "./edits.ts";
 
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, isLegacyPreset } from "../settings.ts";
-import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "../settings.ts";
-import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "../reminders.ts";
-import type { FreehandReminderState, FreehandContextReminderDetails } from "../reminders.ts";
-import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest, cleanupEconomicsOf, rememberContextSource } from "../resources.ts";
-import { resolveProfilePath, uiAvailable, compatibility } from "../compat.ts";
-import type { ContextEditMeasurement, RecordedRequest, PulseObservation } from "../resources.ts";
-import { prepareCached } from "../perf.ts";
-import { safeText, updateStatus, clearUI, updateUiPulse, choose, chooseSettingsPage, choosePresetByGoal, managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, controlCenter, notifyUI, finishWorkspaceDraft, workspacePresetAction } from "../ui.ts";
-import type { NativeSettingChange, SettingsPage, PresetManagerResult } from "../ui.ts";
-import { openSettingsWorkspace } from "../settings-workspace.ts";
-import type { WorkspaceAction, WorkspaceActionOptions, WorkspaceTab } from "../settings-workspace.ts";
-import { explainConfiguration } from "../guidance.ts";
-import { TOOL, ENTRY, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown, finite } from "../common.ts";
-import type { Profile, Edit, Result, PromptMode, Effort, AssistantRow, State, SavedProfile } from "../common.ts";
-import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextBranch, digest, markerFor, ASSISTANT_ID, assistantIdentity, assistantBlocks, recordedAssistants, assistantAllowed, assistantCandidates, replayBytes, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "../context.ts";
-import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision, emptyStructural, prepareTranscriptEdit, prepareTranscriptRange } from "../transcript.ts";
-import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket, countRecordedRequests, formatTokenCount, textTokens } from "../context-economics.ts";
-import type { CleanupEconomics } from "../context-economics.ts";
-import type { TranscriptBuildCache, TranscriptDoc, AdoptResult } from "../transcript.ts";
-import { stageTranscriptTransaction, settleTranscriptTransaction, transcriptRecovery, rollbackTranscriptTransaction } from "../transcript-journal.ts";
-import { createCompletionCheck, parseCompletionCommand } from "../completion-check.ts";
-import { operationHelp, modelDiscovery } from "../capabilities.ts";
-import { stripProjectContext, prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt, writeDescriptiveTemplate, DESCRIPTIVE_TEMPLATE_FILENAME } from "../prompt.ts";
-import type { DescriptiveReport } from "../prompt.ts";
-import { readInterventionSettings } from "../interventions.ts";
-import { SETTING_DOCS } from "../setting-docs.ts";
-import type { DocumentedSetting, SettingDoc } from "../setting-docs.ts";
-import { createNativeAdapter, sessionFileName } from "../native.ts";
-import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "../native.ts";
-import type { Runtime } from "./context.ts";
-
-export function createGrants(R: Runtime) {
+export function createGrants(R: BaseRuntime) {
   const pi = R.pi;
-  const native = R.native;
-  const OMP_NOTES_TOOLS = R.OMP_NOTES_TOOLS;
   // Native selection only. Never activate a tool absent from the pre-filter
   // baseline or an exact, user-authorized session grant. No invocation wrapper.
   function registeredNames():Set<string> {
@@ -45,7 +12,7 @@ export function createGrants(R: Runtime) {
     if(!Array.isArray(rows))throw new Error("Native tool registry unavailable");
     return new Set(rows.filter(t=>typeof t?.name==="string").map(t=>t.name));
   }
-  function dynamicStatus(s:State,ctx:any) {
+  function dynamicStatus(s:State,ctx:HookCtx) {
     const active=pi.getActiveTools(), g=s.dynamicGrant;
     let registered:Set<string>|undefined;
     try {registered=registeredNames();} catch { /* fail closed */ }
@@ -58,7 +25,7 @@ export function createGrants(R: Runtime) {
   }
   // Read-only discovery of the documented prerequisites for native notes-backed
   // rollover. The native host owns effective settings, safety and scheduling.
-  function nativeContextStatus(s:State,ctx:any) {
+  function nativeContextStatus(s:State,ctx:HookCtx) {
     const required=OMP_NOTES_TOOLS;
     const configured=s.ompNotes??null;
     let active:string[];
@@ -86,7 +53,7 @@ export function createGrants(R: Runtime) {
       s.dynamicGrant=undefined;
     } finally {s.dynamicBusy=false;}
   }
-  async function activateDynamic(s:State,ctx:any,params:any,signal?:AbortSignal) {
+  async function activateDynamic(s:State,ctx:HookCtx,params:{id?:string;ids?:string[]},signal?:AbortSignal) {
     if(signal?.aborted)return {changed:false,reason:"Cancelled"};
     if(params.id===undefined&&params.ids===undefined)return dynamicStatus(s,ctx);
     if(s.dynamicBusy)return {changed:false,reason:"Tool selection is busy"};
@@ -136,7 +103,7 @@ export function createGrants(R: Runtime) {
       scope:"Active-agent top-level tool selection only; applies to native, hybrid and bash tool access; custom lists only retain explicitly selected memory tools. Native mounted commands are separate. No backend, retention, scoping or permission settings are changed."};
   }
 
-  function effortStatus(s:State,ctx:any) {
+  function effortStatus(s:State,ctx:HookCtx) {
     const model=modelKey(ctx);
     if(s.effortGrant && s.effortGrant.modelKey!==model) s.effortGrant=undefined;
     const current=pi.getThinkingLevel()??null;

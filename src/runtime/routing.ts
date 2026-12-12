@@ -1,48 +1,30 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { lstatSync, unlinkSync, rmSync } from "node:fs";
-import { join, isAbsolute, dirname, basename } from "node:path";
-
-import { RULE_PRESETS, PRESET_OVERRIDE_KEYS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, readNativeSettings, writeNativeSetting, effectiveUi, loadMode, mergePreferences, resolveModeSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, routingWarnings, settingsConflictKeys, VERSION, isLegacyPreset } from "../settings.ts";
-import type { NativeSettingWriter, ResolvedModeSettings, ResolvedReminderSettings, PluginSettingsApi, AgentScope, NativePreferences, SettingsSnapshot, RulePreset, ModelRule, PresetTarget, RoutingInventory, CustomPresetMap } from "../settings.ts";
-import { createFreehandReminderState, resetFreehandReminderState, observeFreehandAssistantMessage, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "../reminders.ts";
+import { RULE_PRESETS, describeTargetPreset, configForTarget, exactConfigTarget, configuredTargetIds, hasExplicitGlobalSettings, resolveReminderSettings, parseAgentScope, parseModelRules, parseCustomPresets, formatAgentScope, sessionPreset, resolvedPresetPreferences, isLegacyPreset } from "../settings.ts";
+import type { ResolvedReminderSettings, AgentScope, NativePreferences, ModelRule, PresetTarget } from "../settings.ts";
+import { createFreehandReminderState, claimFreehandReminders, freehandProgressReminderText, freehandContextReminderText } from "../reminders.ts";
 import type { FreehandReminderState, FreehandContextReminderDetails } from "../reminders.ts";
-import { usageFrom, resourceLedger, treeResources, footer, observePulse, reclaimableSummary, shouldAlertPulse, meterLine, meterDetails, measureContextEdit, latestRecordedRequest, cleanupEconomicsOf, rememberContextSource } from "../resources.ts";
-import { resolveProfilePath, uiAvailable, compatibility } from "../compat.ts";
-import type { ContextEditMeasurement, RecordedRequest, PulseObservation } from "../resources.ts";
-import { prepareCached } from "../perf.ts";
-import { safeText, updateStatus, clearUI, updateUiPulse, choose, chooseSettingsPage, choosePresetByGoal, managePresets, manageTargetConfigs, editNativeSettings, formatNativeSettingsReview, inactiveSettingNotes, confirmUI, controlCenter, notifyUI, finishWorkspaceDraft, workspacePresetAction } from "../ui.ts";
-import type { NativeSettingChange, SettingsPage, PresetManagerResult } from "../ui.ts";
-import { openSettingsWorkspace } from "../settings-workspace.ts";
-import type { WorkspaceAction, WorkspaceActionOptions, WorkspaceTab } from "../settings-workspace.ts";
-import { explainConfiguration } from "../guidance.ts";
-import { TOOL, ENTRY, KEEP, OMP_COORDINATION_TOOLS, OMP_CHECKPOINT_TOOLS, MEMORY_TOOLS, isRestricted, validateCustomTools, BATCH_ENTRY, EFFORTS, isEffort, modelKey, effortChoices, readProfile, saveProfile, sampleTurn, liveReport, breakdown, finite } from "../common.ts";
-import type { Profile, Edit, Result, PromptMode, Effort, AssistantRow, State, SavedProfile } from "../common.ts";
-import { isResult, textOf, searchRecordedText, textOnly, readEdits, scanContextBranch, digest, markerFor, ASSISTANT_ID, assistantIdentity, assistantBlocks, recordedAssistants, assistantAllowed, assistantCandidates, replayBytes, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "../context.ts";
-import { buildTranscript, writeTranscriptFile, readStructural, applyStructural, adoptTranscript, cacheEditDecision, emptyStructural, prepareTranscriptEdit, prepareTranscriptRange } from "../transcript.ts";
-import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket, countRecordedRequests, formatTokenCount, textTokens } from "../context-economics.ts";
+import { footer, observePulse, reclaimableSummary, cleanupEconomicsOf } from "../resources.ts";
+import type { PulseObservation } from "../resources.ts";
+import { uiAvailable } from "../compat.ts";
+import { updateStatus, clearUI, updateUiPulse } from "../ui.ts";
+import { TOOL, modelKey, finite } from "../common.ts";
+import type { State } from "../common.ts";
+import { adaptiveCleanupAlertKey, cacheIsCold, cleanupSizeBucket } from "../context-economics.ts";
 import type { CleanupEconomics } from "../context-economics.ts";
-import type { TranscriptBuildCache, TranscriptDoc, AdoptResult } from "../transcript.ts";
-import { stageTranscriptTransaction, settleTranscriptTransaction, transcriptRecovery, rollbackTranscriptTransaction } from "../transcript-journal.ts";
-import { createCompletionCheck, parseCompletionCommand } from "../completion-check.ts";
-import { operationHelp, modelDiscovery } from "../capabilities.ts";
-import { stripProjectContext, prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt, writeDescriptiveTemplate, DESCRIPTIVE_TEMPLATE_FILENAME } from "../prompt.ts";
-import type { DescriptiveReport } from "../prompt.ts";
-import { readInterventionSettings } from "../interventions.ts";
-import { SETTING_DOCS } from "../setting-docs.ts";
-import type { DocumentedSetting, SettingDoc } from "../setting-docs.ts";
-import { createNativeAdapter, sessionFileName } from "../native.ts";
-import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "../native.ts";
-import type { Runtime, FileRuntime, AgentContext } from "./context.ts";
+import type { AgentContext, BaseRuntime, FileRuntime, HookCtx } from "./context.ts";
+import type { createUsageEdits } from "./edits.ts";
+import type { createMode } from "./mode.ts";
 
-export function createRouting(R: Runtime) {
+type RoutingDeps = BaseRuntime
+  & Pick<ReturnType<typeof createUsageEdits>, "contextReading">
+  & Pick<ReturnType<typeof createMode>, "promptRouting">;
+
+export type ReminderPlan = { effective: ResolvedReminderSettings; contextMode: ResolvedReminderSettings["contextReminders"] };
+export function createRouting(R: RoutingDeps) {
   const pi = R.pi;
   const options = R.options;
   const isMainAgent = R.isMainAgent;
-  const get = R.get;
   const sessionPresets = R.sessionPresets;
   const rt = R.rt;
-  const contextReading = (...a: unknown[]) => R.contextReading(...a);
-  const reply = (...a: unknown[]) => R.reply(...a);
   function customPresets(prefs?:NativePreferences) {
     const parsed=parseCustomPresets(prefs?.customPresets??"");
     return "error" in parsed?new Map():parsed;
@@ -68,8 +50,8 @@ export function createRouting(R: Runtime) {
   const agentScopeLabel = formatAgentScope;
   const modelRulesLabel = (rules:ModelRule[]) => rules.map(rule=>`${rule.pattern}=${rule.preset}`).join(",") || "none";
   // The preset this session should run with its current agent and model.
-  function targetPreset(ctx:any,prefs?:NativePreferences):PresetTarget {
-    const forced=sessionPresets.get(ctx?.sessionManager?.getSessionId?.());
+  function targetPreset(ctx: HookCtx, prefs?:NativePreferences):PresetTarget {
+    const forced=sessionPresets.get(ctx?.sessionManager?.getSessionId?.() ?? "");
     const custom=customPresets(prefs);
     if(forced&&(isLegacyPreset(forced)||(RULE_PRESETS as readonly string[]).includes(forced)||custom.has(forced)))return {preset:forced,source:"session"};
     // Model config beats role config when both match; the host lists matched roles agent-first.
@@ -103,6 +85,10 @@ export function createRouting(R: Runtime) {
   const refreshPulse = async (ctx:AgentContext|undefined,s:State) => { if(isMainAgent(ctx)) await updateUiPulse(ctx,s,()=>footer(ctx,s,pulseOptions(ctx,s))); };
   const resetUI = (ctx:AgentContext|undefined,s?:State) => { if(isMainAgent(ctx)) clearUI(ctx,s); else if(s){s.uiStatusKnown=false;s.lastUiPulse=undefined;} };
   const telemetryMode = (s: State): "ui" | "auto" | "adaptive" | "manual" | "meter" => s.meter ? "meter" : s.uiPrefs?.uiTelemetry ? "ui" : s.autoTelemetry ? "auto" : s.uiPrefs?.adaptiveTelemetry ? "adaptive" : "manual";
+  // The active-session snapshot explainConfiguration reports on.
+  function explainActive(s: State) {
+    return { profile: s.profile, promptMode: s.promptMode, contextAccess: s.contextAccess ?? "tool", compactionMode: s.compactionMode ?? "native", telemetry: telemetryMode(s), editTiming: s.editTiming ?? "immediate", editsPaused: !!s.editsPaused, promptRouting: R.promptRouting(s) };
+  }
   // Same cadence for tool-result meters and the post-final-reply delivery.
   const meterDue=(s:State,r:FileRuntime,turn:number):boolean=>{
     const interval=Math.max(1,s.uiPrefs?.telemetryInterval??1);
@@ -113,18 +99,17 @@ export function createRouting(R: Runtime) {
   const hasToolCalls=(message:unknown):boolean=>{
     if(!message||typeof message!=="object"||!("content" in message))return false;
     const content=message.content;
-    return Array.isArray(content)&&content.some((part:any)=>part?.type==="toolCall"||part?.type==="tool_use"||part?.type==="functionCall");
+    return Array.isArray(content)&&content.some((part:unknown)=>!!part&&typeof part==="object"&&"type" in part&&(part.type==="toolCall"||part.type==="tool_use"||part.type==="functionCall"));
   };
   const reminderState = (s: State): FreehandReminderState => { const r = rt(s); return r.reminder ??= createFreehandReminderState(Date.now()); };
   const reminderSettingsFor = (s: State): ResolvedReminderSettings => rt(s).reminderSettings ??= resolveReminderSettings(presetPreferences(s));
-  type ReminderPlan = { effective: ResolvedReminderSettings; contextMode: ResolvedReminderSettings["contextReminders"] };
   // Cache warmth for cleanup economics: a pending model switch, or no request on this
   // model within five minutes. The same rule that governs transcript edit timing.
-  const cacheColdNow = (ctx: any, s: State): boolean => {
+  const cacheColdNow = (ctx: (AgentContext & { model?: HookCtx["model"] }) | undefined, s: State): boolean => {
     const r = rt(s);
     return !!s.coldCachePending || cacheIsCold({ model: modelKey(ctx) ?? null, lastModel: r.lastRequestModel ?? null, lastRequestAt: r.lastRequestAt, now: Date.now() });
   };
-  const pulseOptions = (ctx: any, s: State) => ({ coldCache: !!s.coldCachePending, cacheCold: cacheColdNow(ctx, s) });
+  const pulseOptions = (ctx: (AgentContext & { model?: HookCtx["model"] }) | undefined, s: State) => ({ coldCache: !!s.coldCachePending, cacheCold: cacheColdNow(ctx, s) });
   // Economic reason and size class: the key changes when the cleanup changes kind or its size doubles.
   const adaptiveAlertKeyOf = (obs: PulseObservation): string => `${obs.alert.reason}:${cleanupSizeBucket(obs.rec.reclaimableTokens)}`;
   function economicsReport(e: CleanupEconomics) {
@@ -137,9 +122,9 @@ export function createRouting(R: Runtime) {
     };
   }
   // Inspect's cleanup view: the candidates plus the economics the reminder and pulse judge.
-  async function reclaimableReport(ctx: any, s: State, edits: Map<string, string>) {
+  async function reclaimableReport(ctx: HookCtx, s: State, edits: Map<string, string>) {
     const rec = reclaimableSummary(s, edits, { tail: true });
-    const { pressure } = await contextReading(ctx);
+    const { pressure } = await R.contextReading(ctx);
     const economics = cleanupEconomicsOf(ctx, s, rec, { cold: cacheColdNow(ctx, s), pressure });
     return { ...rec, economics: economics ? economicsReport(economics) : null };
   }
@@ -170,5 +155,5 @@ export function createRouting(R: Runtime) {
     if (claim.context) texts.push(freehandContextReminderText(contextMode === "adaptive" ? "adaptive" : "periodic", s.contextAccess, pi.getActiveTools().includes(TOOL), details));
     return texts.length ? texts.join("\n") : undefined;
   }
-  return { customPresets, agentScopeText, effectiveAgentScope, effectiveModelRules, agentScopeLabel, modelRulesLabel, targetPreset, setActivePreset, presetPreferences, refreshStatus, refreshPulse, resetUI, telemetryMode, meterDue, hasToolCalls, reminderState, reminderSettingsFor, cacheColdNow, pulseOptions, adaptiveAlertKeyOf, economicsReport, reclaimableReport, reminderPlan, claimReminders };
+  return { customPresets, agentScopeText, effectiveAgentScope, effectiveModelRules, agentScopeLabel, modelRulesLabel, targetPreset, setActivePreset, presetPreferences, refreshStatus, refreshPulse, resetUI, telemetryMode, explainActive, meterDue, hasToolCalls, reminderState, reminderSettingsFor, cacheColdNow, pulseOptions, adaptiveAlertKeyOf, economicsReport, reclaimableReport, reminderPlan, claimReminders };
 }

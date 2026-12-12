@@ -1,10 +1,7 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
-import type { NativeSettingWriter, PluginSettingsApi, ModelRule, RoutingInventory } from "./settings.ts";
-import type { NativeAdapter } from "./native.ts";
-import type { resolveProfilePath } from "./compat.ts";
-import { readInterventionSettings } from "./interventions.ts";
 import { createRuntime } from "./runtime/context.ts";
+import type { FreehandOptions } from "./runtime/context.ts";
 import { createRouting } from "./runtime/routing.ts";
 import { createMode } from "./runtime/mode.ts";
 import { createUsageEdits } from "./runtime/edits.ts";
@@ -18,21 +15,12 @@ import { createTurnHooks } from "./runtime/turn-hooks.ts";
 import { createSettingsReload } from "./runtime/settings-reload.ts";
 import { createFreehandCommand } from "./runtime/command.ts";
 
-// OMP's own APIs, passed in by the plugin entry (index.ts) through static
-// imports that OMP maps to its live modules. Absent in tests and old hosts.
-export type FreehandHost = PluginSettingsApi & {
-  getAgentDir?: () => unknown;
-  lookup?: Parameters<typeof readInterventionSettings>[1];
-  findScopedSettings?: (cwd?: string) => unknown;
-  presetRoles?: (ctx: any, rules:readonly ModelRule[]) => readonly string[];
-  matchedRoles?: (ctx: any, roles: readonly string[]) => readonly string[];
-  routingInventory?: (ctx: any, rules:readonly ModelRule[]) => Promise<RoutingInventory>;
-};
-export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettings?:(name:string,cwd:string)=>Promise<unknown>;writeSetting?:NativeSettingWriter;resolvePath?:typeof resolveProfilePath;nativeAdapter?:()=>NativeAdapter;host?:FreehandHost} = {}) {
+export type { FreehandHost } from "./runtime/context.ts";
+export default function freehand(pi: ExtensionAPI, options: FreehandOptions = {}) {
   if(typeof pi?.on!=="function"||typeof pi?.registerCommand!=="function"||typeof pi?.registerTool!=="function"||typeof pi?.getActiveTools!=="function"||typeof pi?.setActiveTools!=="function"||!pi.zod)return;
   const R = createRuntime(pi, options);
   // Groups register their functions on the shared runtime context; later
-  // groups and hooks reach them through context aliases at call time.
+  // groups and hooks reach them through the typed runtime at call time.
   Object.assign(R, createRouting(R));
   Object.assign(R, createMode(R));
   Object.assign(R, createUsageEdits(R));
