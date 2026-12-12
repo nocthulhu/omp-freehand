@@ -4,6 +4,15 @@
   "type": "module",
   "description": "Native-first model autonomy and reversible context management for OMP",
   "license": "MIT",
+  "author": "Ayberk Özden",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nocthulhu/omp-freehand.git"
+  },
+  "homepage": "https://github.com/nocthulhu/omp-freehand#readme",
+  "bugs": {
+    "url": "https://github.com/nocthulhu/omp-freehand/issues"
+  },
   "keywords": [
     "omp",
     "omp-plugin",

@@ -6,20 +6,30 @@ Presets run on a spectrum from pure Freehand to stock OMP (see [Presets](#preset
 
 ## Install
 
-OMP loads the TypeScript entry directly. No build, Node.js installation or `npm install` is needed to run Freehand. Choose one installation method; loading both copies can register duplicate tools.
+OMP loads the TypeScript entry directly. No build, Node.js installation or `npm install` is needed to run Freehand; Git must be on your PATH. Choose one installation method; loading both copies can register duplicate tools.
 
-### OMP Marketplace
-
-From the root of a clean Freehand checkout, add its catalog and install the plugin:
+### From GitHub
 
 ```sh
-omp plugin marketplace add ./
-omp plugin install omp-freehand@freehand-marketplace
+omp plugin install github:nocthulhu/omp-freehand
 omp plugin list
 omp plugin doctor
 ```
 
-For a hosted catalog, replace `./` with the Git repository URL, not the raw JSON URL. The plugin source is relative to the catalog. To uninstall, run `omp plugin uninstall omp-freehand@freehand-marketplace`.
+Pin a release with `github:nocthulhu/omp-freehand#v1.0.0`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
+
+### OMP Marketplace
+
+Add the catalog once, then install, update and remove the plugin through it:
+
+```sh
+omp plugin marketplace add nocthulhu/omp-freehand
+omp plugin install omp-freehand@freehand-marketplace
+omp plugin upgrade omp-freehand@freehand-marketplace
+omp plugin uninstall omp-freehand@freehand-marketplace
+```
+
+To test an unpublished checkout, run `omp plugin marketplace add ./` from its root instead.
 
 ### Development link
 
