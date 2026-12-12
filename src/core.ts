@@ -50,6 +50,7 @@ import { createToolProfile } from "./runtime/profile.ts";
 import { createGrants } from "./runtime/grants.ts";
 import { createContextTool } from "./runtime/tool.ts";
 import { createLifecycle } from "./runtime/lifecycle.ts";
+import { createTransactions } from "./runtime/transactions.ts";
 export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boolean;readSettings?:(name:string,cwd:string)=>Promise<unknown>;writeSetting?:NativeSettingWriter;resolvePath?:typeof resolveProfilePath;nativeAdapter?:()=>NativeAdapter;host?:FreehandHost} = {}) {
   if(typeof pi?.on!=="function"||typeof pi?.registerCommand!=="function"||typeof pi?.registerTool!=="function"||typeof pi?.getActiveTools!=="function"||typeof pi?.setActiveTools!=="function"||!pi.zod)return;
   const R = createRuntime(pi, options);
@@ -68,127 +69,8 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
   const { register } = contextTool;
   const lifecycle = createLifecycle(R); Object.assign(R, lifecycle);
   const { scopedRows, sessionSnapshot, restoreProfile, retarget, rebuildNext, rebuiltPrompt, observeCleanupOpportunity, fileStat } = lifecycle;
-  function transactionOwner(ctx:any):string|undefined {
-    const id=ctx?.sessionManager?.getSessionId?.();
-    return typeof id==="string"&&id.length? id : undefined;
-  }
-  function branchMessages(branch:readonly any[]):any[] {
-    return branch.filter((entry:any)=>entry?.type==="message").map((entry:any)=>entry.message);
-  }
-  // The same raw messages feed every visible projection. Never project from an
-  // already-projected array: before and after must differ only by the overlay.
-  function rawMessagesFor(s:State,ctx:HookCtx):any[] {
-    const r=rt(s);
-    if(Array.isArray(r.raw))return r.raw.slice();
-    if(Array.isArray(r.written))return r.written.slice();
-    return branchMessages(ctx.sessionManager.getBranch());
-  }
-  // One tool-result overlay helper for the context hook and for measurements.
-  function applyToolOverlay(input:any[],edits:Map<string,string>,ambiguous?:ReadonlySet<string>):any[] {
-    if(!edits.size)return input;
-    return input.map(m=>{
-      if(!isResult(m)||ASSISTANT_ID.test(m.toolCallId)||!textOnly(m)||!edits.has(m.toolCallId)||ambiguous?.has(m.toolCallId))return m;
-      return {...m,content:[{type:"text" as const,text:edits.get(m.toolCallId)!}]};
-    });
-  }
-  function projectVisible(raw:readonly any[],branch:readonly any[],edits:Map<string,string>,ambiguous?:ReadonlySet<string>):any[] {
-    return applyToolOverlay(applyStructural(raw.slice(),branch,readStructural(branch)),edits,ambiguous);
-  }
-  function measureTransaction(s:State,ctx:any,raw:readonly any[],beforeBranch:readonly any[],afterBranch:readonly any[],editsBefore:Map<string,string>,editsAfter:Map<string,string>,source:string,id?:string):ContextEditMeasurement&{transactionId?:string;source?:string;at?:number} {
-    const before=projectVisible(raw,beforeBranch,editsBefore,s.ambiguousIds);
-    const after=projectVisible(raw,afterBranch,editsAfter,s.ambiguousIds);
-    return {projection:measureContextEdit(before,after),beforeRequest:latestRecordedRequest(ctx),...(id?{transactionId:id}:{}),source,at:Date.now()};
-  }
-  // Stage one transaction, measure it against the same raw messages under the
-  // pre/post overlays, then append exactly one durable entry. Nothing is written
-  // before the measurement succeeds.
-  async function stageAndAppendTransaction(s:State,ctx:any,res:Pick<AdoptResult,"journal"|"revert">,raw:readonly any[],source:string):Promise<{id:string;measurement:ContextEditMeasurement&{transactionId?:string;source?:string;at?:number}}> {
-    const owner=transactionOwner(ctx);
-    if(!owner)throw new Error("Native session identity is unavailable; no transaction was recorded.");
-    const beforeBranch=ctx.sessionManager.getBranch();
-    const editsBefore=readEdits(beforeBranch);
-    const tx=stageTranscriptTransaction(owner,res);
-    const afterBranch=[...beforeBranch,{type:"custom",customType:tx.entry.entryType,data:tx.entry.payload}];
-    const measurement=measureTransaction(s,ctx,raw,beforeBranch,afterBranch,editsBefore,readEdits(afterBranch),source,tx.id);
-    await pi.appendEntry(tx.entry.entryType,tx.entry.payload);
-    const r=rt(s);
-    r.pendingTransaction={owner,id:tx.id};
-    r.lastMeasurement=measurement;
-    return {id:tx.id,measurement};
-  }
-  // Positive native evidence only: a later tool result or a successful assistant
-  // response. Settling is a status marker and never changes the visible overlay.
-  async function settleTransaction(s:State,ctx:any):Promise<boolean> {
-    const r=rt(s);
-    const pending=r.pendingTransaction;
-    if(!pending)return false;
-    const owner=transactionOwner(ctx);
-    if(owner!==pending.owner){r.pendingTransaction=undefined;return false;}
-    let recovery;
-    try {recovery=transcriptRecovery(ctx.sessionManager.getBranch(),pending.owner);} catch {return false;}
-    if(!recovery||recovery.id!==pending.id||recovery.status!=="pending"){r.pendingTransaction=undefined;return false;}
-    try {
-      const entry=settleTranscriptTransaction(pending.owner,pending.id);
-      await pi.appendEntry(entry.entryType,entry.payload);
-      r.pendingTransaction=undefined;
-      return true;
-    } catch(e) {
-      r.status=`transcript transaction settle failed: ${String(e)}`;
-      r.pendingTransaction=undefined;
-      return false;
-    }
-  }
-  // Only the one latest exact same-session pending transaction may be undone
-  // automatically. No Freehand retry follows a provider rejection.
-  async function rollbackLatestTransaction(s:State,ctx:any,reason:string):Promise<boolean> {
-    const r=rt(s);
-    const pending=r.pendingTransaction;
-    if(!pending)return false;
-    const owner=transactionOwner(ctx);
-    if(owner!==pending.owner){r.pendingTransaction=undefined;return false;}
-    let recovery;
-    try {recovery=transcriptRecovery(ctx.sessionManager.getBranch(),pending.owner);} catch {return false;}
-    if(!recovery||recovery.id!==pending.id||recovery.status!=="pending"){r.pendingTransaction=undefined;return false;}
-    const entry=rollbackTranscriptTransaction(pending.owner,recovery);
-    if(!entry){r.pendingTransaction=undefined;r.status="transcript transaction rollback unavailable; review /freehand transcript rollback";return false;}
-    try {
-      await pi.appendEntry(entry.entryType,entry.payload);
-      r.pendingTransaction=undefined;r.deferred=false;
-      r.status=`transcript edit reverted: provider rejected the request (${reason})`;
-      return true;
-    } catch(e) {
-      r.status=`transcript edit revert failed: ${String(e)}`;
-      return false;
-    }
-  }
-  // afterRequest is set only once a later assistant response is actually
-  // recorded on the active branch. The before response is never substituted.
-  function refreshMeasurement(s:State,ctx:any) {
-    const measurement=rt(s).lastMeasurement;
-    if(!measurement||measurement.afterRequest)return;
-    const latest:RecordedRequest=latestRecordedRequest(ctx);
-    if(latest.status!=="recorded"||!latest.entryId)return;
-    const before=measurement.beforeRequest;
-    if(before?.status==="recorded"&&before.entryId!==null&&before.entryId===latest.entryId)return;
-    if(before?.status==="unavailable")return;
-    measurement.afterRequest=latest;
-  }
-  // Resume/start: read persisted transactions but never roll one back. Pending
-  // or review-only edits are reported for an explicit user decision.
-  function reviewRecoveredTransaction(s:State,ctx:any) {
-    const r=rt(s);
-    if(r.recoveryChecked)return;
-    r.recoveryChecked=true;
-    if(!isMainAgent(ctx))return;
-    const owner=transactionOwner(ctx);
-    if(!owner)return;
-    let recovery;
-    try {recovery=transcriptRecovery(ctx.sessionManager.getBranch(),owner);} catch {return;}
-    if(!recovery)return;
-    if(recovery.status==="pending")notifyUI(ctx,`Freehand: transcript transaction ${recovery.id} is persisted but unproven. No automatic rollback was performed. Review it with /freehand transcript rollback.`,"warning");
-    else if(recovery.status==="review-only")notifyUI(ctx,`Freehand: transcript transaction ${recovery.id} is review-only (${recovery.reason??"not reversible here"}). No automatic change was made; review the branch before using /freehand transcript rollback.`,"warning");
-  }
-  // ---- User-invoked commands ----------------------------------------------
+  const transactions = createTransactions(R); Object.assign(R, transactions);
+  const { transactionOwner, rawMessagesFor, applyToolOverlay, stageAndAppendTransaction, settleTransaction, rollbackLatestTransaction, refreshMeasurement } = transactions;
   function transcriptCommandGuard(s:State,ctx:any,needsEditor:boolean):string|undefined {
     if(s.profile==="off")return "Freehand is off for this session; transcript editing is unavailable.";
     if(s.transcriptBusy)return "A transcript operation is already in progress; nothing changed.";
@@ -1634,7 +1516,7 @@ export default function freehand(pi: ExtensionAPI, options: {nativeSettings?:boo
       }
       notifyUI(ctx,"Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback | completion | completion set <JSON argv> | completion off | image attach [path] | effort off | effort <ceiling> | memory | memory native | memory lean | profile save | profile save model | profile apply | profile status | profile forget | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain","warning");
   }
-  Object.assign(R, { transactionOwner, branchMessages, rawMessagesFor, applyToolOverlay, projectVisible, measureTransaction, stageAndAppendTransaction, settleTransaction, rollbackLatestTransaction, refreshMeasurement, reviewRecoveredTransaction, transcriptCommandGuard, editableTranscriptDoc, transcriptFileStillCurrent, transcriptChangeSummary, applyTranscriptCommand, transcriptEditCommand, transcriptGroupChoices, pickTranscriptGroup, transcriptRangeSummary, transcriptRangeCommand, transcriptRollbackCommand, meterDetailsCommand, completionCommand, imageAttachCommand, ensureTranscriptPath, adoptPending, writeTranscript, toolResultBatchKey, skillRegistryRows, commandDescription, reloadPluginSettings, diagnoseRules, activePinMap, staleLiveRuleReferences, MANAGER_DOC_KEYS, ignoredManagerDocs, detectRemovedPresets, commitManagerResult, sharedRoleWarnings, buildWorkspaceOptions, finishWorkspaceResult, openWorkspace, savePluginSettings, managePresetsPage, sessionPreferences, handleRulesCommand, handlePresetCommand, canChoose, canEditSettings, isConfigurationCommand, workspaceTabForPage, configurationPage, handleConfiguration, handleStockCommand, handleCommand });
+  Object.assign(R, { transcriptCommandGuard, editableTranscriptDoc, transcriptFileStillCurrent, transcriptChangeSummary, applyTranscriptCommand, transcriptEditCommand, transcriptGroupChoices, pickTranscriptGroup, transcriptRangeSummary, transcriptRangeCommand, transcriptRollbackCommand, meterDetailsCommand, completionCommand, imageAttachCommand, ensureTranscriptPath, adoptPending, writeTranscript, toolResultBatchKey, skillRegistryRows, commandDescription, reloadPluginSettings, diagnoseRules, activePinMap, staleLiveRuleReferences, MANAGER_DOC_KEYS, ignoredManagerDocs, detectRemovedPresets, commitManagerResult, sharedRoleWarnings, buildWorkspaceOptions, finishWorkspaceResult, openWorkspace, savePluginSettings, managePresetsPage, sessionPreferences, handleRulesCommand, handlePresetCommand, canChoose, canEditSettings, isConfigurationCommand, workspaceTabForPage, configurationPage, handleConfiguration, handleStockCommand, handleCommand });
   pi.registerCommand("freehand",{description:commandDescription,async handler(args,ctx){
     try{await handleCommand(args,ctx);}catch(e){notifyUI(ctx,`Freehand command failed: ${String(e)}`,"warning");}
     finally{const active=get(ctx);if(active){refreshStatus(ctx,active);await refreshPulse(ctx,active);}}
