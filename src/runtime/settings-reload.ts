@@ -33,6 +33,7 @@ import type { DocumentedSetting, SettingDoc } from "../setting-docs.ts";
 import { createNativeAdapter, sessionFileName } from "../native.ts";
 import type { NativeAdapter, NativeContext, PromptTemplateBinding } from "../native.ts";
 import type { Runtime } from "./context.ts";
+import { withSettingsWriteLock } from "./context.ts";
 
 export function createSettingsReload(R: Runtime) {
   const options = R.options;
@@ -41,7 +42,6 @@ export function createSettingsReload(R: Runtime) {
   const get = R.get;
   const sessionPresets = R.sessionPresets;
   const rebuildNext = R.rebuildNext;
-  const withSettingsWriteLock = R.withSettingsWriteLock;
   const customPresets = (...a: unknown[]) => R.customPresets(...a);
   const targetPreset = (...a: unknown[]) => R.targetPreset(...a);
   const resetUI = (...a: unknown[]) => R.resetUI(...a);
