@@ -96,7 +96,7 @@ Every setting in a preset follows one rule based on the preset's place on the Fr
 | Auto-prune | `off` only on Unchained; `native` everywhere else. |
 | Compaction | `freehand` on Unchained, Pure Freehand and Freehand + Basic Tools; `last-resort` on Raw; `native` everywhere else. The reserve stays at the default 95. |
 | Todo reminders, TTSR, intent tracing, shell output | Off on the pure Freehand rungs (shell output raw there); native from Freehand + OMP Tools on. |
-| Policy cues | Off on the Freehand and Raw rungs and where the scenario is headless, a small model or a subagent; on everywhere else. |
+| Policy cues | On for `freehand`, `freehand-core`, `freehand-omp`, `autonomous`, `balanced`, `guided` and `native`. Off for `unchained`, `raw`, `headless`, `lite` and `worker`. |
 | Telemetry | `meter` on the four Freehand rungs; `auto` on Raw and Balanced; `adaptive` for long unattended runs and on Guided; `ui` on Native; `manual` where the scenario is headless, a small model or a subagent. |
 | Meter style | `freehand` where telemetry is meter; `percent` everywhere else. |
 | Edit timing | `cache-aware` on Freehand + OMP Tools, for long unattended and headless runs, and on Balanced; `immediate` everywhere else. |
@@ -133,6 +133,8 @@ omp plugin config set omp-freehand models "@smol=stock,*opus*=freehand-omp"
 The transcript file (`contextAccess=file|both`) is written beside the session's other artifacts as `local://freehand-transcript.json` (subagents in scope get their own `freehand-transcript.<agent>.json`). The model edits it directly; edits are adopted before the next request and at turn end. Invalid edits are rejected whole and reported; if the provider then rejects the request for shape reasons (HTTP 400/413/415/422, invalid request, tool pairing or validation errors), the adopted edit is reverted. Rate limits, 5xx, network errors and aborts revert nothing. Real messages are never reordered, and tool calls and their results are omitted together.
 
 With `editTiming=cache-aware`, an edit is held while the prompt cache is warm unless it touches only recent output or its rebuild cost pays back within the expected remaining requests; `immediate` applies every edit at once. Adaptive context reminders use the same economics: they fire only when at least 8k tokens (or 2% of the window, if larger) of stale output can be removed and the cleanup pays for its cache rebuild (cold cache, high pressure, or payback within the expected remaining requests), and they state the measured cost when catalog prices are known.
+
+When a cleanup alert arrives, `freehand` asks the model to trim stale tool results in the transcript file. `freehand-core` and `freehand-omp` also expose `freehand_context` and explain how to use it. Set `cues=off` to remove this guidance without disabling adaptive reminders.
 
 The meter (`telemetry=meter`) writes one neutral line per interval (turns, context use, tokens and cost when known) through OMP's native `tool_result` channel; it never adds advice. `cues=off` removes Freehand's policy line and any advice in pulses. Telemetry modes are `manual`, `auto`, `adaptive` (a cue only on a trigger: pressure, a cold-cache model switch, or a cleanup that pays back), `ui` (widget only, nothing model-facing) and `meter`.
 

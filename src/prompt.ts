@@ -8,7 +8,7 @@ import { atomicWriteFileSync } from "./fs-utils.ts";
 // Transform only registry-verified skill description rows. Preserve all other
 // lines, including native skill-use instructions and project/always-apply rules.
 // Accept the dedicated XML listing seen at runtime and the native Markdown template.
-export function prepareCatalog(base: string[], hostSkills: unknown) {
+export function prepareCatalog(base: string[], hostSkills: unknown, toolVisible = true) {
   type Hit = { index: number; row: SkillRow; prefix: string };
   const diagnostics = {
     registrySize: 0,
@@ -96,8 +96,11 @@ export function prepareCatalog(base: string[], hostSkills: unknown) {
   for (const hit of hits) out[hit.index] = `${hit.prefix}${hit.row.name}`;
   const first = hits[0].index;
   const newline = lines[first + 1] || "\n";
+  const search = toolVisible
+    ? `search the verified descriptions with ${TOOL} action=skills and query=<keywords>. `
+    : "";
   out[first] =
-    `Skill catalog: search the verified descriptions with ${TOOL} action=skills and query=<keywords>. Read applicable skill:// entries before proceeding; native skill rules still apply.${newline}${out[first]}`;
+    `Skill catalog: ${search}Read applicable skill:// entries before proceeding; native skill rules still apply.${newline}${out[first]}`;
   const prepared = out.join("");
   if (prepared.length >= base[i].length) return unchanged("catalog-not-smaller", rows);
   const blocks = base.slice();
@@ -975,9 +978,10 @@ function descriptiveSkillSource(blocks: string[]): string[] {
 // a listing when the base carries no section.
 function descriptiveSkills(
   sections: string[],
-  supplied: string[] | undefined,
-  mode: "off" | "catalog" | "full",
+  opts: DescriptiveOptions,
+  catalog: SkillRow[],
 ): { blocks: string[]; status: string } {
+  const { skills: mode, skillBlocks: supplied } = opts;
   if (mode === "off") return { blocks: [], status: "skills-off" };
   const original = sections.filter((section) => typeof section === "string" && section.trim());
   const extra = Array.isArray(supplied)
@@ -1002,8 +1006,10 @@ function descriptiveSkills(
   if (!source.length) return { blocks: [], status: "skills-absent" };
   if (!registry.length) registry = descriptiveSkillRegistry(source);
   if (!registry.length) return { blocks: source, status: "catalog-fallback:empty-registry" };
-  const prepared = prepareCatalog(source, registry);
+  const toolVisible = opts.contextAccess !== "file";
+  const prepared = prepareCatalog(source, registry, toolVisible);
   if (prepared.status !== "prepared") return { blocks: source, status: `catalog-fallback:${prepared.status}` };
+  if (toolVisible) for (const row of prepared.rows) catalog.push(row);
   return { blocks: prepared.blocks, status: "skills-catalog" };
 }
 
@@ -1016,13 +1022,14 @@ function descriptiveResidualBlocks(
   opts: DescriptiveOptions,
   kept: string[],
   offsets: number[],
+  catalog: SkillRow[],
 ): string[] {
   const out: string[] = [];
   for (let n = 0; n < blocks.length; n++) {
     let block = blocks[n];
     const skills = descriptiveSkillsSection(block);
     if (skills.block) {
-      const result = descriptiveSkills([skills.block], opts.skillBlocks, opts.skills);
+      const result = descriptiveSkills([skills.block], opts, catalog);
       for (const skillBlock of result.blocks) {
         const clean = skillBlock.trim();
         if (!clean) continue;
@@ -1097,7 +1104,8 @@ export function stripProjectContext(base: string[]): { blocks: string[]; removed
 export function buildDescriptivePrompt(
   base: string[],
   opts: DescriptiveOptions,
-): { blocks: string[]; report: DescriptiveReport } {
+): { blocks: string[]; report: DescriptiveReport; catalog?: SkillRow[] } {
+  const catalog: SkillRow[] = [];
   const originalChars =
     Array.isArray(base) && base.every((block) => typeof block === "string") ? base.join("\n").length : 0;
   const fallback = (status: string): { blocks: string[]; report: DescriptiveReport } => ({
@@ -1135,12 +1143,15 @@ export function buildDescriptivePrompt(
         const tail = head.slice(expected.length).trim();
         if (tail) {
           out[0] = expected;
-          out.push(...descriptiveResidualBlocks([tail], opts, kept, [0]));
+          out.push(...descriptiveResidualBlocks([tail], opts, kept, [0], catalog));
         }
       }
-      out.push(...descriptiveResidualBlocks(base.slice(1), opts, kept, base.map((_, index) => index).slice(1)));
+      out.push(
+        ...descriptiveResidualBlocks(base.slice(1), opts, kept, base.map((_, index) => index).slice(1), catalog),
+      );
       return {
         blocks: out,
+        catalog,
         report: {
           mode: "descriptive",
           status: "already-descriptive",
@@ -1190,7 +1201,7 @@ export function buildDescriptivePrompt(
       }
       return block;
     });
-    const skillResult = descriptiveSkills(skillSections, opts.skillBlocks, opts.skills);
+    const skillResult = descriptiveSkills(skillSections, opts, catalog);
     const out: string[] = [
       descriptiveText(
         opts.transcriptPath,
@@ -1234,6 +1245,7 @@ export function buildDescriptivePrompt(
     const status = skillResult.status.startsWith("catalog-fallback") ? "prepared-catalog-fallback" : "prepared";
     return {
       blocks: out,
+      catalog,
       report: { mode: "descriptive", status, keptSections: kept, originalChars, preparedChars: out.join("\n").length },
     };
   } catch {

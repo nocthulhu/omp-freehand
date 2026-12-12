@@ -814,7 +814,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
         skillBlocks: skillRegistryRows(ctx.skills),
         transcriptScope: s.transcriptScope,
       });
-      s.catalog = [];
+      s.catalog = d.catalog ?? [];
       s.promptReport = undefined;
       fr.descriptive = d.report;
       refreshStatus(ctx, s, modelKey(ctx), isMainAgent(ctx));
@@ -826,7 +826,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
     const { prepared, tactics, report } = prepareCached(s, base, ctx.skills, () => {
       const prepared =
         s.skillMode === "catalog"
-          ? prepareCatalog(base, ctx.skills)
+          ? prepareCatalog(base, ctx.skills, toolVisible)
           : { blocks: base, rows: [], status: "full-prompt", diagnostics: undefined };
       const originalChars = base.join("\n").length;
       const tactics = prepareSelectedTactics(prepared.blocks, s.promptMode);

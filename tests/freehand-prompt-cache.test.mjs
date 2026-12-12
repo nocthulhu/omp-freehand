@@ -5,6 +5,7 @@ import path from "node:path";
 import freehand from "../src/core.ts";
 import { prepareCatalog, prepareSelectedTactics } from "../src/prompt.ts";
 import { prepareCached, promptCacheKey } from "../src/perf.ts";
+import { stockPrompt } from "./fixtures/prompt-descriptive.ts";
 import { model, host, j } from "./helpers/freehand-host.mjs";
 
 test("exact prompt cache hit, detects text or registry mutation", () => {
@@ -161,4 +162,34 @@ test("compaction freehand/last-resort map to session-only native overrides; nati
   await h.run("compaction reserve 90");
   assert.equal(syncs.at(-1).compactionReserve, 90);
   await h.events.session_shutdown({}, h.ctx);
+});
+
+test("a cached skill catalog only recommends the context tool while it is available", async (t) => {
+  const h = await host(t, { config: { preset: "balanced", cues: "off" } });
+  const description = "Reviews code changes for correctness. ".repeat(8).trim();
+  h.ctx.skills = [{ name: "review", description }];
+  const base = [`<skills>\n- review: ${description}\n</skills>`];
+  const prompt = async () => (await h.prep(base)).systemPrompt.join("\n");
+  assert.match(await prompt(), /freehand_context action=skills/);
+  await h.run("access file");
+  const file = await prompt();
+  assert.doesNotMatch(file, /freehand_context/);
+  assert.match(file, /skill:\/\//);
+  assert.match(file, /- review/);
+  await h.run("access both");
+  assert.match(await prompt(), /freehand_context action=skills/);
+});
+
+test("descriptive presets expose the skill descriptions they replace with a search hint", async (t) => {
+  for (const preset of ["freehand-core", "freehand-omp"]) {
+    const h = await host(t, { config: { preset } });
+    const prompt = await h.prep([stockPrompt]);
+    assert.match(prompt.systemPrompt.join("\n"), /freehand_context action=skills/);
+    const found = j(await h.execute({ action: "skills", query: "maintainability" }));
+    assert.equal(found.status, "prepared");
+    assert.equal(found.results[0].name, "review");
+    assert.match(found.results[0].description, /Reviews code changes/);
+    await h.prep(["unrecognized template"]);
+    assert.equal(j(await h.execute({ action: "skills" })).total, 0);
+  }
 });

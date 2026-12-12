@@ -10,7 +10,7 @@ const PURE_FREEHAND = {
   skillMode: "catalog",
   memoryMode: "lean",
   telemetry: "meter",
-  cues: "off",
+  cues: "on",
   contextAccess: "file",
   compaction: "freehand",
   compactionMode: "freehand",
@@ -66,6 +66,7 @@ export const PRESETS = {
   off: { profile: "off", promptMode: "normal", skillMode: "full", memoryMode: "native", autoTelemetry: false },
   unchained: {
     ...PURE_FREEHAND,
+    cues: "off",
     skillMode: "off",
     transcriptScope: "full",
     autoPrune: "off",

@@ -199,7 +199,7 @@ export function createContextTool(R: ToolDeps) {
           JSON.stringify(
             {
               mode: s.skillMode,
-              status: s.promptReport?.status ?? "not-prepared",
+              status: s.promptReport?.status ?? (s.catalog.length ? "prepared" : "not-prepared"),
               query,
               total: rows.length,
               offset,

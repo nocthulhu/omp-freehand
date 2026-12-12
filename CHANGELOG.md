@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `freehand`, `freehand-core` and `freehand-omp` now explain how to act on context cleanup alerts. Set `cues=off` to opt out. `unchained` still omits this guidance.
 - Scenario presets: `headless` for non-interactive runs (CI, scripts), `lite` for small or cheap models, and `worker` for subagents.
 - Cost-gated context reminders and cache-aware edit timing now share one model: cleanup or an edit goes ahead only when it repays its prompt-cache rebuild within the expected remaining requests, when the cache is cold, or under pressure. Adaptive reminders state the measured cost when catalog prices are known. `freehand-omp` now defaults to cache-aware edit timing.
 - `freehand_context` drop accepts 1–100 exact IDs in a single reversible entry and reports skipped IDs by reason; it fails only when none can be dropped. Restore and reset accept up to 100 IDs as well.

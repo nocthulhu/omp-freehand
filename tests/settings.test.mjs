@@ -111,6 +111,7 @@ test("presets freehand and freehand-core map to the documented runtime shape", (
   assert.equal(unchained.skillMode, "off");
   assert.equal(unchained.transcriptScope, "full");
   assert.equal(unchained.autoPrune, "off");
+  assert.equal(unchained.cues, "off");
   const freehand = resolvePreferences({ preset: "freehand" });
   assert.equal(freehand.profile, "bash");
   assert.equal(freehand.skillMode, "catalog");
@@ -123,7 +124,7 @@ test("presets freehand and freehand-core map to the documented runtime shape", (
   assert.equal(resolveModeSettings({ preset: "freehand" }).editTiming, "immediate");
   assert.equal(freehand.promptMode, "descriptive");
   assert.equal(resolveModeSettings({ preset: "freehand" }).meter, true);
-  assert.equal(freehand.cues, "off");
+  assert.equal(freehand.cues, "on");
   assert.equal(freehand.contextAccess, "file");
   assert.equal(resolveModeSettings({ preset: "freehand" }).transcriptScope, "safe");
   const core = resolvePreferences({ preset: "freehand-core" });
@@ -148,7 +149,7 @@ test("freehand-omp, headless, lite and worker resolve to their stated settings a
   assert.equal(freehandOmp.skillMode, "catalog");
   assert.equal(freehandOmp.memoryMode, "native");
   assert.equal(freehandOmp.telemetry, "meter");
-  assert.equal(freehandOmp.cues, "off");
+  assert.equal(freehandOmp.cues, "on");
   assert.equal(freehandOmp.contextAccess, "both");
   assert.equal(resolveModeSettings({ preset: "freehand-omp" }).transcriptScope, "safe");
   assert.equal(freehandOmp.compactionMode, "native");
@@ -257,7 +258,7 @@ test("resolveModeSettings has documented defaults, explicit values and preset va
   assert.equal(resolveModeSettings({ preset: "freehand" }).compactionMode, "freehand");
   assert.equal(resolveModeSettings({ preset: "freehand" }).meter, true);
   assert.equal(resolveModeSettings({ preset: "freehand" }).reminders, "off");
-  assert.equal(resolveModeSettings({ preset: "freehand" }).cues, "off");
+  assert.equal(resolveModeSettings({ preset: "freehand" }).cues, "on");
   assert.equal(resolveModeSettings({ preset: "freehand" }).contextAccess, "file");
   assert.equal(resolveModeSettings({ preset: "freehand-core" }).contextAccess, "both");
   assert.equal(resolveModeSettings({ preset: "freehand-core" }).reminders, "off");
@@ -429,7 +430,7 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "bash",
       "catalog",
       "lean",
-      "off",
+      "on",
       "off",
       "off",
       "off",
@@ -451,7 +452,7 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "hybrid",
       "catalog",
       "lean",
-      "off",
+      "on",
       "off",
       "off",
       "off",
@@ -473,7 +474,7 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "native",
       "catalog",
       "native",
-      "off",
+      "on",
       "native",
       "native",
       "native",

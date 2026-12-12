@@ -1,6 +1,6 @@
 // Exact bounded single-entry cache: no stale-by-object-identity assumptions.
 export type PromptCache = {
-  key: { base: string[]; skills: string[] | null; mode: string; skillMode: string };
+  key: { base: string[]; skills: string[] | null; mode: string; skillMode: string; toolVisible: boolean };
   value: any;
 };
 export function promptCacheKey(
@@ -8,6 +8,7 @@ export function promptCacheKey(
   skills: unknown,
   mode: string,
   skillMode: string,
+  toolVisible = true,
 ): PromptCache["key"] | null {
   let chars = 0;
   if (base.length > 128) return null;
@@ -28,12 +29,18 @@ export function promptCacheKey(
       rows.push(s.name, s.description);
     }
   }
-  return { base: base.slice(), skills: rows, mode, skillMode };
+  return { base: base.slice(), skills: rows, mode, skillMode, toolVisible };
 }
 const same = (a: string[] | null, b: string[] | null) =>
   a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]));
 export function samePromptKey(a: PromptCache["key"], b: PromptCache["key"]) {
-  return a.mode === b.mode && a.skillMode === b.skillMode && same(a.base, b.base) && same(a.skills, b.skills);
+  return (
+    a.mode === b.mode &&
+    a.toolVisible === b.toolVisible &&
+    a.skillMode === b.skillMode &&
+    same(a.base, b.base) &&
+    same(a.skills, b.skills)
+  );
 }
 export function prepareCached(s: any, base: string[], skills: unknown, compute: () => any) {
   const stats = (s.perf ??= {
@@ -44,7 +51,10 @@ export function prepareCached(s: any, base: string[], skills: unknown, compute: 
     contextMessages: 0,
     branchEntries: 0,
   });
-  const key = s.uiPrefs?.promptCache === false ? null : promptCacheKey(base, skills, s.promptMode, s.skillMode);
+  const key =
+    s.uiPrefs?.promptCache === false
+      ? null
+      : promptCacheKey(base, skills, s.promptMode, s.skillMode, s.contextAccess !== "file");
   if (key && s.promptCache && samePromptKey(key, s.promptCache.key)) {
     stats.promptHits++;
     return s.promptCache.value;

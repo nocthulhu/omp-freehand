@@ -5,11 +5,12 @@ import { text, call, usage, host } from "./helpers/freehand-host.mjs";
 
 test("meter: one neutral line per turn via tool_result additionalContext; cues off removes policy", async (t) => {
   const h = await host(t, {
-    config: { preset: "freehand-core", memoryMode: "native", telemetryInterval: 3 },
+    config: { preset: "freehand-core", memoryMode: "native", telemetryInterval: 3, cues: "off" },
   });
   assert(h.selection.includes("freehand_context"));
   const p = await h.prep();
   assert(!p.systemPrompt.some((b) => /Freehand is optional/.test(b)));
+  assert(!p.systemPrompt.some((b) => /Context hygiene is the model's job/.test(b)));
   const end = (i) =>
     h.events.turn_end(
       {
