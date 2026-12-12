@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { freehand, plugin, compatibility, stageTranscriptTransaction, BATCH_ENTRY, readEdits, statusLine, safeText, notifyUI, text, usage, legacy, model, sample, z, host, j, transactionRollbacks } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import plugin from '../src/index.ts';
+import { compatibility } from '../src/compat.ts';
+import { stageTranscriptTransaction } from '../src/transcript-journal.ts';
+import { BATCH_ENTRY } from '../src/common.ts';
+import { readEdits } from '../src/context.ts';
+import { statusLine, safeText, notifyUI } from '../src/ui.ts';
+import { text, usage, legacy, model, sample, z, host, j, transactionRollbacks } from './helpers/freehand-host.mjs';
 
 test('headless startup: native selection, no dialogs/widgets, no precompact hook',async t=> {
   const h=await host(t,{saved:legacy});

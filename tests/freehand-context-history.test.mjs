@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ENTRY, BATCH_ENTRY, scanContextBranch, readEdits, historySearch, textOf, eligible, text, result, msg, model, sample, host, j } from './helpers/freehand-host.mjs';
+import { ENTRY, BATCH_ENTRY } from '../src/common.ts';
+import { scanContextBranch, readEdits, historySearch, textOf, eligible } from '../src/context.ts';
+import { text, result, msg, model, sample, host, j } from './helpers/freehand-host.mjs';
 
 test('combined branch scan parity including inactive ambiguity and removals',()=> {
   const branch=[...sample(),{type:'custom',customType:ENTRY,data:{id:'a',replacement:'short'}},{type:'custom',customType:BATCH_ENTRY,data:{edits:[{id:'a',replacement:null},{id:'b',replacement:'small'}]}},{id:'r4',type:'message',message:result('c','grep','duplicate')}];

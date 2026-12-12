@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { freehand, text, call, usage, host } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import { text, call, usage, host } from './helpers/freehand-host.mjs';
 
 test('meter: one neutral line per turn via tool_result additionalContext; cues off removes policy',async t=> {
   const h=await host(t,{native:true,config:{preset:'freehand-core',memoryMode:'native',telemetryInterval:3}});

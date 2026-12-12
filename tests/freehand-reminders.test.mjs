@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { freehand, text, call, result, msg, usage, model, temp, sample, host, j, silentReply, visibleReply } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import { text, call, result, msg, usage, model, temp, sample, host, j, silentReply, visibleReply } from './helpers/freehand-host.mjs';
 
 test('reminders command toggles a native todo.reminders override',async t=> {
   const syncs=[];

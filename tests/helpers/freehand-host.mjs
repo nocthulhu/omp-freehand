@@ -3,29 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import freehand from '../../src/core.ts';
-import plugin from '../../src/index.ts';
 import { saveProfile } from '../../src/common.ts';
 import { SETTINGS_SCHEMA, parseCustomPresets } from '../../src/settings.ts';
 import { SETTING_DOCS } from '../../src/setting-docs.ts';
 import { TRANSCRIPT_TRANSACTION_ENTRY } from '../../src/transcript-journal.ts';
-
-export { freehand, plugin };
-export { SETTINGS_SCHEMA };
-export {
-  validateNativePreferences, mergePreferences, readNativeSettings, writeNativeSetting,
-  loadMode, effectiveUi, PRESETS, parseCustomPresets,
-} from '../../src/settings.ts';
-export { SETTING_DOCS } from '../../src/setting-docs.ts';
-export { resolveProfilePath, compatibility } from '../../src/compat.ts';
-export { TRANSCRIPT_TRANSACTION_ENTRY, stageTranscriptTransaction } from '../../src/transcript-journal.ts';
-export { readProfile, saveProfile, validateProfile, normalizeUsage, ENTRY, BATCH_ENTRY } from '../../src/common.ts';
-export { scanContextBranch, readEdits, historySearch, contextGroups, outputDiscovery, textOf, eligible } from '../../src/context.ts';
-export { prepareCatalog, prepareSelectedTactics } from '../../src/prompt.ts';
-export { prepareCached, promptCacheKey, samePromptKey } from '../../src/perf.ts';
-export { treeResources, resourceLedger, usageFrom, reclaimableSummary, shouldAlertPulse } from '../../src/resources.ts';
-export { operationHelp } from '../../src/capabilities.ts';
-export { statusLine, safeText, notifyUI } from '../../src/ui.ts';
-export { readInterventionSettings } from '../../src/interventions.ts';
 
 export const DETAIL = (key, value) =>
   `  ${SETTING_DOCS[key].choices?.[value]?.detail ?? SETTING_DOCS[key].help}`;

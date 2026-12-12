@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { freehand, BATCH_ENTRY, readEdits, text, result, msg, usage, model, z, host, j, transactionEntries, transactionCommits, transactionRollbacks } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import { BATCH_ENTRY } from '../src/common.ts';
+import { readEdits } from '../src/context.ts';
+import { text, result, msg, usage, model, z, host, j, transactionEntries, transactionCommits, transactionRollbacks } from './helpers/freehand-host.mjs';
 
 test('transcript file: shorten and group omission are adopted, journaled and projected',async t=> {
   const h=await host(t,{native:true,config:{preset:'freehand'}});

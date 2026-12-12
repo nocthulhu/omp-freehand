@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
-import { validateNativePreferences, mergePreferences, readNativeSettings, SETTINGS_SCHEMA, loadMode, effectiveUi, SETTING_DOCS, readInterventionSettings, text, legacy, model, host, j } from './helpers/freehand-host.mjs';
+import { validateNativePreferences, mergePreferences, readNativeSettings, SETTINGS_SCHEMA, loadMode, effectiveUi } from '../src/settings.ts';
+import { SETTING_DOCS } from '../src/setting-docs.ts';
+import { readInterventionSettings } from '../src/interventions.ts';
+import { text, legacy, model, host, j } from './helpers/freehand-host.mjs';
 
 test('every setting and choice is documented, and the manifest carries the full text',()=> {
   const m=JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url)));

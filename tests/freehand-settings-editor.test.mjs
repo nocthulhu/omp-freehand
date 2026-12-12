@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { freehand, plugin, writeNativeSetting, host, j } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import plugin from '../src/index.ts';
+import { writeNativeSetting } from '../src/settings.ts';
+import { host, j } from './helpers/freehand-host.mjs';
 
 test('settings editor accepts confirmation, writes one exact value, and reloads before status', async t => {
   const h = await host(t, {ui:true, form:false, native:true, config:{preset:'native'}});

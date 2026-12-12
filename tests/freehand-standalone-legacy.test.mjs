@@ -4,7 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { freehand, validateProfile, normalizeUsage, historySearch, contextGroups, outputDiscovery, eligible, prepareCatalog, prepareSelectedTactics, resourceLedger, usageFrom, operationHelp, usage, legacy, temp, sample, host } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import { validateProfile, normalizeUsage } from '../src/common.ts';
+import { historySearch, contextGroups, outputDiscovery, eligible } from '../src/context.ts';
+import { prepareCatalog, prepareSelectedTactics } from '../src/prompt.ts';
+import { resourceLedger, usageFrom } from '../src/resources.ts';
+import { operationHelp } from '../src/capabilities.ts';
+import { usage, legacy, temp, sample, host } from './helpers/freehand-host.mjs';
 
 test('legacy standalone fixture is unchanged', () => {
   const fixture = fs.readFileSync(new URL('./fixtures/legacy-standalone.ts', import.meta.url));

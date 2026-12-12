@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { freehand, plugin, DETAIL, host, assertNativeForm, j } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import plugin from '../src/index.ts';
+import { DETAIL, host, assertNativeForm, j } from './helpers/freehand-host.mjs';
 
 test('native settings form lists every schema field, current values, and all preset choices', async t => {
   const config = {preset:'native', telemetry:'ui', telemetryInterval:3, statusIndicator:false, discovery:'discoverable'};

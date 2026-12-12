@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { freehand, prepareCatalog, prepareSelectedTactics, prepareCached, promptCacheKey, text, legacy, model, temp, host, j } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import { prepareCatalog, prepareSelectedTactics } from '../src/prompt.ts';
+import { prepareCached, promptCacheKey } from '../src/perf.ts';
+import { text, legacy, model, temp, host, j } from './helpers/freehand-host.mjs';
 
 test('exact prompt cache hit, detects text or registry mutation',()=> {
   let n=0;

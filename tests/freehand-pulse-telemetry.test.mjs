@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateNativePreferences, mergePreferences, effectiveUi, eligible, treeResources, resourceLedger, usageFrom, text, result, msg, usage, legacy, model, temp, host, j } from './helpers/freehand-host.mjs';
+import { validateNativePreferences, mergePreferences, effectiveUi } from '../src/settings.ts';
+import { eligible } from '../src/context.ts';
+import { treeResources, resourceLedger, usageFrom } from '../src/resources.ts';
+import { text, result, msg, usage, legacy, model, temp, host, j } from './helpers/freehand-host.mjs';
 
 test('UI-only pulse never adds model context and is rate limited',async t=> {
   const h=await host(t,{ui:true,native:true,config:{preset:'balanced',telemetry:'ui',telemetryInterval:2}});

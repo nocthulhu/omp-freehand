@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { freehand, validateNativePreferences, parseCustomPresets, readProfile, text, model, host, j, pickStart, EDITOR_KEYS, customEditor, editorOpened, definitionOf } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import { validateNativePreferences, parseCustomPresets } from '../src/settings.ts';
+import { readProfile } from '../src/common.ts';
+import { text, model, host, j, pickStart, EDITOR_KEYS, customEditor, editorOpened, definitionOf } from './helpers/freehand-host.mjs';
 
 test('native control center selection and cancel',async t=> {
   const h=await host(t,{ui:true});

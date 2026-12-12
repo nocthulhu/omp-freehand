@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { freehand, plugin, mergePreferences, readProfile, saveProfile, validateProfile, legacy, model, temp, host, j } from './helpers/freehand-host.mjs';
+import freehand from '../src/core.ts';
+import plugin from '../src/index.ts';
+import { mergePreferences } from '../src/settings.ts';
+import { readProfile, saveProfile, validateProfile } from '../src/common.ts';
+import { legacy, model, temp, host, j } from './helpers/freehand-host.mjs';
 
 test('preset never creates grant or resurrects saved off',()=> {
   assert.equal(mergePreferences(null,false,{preset:'autonomous'}).effortGrant,null);
