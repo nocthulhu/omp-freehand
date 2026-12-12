@@ -8,9 +8,9 @@ import {FREEHAND_SESSION_ACTIONS, inactiveSettingNotes, presetDiff, safeText, pr
 import type {FreehandSessionCommand} from "../ui.ts";
 import type {SwRow, SwRowKind, SwBuiltin, WorkspaceActionOptions} from "./workspace-types.ts";
 import {swKindWords, swManagerDocs, swSessionScope, swPresetHint} from "./workspace-types.ts";
-export function swLine(text: unknown, max = 320): string {
-  return safeText(text, max).replace(/[\r\n\t]+/g, " ").trim();
-}
+import {plural, singleLineText} from "../format.ts";
+export const swLine = singleLineText;
+export const swPlural = plural;
 
 export function swMultiline(text: unknown): string[] {
   const raw = String(text ?? "").replace(/\r\n?/g, "\n");
@@ -21,9 +21,6 @@ export function swCycle(index: number, delta: number, size: number): number {
   return size > 0 ? (index + delta + size) % size : 0;
 }
 
-export function swPlural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
-}
 
 export function swRow(label: string, badge: string, detailTitle: string, detailLines: string[], kind: SwRowKind, search = ""): SwRow {
   return { label, badge, searchText: `${label} ${badge} ${search}`.toLowerCase(), detailTitle, detailLines, kind };

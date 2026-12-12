@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { entryPointMatches } from './lib.mjs';
+export { entryPointMatches };
 
 const plugin = 'omp-freehand';
 const exec = promisify(execFile);
@@ -27,13 +27,6 @@ async function runOmp(args) {
   return runOmpWith(exec, args);
 }
 
-export function entryPointMatches(argvPath, moduleUrl) {
-  try {
-    return realpathSync(argvPath) === realpathSync(fileURLToPath(moduleUrl));
-  } catch {
-    return false;
-  }
-}
 
 function parseArgs(argv) {
   let profile;

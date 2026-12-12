@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 
-import { digest, markerFor } from "../context.ts";
+import { markerFor } from "../context.ts";
+import { sha256Hex as digest, stripBom } from "../fs-utils.ts";
 import { byteSize } from "./file.ts";
 import { docHash } from "./hashing.ts";
 import { isPositionalGroup } from "./locate.ts";
@@ -113,7 +114,7 @@ export function planTranscriptText(text: string, lastDoc: TranscriptDoc, scope: 
   const preflight = transcriptPreflight(lastDoc, scope);
   if (preflight) return rejected(preflight);
   if (typeof text !== "string") return rejected("Transcript text must be a string.");
-  const raw = text.replace(/^\uFEFF/, "");
+  const raw = stripBom(text);
   if (byteSize(raw) > MAX_TRANSCRIPT_FILE_BYTES) return rejected("Transcript exceeds the 32 MiB limit.");
   let doc: any;
   try { doc = JSON.parse(raw); } catch (e: any) { return rejected(`Invalid transcript JSON: ${String(e?.message ?? e)}`); }

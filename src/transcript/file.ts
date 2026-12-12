@@ -3,7 +3,7 @@ import { chmodSync, lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { digest } from "../context.ts";
+import { atomicWriteFileSync, sha256Hex } from "../fs-utils.ts";
 import { docParts, docPrefix, entrySerialization, transcriptOutput } from "./hashing.ts";
 import { MAX_TRANSCRIPT_FILE_BYTES, TRANSCRIPT_VERSION } from "./model.ts";
 import type { TranscriptDoc } from "./model.ts";
@@ -19,7 +19,7 @@ function safeSessionLeaf(sessionId: string): string {
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(safe)) safe = `_${safe}`;
   // A suffix keeps distinct session IDs distinct after lossy sanitization and
   // keeps the path stable for the same input.
-  if (safe !== raw || raw.length > 96) safe = `${safe.slice(0, 80)}-${digest(raw).slice(0, 12)}`;
+  if (safe !== raw || raw.length > 96) safe = `${safe.slice(0, 80)}-${sha256Hex(raw).slice(0, 12)}`;
   return safe;
 }
 
@@ -45,7 +45,7 @@ export function writeTranscriptFile(path: string, doc: TranscriptDoc, opts?: { p
     pretty = parts.pretty;
   } else {
     const compact = doc.entries.map(entry => entrySerialization(entry).compact);
-    hash = digest(`${docPrefix(doc.scope, doc.instructions)}${compact.join(",")}]}`);
+    hash = sha256Hex(`${docPrefix(doc.scope, doc.instructions)}${compact.join(",")}]}`);
     pretty = doc.entries.map(entry => entrySerialization(entry).pretty);
   }
   const dir = dirname(path);
@@ -65,13 +65,7 @@ export function writeTranscriptFile(path: string, doc: TranscriptDoc, opts?: { p
   if (exists && opts?.previousHash !== undefined && opts.previousHash === hash) return hash;
   const output = transcriptOutput(doc, hash, pretty);
   if (byteSize(output) > MAX_TRANSCRIPT_FILE_BYTES) throw new Error("Transcript exceeds the 32 MiB limit");
-  const temp = join(dir, `.transcript-${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temp, output, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(temp, path);
-  } finally {
-    try { unlinkSync(temp); } catch (e: any) { if (e?.code !== "ENOENT") throw e; }
-  }
+  atomicWriteFileSync(path, output, { tempPrefix: ".transcript-" });
   return hash;
 }
 

@@ -8,6 +8,7 @@ import {parseAgentScope} from "./agent-scope.ts";
 import {parseModelRules} from "./model-rules.ts";
 import {parseTargetConfigs} from "./targets.ts";
 import {nativeSettingValueValid} from "./validate.ts";
+import {parseJsonBom} from "../fs-utils.ts";
 // Text settings carry their own grammar; null means valid.
 function nativeTextErrorForCustom(key:NativeSettingKey,text:string,custom?:CustomPresetMap):string|null {
   if(key==="targetConfigs")return parseTargetConfigs(text)?null:"Invalid model or role configs; use the configuration editor.";
@@ -75,7 +76,7 @@ async function readThroughNativeCli(cwd:string):Promise<unknown> {
   const pending=Promise.withResolvers<string>();
   execFile(executable,[...leadArgs,"plugin","config","list",PLUGIN_NAME,"--json"],{cwd,timeout:5000,maxBuffer:256*1024,windowsHide:true,encoding:"utf8",shell:false},(error,stdout)=>error?pending.reject(error):pending.resolve(stdout));
   const raw=await pending.promise;
-  const parsed=JSON.parse(raw.replace(/^\uFEFF/,""));
+  const parsed=parseJsonBom<{settings?:unknown;schema?:{preset?:{type?:unknown};telemetry?:{type?:unknown}}|null}|null>(raw);
   if(!parsed||typeof parsed.settings!=="object"||Array.isArray(parsed.settings)||parsed.schema?.preset?.type!=="enum"||parsed.schema?.telemetry?.type!=="enum")throw new Error("Native CLI response schema mismatch");
   return parsed.settings;
 }

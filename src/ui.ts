@@ -5,9 +5,11 @@ import {SETTING_DOCS} from "./setting-docs.ts";
 import {openConfigEditor} from "./config-editor.ts";
 import {reminderPolicyText} from "./guidance.ts";
 import type {ConfigEditorField,ConfigEditorPreset,ConfigEditorResult} from "./config-editor.ts";
+import { plural, safeText } from "./format.ts";
+import { modelKey } from "./common.ts";
+export { safeText };
+export { modelKey as modelIdentity };
 const UI_KEY="omp-freehand";
-export function modelIdentity(ctx:any):string|null{const provider=ctx?.model?.provider,id=ctx?.model?.id;return typeof provider==="string"&&provider&&typeof id==="string"&&id?`${provider}/${id}`:null;}
-export const safeText=(v:unknown,max=320)=>String(v??"").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,"").slice(0,max);
 export function notifyUI(ctx:any,message:string,level:"info"|"warning"|"error"="info"):void {
   if(typeof ctx?.ui?.notify!=="function")return;
   try{ctx.ui.notify(message,level);}catch{/* optional UI must not interrupt inference */}
@@ -328,7 +330,6 @@ export function targetEditorPresets(prefs:NativePreferences,allowStock:boolean):
 const BASE_SENTINEL="base";
 const baseLabel=(base:RulePreset,key:NativeSettingKey)=>`same as ${base} (${presetValueLabel(key,presetBaseValue(base,key))})`;
 const changeCount=(overrides:NativePreferences,keys:readonly NativeSettingKey[]=PRESET_OVERRIDE_KEYS)=>keys.filter(key=>overrides[key]!==undefined).length;
-const plural=(n:number,word:string)=>`${n} ${word}${n===1?"":"s"}`;
 async function askPresetName(ctx:any,title:string,suggestion:string,taken:Iterable<string>):Promise<string|undefined>{
   if(typeof ctx?.ui?.input!=="function"){notifyUI(ctx,"Text input is unavailable in this OMP session; preset unchanged.","warning");return undefined;}
   const names=[...taken];
@@ -612,7 +613,7 @@ export async function manageTargetConfigs(
   ctx:any,prefs:NativePreferences,inventory:RoutingInventory,
   kind?:"model"|"role",active?:PresetTarget,
 ):Promise<PresetManagerResult|undefined>{
-  const current=modelIdentity(ctx);
+  const current=modelKey(ctx);
   let picked:"model"|"role"|undefined=kind;
   if(!picked){
     const choice=await choose(ctx,"Freehand · Configure",["Roles — config for a model role","Models — exact config for one model"]);

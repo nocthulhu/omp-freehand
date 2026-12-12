@@ -7,6 +7,7 @@ import { join, isAbsolute, dirname } from "node:path";
 import type { SettingsSnapshot, UiPreferences, CueMode, ContextAccess, TranscriptScope, CompactionMode, RemindersMode, TtsrMode, IntentTracingMode, BashOutputMode, AutoPruneMode, MeterStyle, EditTiming } from "./settings.ts";
 import { DEFAULT_PROFILE_PATH } from "./compat.ts";
 import type { PromptCache } from "./perf.ts";
+import { atomicWriteFileSync, parseJsonBom } from "./fs-utils.ts";
 
 // The plugin layers over OMP; OMP retains native authority.
 // No global settings, provider permissions, or compaction policy are changed.
@@ -47,7 +48,7 @@ export const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as c
 export type Effort = typeof EFFORTS[number];
 export type EffortGrant = {modelKey:string; ceiling:Effort};
 export const isEffort = (value:unknown): value is Effort => typeof value === "string" && (EFFORTS as readonly string[]).includes(value);
-export const modelKey = (ctx:any):string|null => typeof ctx.model?.provider === "string" && typeof ctx.model?.id === "string" ? `${ctx.model.provider}/${ctx.model.id}` : null;
+export const modelKey = (ctx:any):string|null => typeof ctx.model?.provider === "string" && ctx.model.provider.length>0 && typeof ctx.model?.id === "string" && ctx.model.id.length>0 ? `${ctx.model.provider}/${ctx.model.id}` : null;
 export function effortChoices(ctx:any):Effort[] {
   const advertised=ctx.model?.thinking?.efforts;
   return Array.isArray(advertised) ? EFFORTS.filter(e=>advertised.includes(e)) : [];
@@ -100,18 +101,15 @@ export function readProfile(profilePath:string|null=DEFAULT_PROFILE_PATH):SavedP
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size>65536) throw new Error("Expected a regular Freehand profile file under 64 KiB");
   const raw=readFileSync(profilePath,"utf8");
   if(Buffer.byteLength(raw,"utf8")>65536) throw new Error("Freehand profile too large");
-  return validateProfile(JSON.parse(raw.replace(/^\uFEFF/,"")));
+  return validateProfile(parseJsonBom(raw));
 }
 export function saveProfile(p:SavedProfile,profilePath:string|null=DEFAULT_PROFILE_PATH) {
   if(!profilePath)throw new Error("Scoped native agent directory unavailable; refusing to write a different profile.");
   const checked=validateProfile(p);
   const payload=JSON.stringify(checked,null,2)+"\n";
   if(Buffer.byteLength(payload,"utf8")>65536) throw new Error("Freehand profile too large");
-  const dir=dirname(profilePath);
-  mkdirSync(dir,{recursive:true,mode:0o700});
-  const temp=join(dir,`.freehand-profile-${randomUUID()}.tmp`);
-  try {writeFileSync(temp,payload,{encoding:"utf8",mode:0o600,flag:"wx"});renameSync(temp,profilePath);}
-  finally {try{unlinkSync(temp);}catch(e:any){if(e?.code!=="ENOENT")throw e;}}
+  mkdirSync(dirname(profilePath),{recursive:true,mode:0o700});
+  atomicWriteFileSync(profilePath,payload,{tempPrefix:".freehand-profile-"});
 }
 export const finite = (n: unknown): number | null => typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
 export function normalizeUsage(u: Record<string, any> | undefined): Pick<Sample, "quality" | "usage"> {

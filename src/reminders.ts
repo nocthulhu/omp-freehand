@@ -5,12 +5,8 @@
 // text present, tool round present). It never sees or retains assistant
 // message content, schedules no work, and stores no process-global state.
 import type { ResolvedReminderSettings } from "./settings.ts";
-import {
-  formatCount,
-  formatMoney,
-  formatTokenCount,
-  paybackPhrase,
-} from "./context-economics.ts";
+import { paybackPhrase } from "./context-economics.ts";
+import { formatCount, formatMoney, formatTokenCount } from "./format.ts";
 import type { CleanupEconomics } from "./context-economics.ts";
 
 export type FreehandReminderState = {

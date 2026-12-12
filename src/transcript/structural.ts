@@ -1,4 +1,4 @@
-import { digest } from "../context.ts";
+import { sha256Hex as digest } from "../fs-utils.ts";
 import { transcriptOverlayRecords } from "../transcript-journal.ts";
 import { currentText, isPositionalGroup, locateMessages, protectedAssistant } from "./locate.ts";
 import { TRANSCRIPT_ENTRY } from "./model.ts";

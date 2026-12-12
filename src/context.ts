@@ -8,6 +8,7 @@ import { ENTRY, BATCH_ENTRY, MAX_TRANSCRIPT_BYTES, MAX_TRANSCRIPT_ROWS, modelKey
 import type { Edit, Result, TranscriptRow, AssistantRow, State } from "./common.ts";
 import { transcriptTransactionParts } from "./transcript-journal.ts";
 import type { TranscriptOverlayRecord } from "./transcript-journal.ts";
+import { parseJsonBom, sha256Hex } from "./fs-utils.ts";
 
 export function isResult(m: unknown): m is Result {
   if (!m || typeof m !== "object") return false;
@@ -72,7 +73,7 @@ export function scanContextBranch(branch:readonly any[],activeIds:ReadonlyMap<st
   return {edits,ambiguous};
 }
 // Explicit export/apply, not a raw session file rewrite. No paths supplied by the model.
-export const digest = (v:string) => createHash("sha256").update(v,"utf8").digest("hex");
+export const digest = sha256Hex;
 export const markerFor = (id:string) => `[FH ${id}; recall]`;
 // A single block identity binds the exact recorded message and block index.
 // All API names are eligible to opt in; unknown provider-owned payloads fail closed.
@@ -521,7 +522,7 @@ export function prepareTranscriptEdits(s:State, edits:Map<string,string>):Edit[]
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size>MAX_TRANSCRIPT_BYTES) throw new Error("Expected a regular transcript file within 1 MiB.");
   const buf=readFileSync(w.path);
   if(buf.length>MAX_TRANSCRIPT_BYTES) throw new Error("Transcript is too large.");
-  const parsed=JSON.parse(buf.toString("utf8").replace(/^\uFEFF/,""));
+  const parsed=parseJsonBom<{format?:unknown;revision?:unknown;results?:Array<{id?:unknown;text?:unknown;tool?:unknown;rawHash?:unknown;visibleHash?:unknown}|null>|null}>(buf.toString("utf8"));
   if(!parsed||parsed.format!=="omp-freehand-transcript-v1"||parsed.revision!==w.revision||!Array.isArray(parsed.results)||parsed.results.length!==w.rows.size) throw new Error("Transcript format, revision or row count changed; export again.");
   const current=new Map(eligible(s).map(m=>[m.toolCallId,m]));
   const seen=new Set<string>();

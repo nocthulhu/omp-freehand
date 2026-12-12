@@ -7,7 +7,6 @@
 // provider account, no credential and no model call.
 // Tests inject `runProcess` / `runRpcProbe`: they never start OMP, use the network or read the real ~/.omp.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { closeSync, createReadStream, openSync, realpathSync, writeSync } from 'node:fs';
 import os from 'node:os';
@@ -15,6 +14,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { sha256Hex as sha256 } from './lib.mjs';
 
 export const SCHEMA = 'omp-freehand-benchmark/v1';
 
@@ -95,7 +95,6 @@ export class UsageError extends Error {
   }
 }
 
-const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 const samePath = (a, b, platform = process.platform) => (platform === 'win32' || platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b);
 

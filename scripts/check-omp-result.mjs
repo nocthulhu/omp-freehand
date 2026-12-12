@@ -3,9 +3,9 @@
 // fixed bound and classification of the OMP session_stop gate, prints one JSON receipt on
 // stdout, and prints a sanitized diagnostic on stderr when the check did not pass.
 import { execFile } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { COMPLETION_CHECK_TIMEOUT_MS, commandFromArgv, runCompletionCommand } from '../src/completion-check.ts';
+import { entryPointMatches } from './lib.mjs';
+export { entryPointMatches };
 
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const KILL_GRACE_MS = 1000;
@@ -105,13 +105,6 @@ export async function runCompletionCli(argv, io = {}) {
   return exitCodeFor(outcome);
 }
 
-export function entryPointMatches(argvPath, moduleUrl) {
-  try {
-    return realpathSync(argvPath) === realpathSync(fileURLToPath(moduleUrl));
-  } catch {
-    return false;
-  }
-}
 
 if (process.argv[1] && entryPointMatches(process.argv[1], import.meta.url)) {
   process.exitCode = await runCompletionCli(process.argv.slice(2));

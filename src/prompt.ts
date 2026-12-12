@@ -6,6 +6,7 @@ import { join, isAbsolute, dirname } from "node:path";
 
 import { TOOL } from "./common.ts";
 import type { SkillRow, PromptMode, TacticsReport } from "./common.ts";
+import { atomicWriteFileSync } from "./fs-utils.ts";
 
 // Transform only registry-verified skill description rows. Preserve all other
 // lines, including native skill-use instructions and project/always-apply rules.
@@ -511,13 +512,7 @@ export function writeDescriptiveTemplate(path:string,opts:DescriptiveOptions):De
   } catch(e:any) {
     if(e?.code!=="ENOENT")throw e;
   }
-  const temp=join(dir,`.freehand-system-prompt-${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temp,content,{encoding:"utf8",mode:0o600,flag:"wx"});
-    renameSync(temp,path);
-  } finally {
-    try{unlinkSync(temp);}catch(e:any){if(e?.code!=="ENOENT")throw e;}
-  }
+  atomicWriteFileSync(path,content,{tempPrefix:".freehand-system-prompt-"});
   return {status:"written",path,chars:content.length};
 }
 

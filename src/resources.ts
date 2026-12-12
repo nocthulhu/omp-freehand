@@ -7,8 +7,9 @@ import { join, isAbsolute, dirname } from "node:path";
 import { finite, normalizeUsage, modelKey } from "./common.ts";
 import type { State } from "./common.ts";
 import { eligible, isResult, markerFor, replayBytes, textOf } from "./context.ts";
-import { adaptiveCleanupThreshold, assessCleanupEconomics, CLEANUP_MIN_TOKENS, countRecordedRequests, formatTokenCount, paybackPhrase, textTokens } from "./context-economics.ts";
+import { adaptiveCleanupThreshold, assessCleanupEconomics, CLEANUP_MIN_TOKENS, countRecordedRequests, paybackPhrase, textTokens } from "./context-economics.ts";
 import type { CleanupEconomics } from "./context-economics.ts";
+import { formatCount, formatDollars, formatTokenCount } from "./format.ts";
 
 export function usageFrom(branch: readonly any[]) {
   const total = { calls:0, reportedCalls:0, partialCalls:0, unknownCalls:0, input:0, output:0, cacheRead:0, cacheWrite:0, reportedCostUSD:0 };
@@ -330,13 +331,6 @@ export async function footer(ctx:any,s:State,opts?:{coldCache?:boolean;cacheCold
 }
 
 // One neutral, model-facing resource line. Values only: no advice or candidates.
-function compactCount(value:number|null):string {
-  if(value===null||!Number.isFinite(value))return "?";
-  const abs=Math.abs(value);
-  if(abs<999.5)return String(Math.round(value));
-  if(abs<999_500)return `${fixed(value/1_000,1)}k`;
-  return `${fixed(value/1_000_000,1)}M`;
-}
 function fixed(value:number,digits:number):string {
   return value.toFixed(digits).replace(/\.0+$/,"").replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,"");
 }
@@ -357,9 +351,6 @@ function sessionStarted(ctx: MeterContext | null | undefined, s: State): unknown
     if (Number.isFinite(parsed)) return parsed;
   } catch { /* fall back to the in-memory start */ }
   return s?.started;
-}
-function commaCount(value:number):string {
-  return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g,",");
 }
 // The latest provider request's input size: the newest assistant usage in the
 // active branch. Missing, zero-filled, or partial usage is unknown, not zero.
@@ -393,7 +384,7 @@ function freehandMeterLine(ctx:any,s:State,context:any,opts:{turn?:number;transc
   const turn=finite(opts?.turn)??observed;
   const started=sessionStarted(ctx,s);
   const elapsed=typeof started==="number"&&Number.isFinite(started)?Math.max(0,Date.now()-started)/60_000:null;
-  const line=`[harness] turn ${turn===null?"?":Math.floor(turn)} | context ${tokens===null?"?":commaCount(tokens)}${window===null?"":` / ${commaCount(window)}`} tokens | total in ${totalIn===null?"?":commaCount(totalIn)} (cached ${cacheRead===null?"?":commaCount(cacheRead)}) out ${out===null?"?":commaCount(out)}${cost===null?"":` | $${cost.toFixed(2)}`} | ${elapsed===null?"?":elapsed.toFixed(1)} min elapsed`;
+  const line=`[harness] turn ${turn===null?"?":Math.floor(turn)} | context ${tokens===null?"?":formatCount(tokens)}${window===null?"":` / ${formatCount(window)}`} tokens | total in ${totalIn===null?"?":formatCount(totalIn)} (cached ${cacheRead===null?"?":formatCount(cacheRead)}) out ${out===null?"?":formatCount(out)}${cost===null?"":` | ${formatDollars(cost)}`} | ${elapsed===null?"?":elapsed.toFixed(1)} min elapsed`;
   return status?`${line} | ${status}`:line;
 }
 export async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptStatus?:string|null;observation?:PulseObservation}):Promise<string> {
@@ -408,11 +399,11 @@ export async function meterLine(ctx:any,s:State,opts?:{turn?:number;transcriptSt
   const recorded="recordedUSD" in ledger?finite(ledger.recordedUSD?.total):null;
   const total="recordedTokens" in ledger?finite(ledger.recordedTokens?.total):null;
   const cache="recordedCachedInputShare" in ledger?finite(ledger.recordedCachedInputShare):null;
-  const cost=recorded===null?"?":`$${recorded.toFixed(2)}`;
+  const cost=recorded===null?"?":formatDollars(recorded);
   const cached=cache===null?"?":`${fixed(cache*100,1)}%`;
   const observed=finite(s?.observedTurns);
   const turn=finite(opts?.turn)??observed;
-  const line=`[meter] turn ${turn===null?"?":Math.floor(turn)} | ctx ${compactCount(tokens)}/${compactCount(window)} (${pressure===null?"?":`${fixed(pressure,1)}%`}) | tok ${compactCount(total)} cached ${cached} | ${cost} | ${elapsedText(sessionStarted(ctx,s))}`;
+  const line=`[meter] turn ${turn===null?"?":Math.floor(turn)} | ctx ${formatTokenCount(tokens)}/${formatTokenCount(window)} (${pressure===null?"?":`${fixed(pressure,1)}%`}) | tok ${formatTokenCount(total)} cached ${cached} | ${cost} | ${elapsedText(sessionStarted(ctx,s))}`;
   return status?`${line} | ${status}`:line;
 }
 

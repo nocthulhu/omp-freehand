@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {readProfile} from '../src/common.ts';
 import {PLUGIN_NAME,validateNativePreferences} from '../src/settings.ts';
+import {parseJsonBom} from '../src/fs-utils.ts';
 const args=process.argv.slice(2);const get=k=>{const i=args.indexOf(k);return i<0?null:args[i+1]??null;};
 const file=get('--profile-file');
 if(!file){console.error('Usage: node --experimental-strip-types scripts/migrate-profile.mjs --profile-file <absolute path> [--apply] [--omp <exe>]');process.exit(2);}
@@ -20,7 +21,7 @@ const omp=get('--omp')??'omp';
 const cli=a=>{let r=spawnSync(omp,a,{encoding:'utf8',windowsHide:true,shell:false,timeout:15000,maxBuffer:256*1024});if(process.platform==='win32'&&r.error?.code==='EINVAL')r=spawnSync(omp,a,{encoding:'utf8',windowsHide:true,shell:true,timeout:15000,maxBuffer:256*1024});return r;};
 const current=cli(['plugin','config','list',PLUGIN_NAME,'--json']);
 if(current.error||current.status!==0)throw Error('Cannot read native settings; no writes performed. Pass --omp <absolute native executable> if needed.');
-let native;try{native=JSON.parse(current.stdout.replace(/^\uFEFF/,''));}catch{throw Error('Unexpected native CLI JSON; no writes performed.');}
+let native;try{native=parseJsonBom(current.stdout);}catch{throw Error('Unexpected native CLI JSON; no writes performed.');}
 if(!native.settings||typeof native.settings!=='object'||Array.isArray(native.settings)||native.schema?.preset?.type!=='enum'||native.schema?.telemetry?.type!=='enum')throw Error('Native plugin schema mismatch; no writes performed.');
 const written=[],skipped=[];
 for(const [key,value] of Object.entries(values)){

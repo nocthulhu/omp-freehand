@@ -5,6 +5,7 @@ import {PRESET_OVERRIDE_KEYS, customPresetsFromPreferences, formatConfigSpec, pa
 import type {CustomPresetDefinition} from "./custom-presets.ts";
 import {effectiveSettingValue} from "./resolve.ts";
 import type {NativePreferences} from "./schema.ts";
+import {pluralWord} from "../format.ts";
 export type ConfigTarget = {kind:"model"|"role";id:string};
 export type TargetConfig = CustomPresetDefinition|"stock";
 type TargetConfigs = {model:Map<string,TargetConfig>;role:Map<string,TargetConfig>};
@@ -64,7 +65,7 @@ export function targetShadowingNotes(prefs:NativePreferences,target:ConfigTarget
   const list=(names:readonly string[])=>names.map(name=>`@${name}`).join(", ");
   if(key.kind==="model"){
     const shadowed=bindings.filter(binding=>binding.model===key.id&&roles.includes(binding.role)).map(binding=>binding.role);
-    if(shadowed.length)notes.push(`Role config${shadowed.length===1?"":"s"} ${list(shadowed)} ${shadowed.length===1?"is":"are"} not used on this model: a model config outranks role configs (they do not merge).`);
+    if(shadowed.length)notes.push(`Role ${pluralWord(shadowed.length,"config")} ${list(shadowed)} ${shadowed.length===1?"is":"are"} not used on this model: a model config outranks role configs (they do not merge).`);
     else if(roles.length)notes.push("Model configs outrank role configs: a session on this model uses this config even when a configured role also runs it (they do not merge).");
   }
   if(key.kind==="role"){

@@ -1,4 +1,5 @@
-import { digest, isResult, textOf } from "../context.ts";
+import { isResult, textOf } from "../context.ts";
+import { sha256Hex as digest } from "../fs-utils.ts";
 import { imageCount, messageParts, roleFor } from "./locate.ts";
 import type { Located, StructuralNote, TranscriptEntry, TranscriptRole, TranscriptScope } from "./model.ts";
 

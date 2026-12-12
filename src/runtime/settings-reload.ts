@@ -14,6 +14,7 @@ import type { createRouting } from "./routing.ts";
 import type { createMode } from "./mode.ts";
 import type { createToolProfile } from "./profile.ts";
 import type { createLifecycle } from "./lifecycle.ts";
+import { pluralWord } from "../format.ts";
 
 type CommandHandlers = {
   handleRulesCommand: (rawArgs: string, ctx: HookCtx, s?: State) => Promise<unknown>;
@@ -165,7 +166,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       for(const name of affectedNames){
         const pins=[...pinMap.values()].filter(p=>p===name).length;
         if(pins>0){
-          notifyUI(ctx,`Preset ${name} is pinned by ${pins} active session${pins===1?"":"s"} (/freehand preset). Run /freehand preset auto in those sessions or re-select, then remove or rename again. No settings were written.`,"warning");
+          notifyUI(ctx,`Preset ${name} is pinned by ${pins} active ${pluralWord(pins,"session")} (/freehand preset). Run /freehand preset auto in those sessions or re-select, then remove or rename again. No settings were written.`,"warning");
           return {committed:0,failure:"active-pin"};
         }
         // A live process override (agents/models) naming the removed/renamed-away

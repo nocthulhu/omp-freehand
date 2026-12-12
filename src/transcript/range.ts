@@ -1,4 +1,5 @@
-import { digest, isResult, textOnly } from "../context.ts";
+import { isResult, textOnly } from "../context.ts";
+import { sha256Hex as digest } from "../fs-utils.ts";
 import { adoptChanges, branchFacts, visibleAt } from "./adopt.ts";
 import type { BranchFacts } from "./adopt.ts";
 import { hasSignature, imageCount, isPositionalGroup, protectedAssistant, roleFor } from "./locate.ts";

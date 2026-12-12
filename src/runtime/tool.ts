@@ -2,7 +2,8 @@ import { usageFrom, resourceLedger, treeResources, footer } from "../resources.t
 import { TOOL, ENTRY, BATCH_ENTRY, isEffort, liveReport, breakdown } from "../common.ts";
 import type { Edit, Result, State } from "../common.ts";
 import { isResult, textOf, searchRecordedText, textOnly, readEdits, markerFor, ASSISTANT_ID, recordedAssistants, assistantAllowed, assistantInspect, eligible, archivedResults, historySearch, outputDiscovery, cacheAwareness, contextGroups, discardTranscript, exportTranscript, prepareTranscriptEdits } from "../context.ts";
-import { formatTokenCount, textTokens } from "../context-economics.ts";
+import { textTokens } from "../context-economics.ts";
+import { formatTokenCount } from "../format.ts";
 import { operationHelp, modelDiscovery } from "../capabilities.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
 import type { createRouting } from "./routing.ts";

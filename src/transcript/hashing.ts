@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import type { Hash } from "node:crypto";
 
-import { digest } from "../context.ts";
+import { createSha256, sha256Hex } from "../fs-utils.ts";
 import type { TranscriptBuildCache, TranscriptDoc, TranscriptEntry, TranscriptRole, TranscriptScope } from "./model.ts";
 
 type EntrySerialization = { id: string; role: TranscriptRole; group: string; editable: boolean; text: string | null; tool: string | undefined; images: number | undefined; compact: string; pretty: string };
@@ -10,7 +9,7 @@ type DocParts = { scope: TranscriptScope; instructions: string; entries: Transcr
 export const docParts = new WeakMap<TranscriptDoc, DocParts>();
 
 export function docHash(doc: Pick<TranscriptDoc, "version" | "scope" | "instructions" | "entries">): string {
-  return digest(JSON.stringify({ version: doc.version, scope: doc.scope, instructions: doc.instructions, entries: doc.entries }));
+  return sha256Hex(JSON.stringify({ version: doc.version, scope: doc.scope, instructions: doc.instructions, entries: doc.entries }));
 }
 
 
@@ -46,7 +45,7 @@ export function hashEntries(scope: TranscriptScope, instructions: string, entrie
     h = states[start]!.copy();
   } else {
     start = 0;
-    h = createHash("sha256").update(prefix);
+    h = createSha256().update(prefix);
     states = [h.copy()];
   }
   for (let index = start; index < entries.length; index++) {

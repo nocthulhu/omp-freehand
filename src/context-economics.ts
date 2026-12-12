@@ -14,6 +14,8 @@
 //
 // Horizon. Copernican median: the remaining requests are about as many as the
 // requests already made, but never fewer than ten.
+import { formatCount, formatMoney, formatTokenCount, pluralWord } from "./format.ts";
+export { formatCount, formatMoney, formatTokenCount };
 
 type CachePriceSource = "model" | "default";
 export type CachePrices = {
@@ -198,27 +200,6 @@ export function countRecordedRequests(branch: readonly unknown[] | null | undefi
   return count;
 }
 
-/** Compact token count: 950, 259k, 1.3M. */
-export function formatTokenCount(value: number): string {
-  if (!Number.isFinite(value)) return "?";
-  const abs = Math.abs(value);
-  if (abs < 999.5) return String(Math.round(value));
-  if (abs < 999_500) return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
-  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-}
-
-/** Dollar amount: $1.89, $0.0042, $0. */
-export function formatMoney(value: number): string {
-  if (!Number.isFinite(value)) return "?";
-  if (value === 0) return "$0";
-  if (Math.abs(value) < 0.0001) return "<$0.0001";
-  return `$${value.toFixed(Math.abs(value) < 0.01 ? 4 : 2)}`;
-}
-
-/** Whole count with thousands separators: 1,300. */
-export function formatCount(value: number): string {
-  return Number.isFinite(value) ? String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : "?";
-}
 
 /** How soon the rebuild is repaid, as a short clause. */
 export function paybackPhrase(economics: CleanupEconomics): string {
@@ -226,5 +207,5 @@ export function paybackPhrase(economics: CleanupEconomics): string {
   if (breakEven <= 0) return "pays at once";
   if (!Number.isFinite(breakEven)) return "per-request savings never repay the cache rebuild at these prices";
   const requests = Math.ceil(breakEven);
-  return `pays back after ≈${formatCount(requests)} ${requests === 1 ? "request" : "requests"}`;
+  return `pays back after ≈${formatCount(requests)} ${pluralWord(requests, "request")}`;
 }

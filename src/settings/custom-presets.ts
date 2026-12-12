@@ -4,6 +4,7 @@ import type {NativePreferences, NativeSettingKey, NativeSettingValue, PresetBase
 import {defineOwnPreset, formatAgentScope, parseAgentScope} from "./agent-scope.ts";
 import {parseModelRules} from "./model-rules.ts";
 import {nativeSettingValueValid} from "./validate.ts";
+import {pluralWord} from "../format.ts";
 export type CustomPresetDefinition = {base:RulePreset;overrides:NativePreferences};
 export type CustomPresetMap = ReadonlyMap<string,CustomPresetDefinition>;
 const CUSTOM_PRESET_NAME=/^(?=.*[a-z0-9])[a-z0-9_-]{1,64}$/;
@@ -108,7 +109,7 @@ export function presetReferences(prefs:NativePreferences,name:string,activeSessi
     let count=0;
     const pins=activeSessionPins instanceof Map?activeSessionPins.values():activeSessionPins;
     for(const preset of pins)if(preset===name)count++;
-    if(count>0)out.push(`${count} active session${count===1?"":"s"} (/freehand preset)`);
+    if(count>0)out.push(`${count} active ${pluralWord(count,"session")} (/freehand preset)`);
   }
   return out;
 }
