@@ -8,7 +8,18 @@ import { BATCH_ENTRY } from "../src/common.ts";
 import { readEdits } from "../src/context.ts";
 import { statusLine, notifyUI } from "../src/ui.ts";
 import { safeText } from "../src/format.ts";
-import { text, usage, model, sample, z, host, j, transactionRollbacks } from "./helpers/freehand-host.mjs";
+import {
+  text,
+  usage,
+  model,
+  sample,
+  msg,
+  z,
+  host,
+  j,
+  transactionCommits,
+  transactionRollbacks,
+} from "./helpers/freehand-host.mjs";
 
 test("headless startup: native selection, no dialogs/widgets, no precompact hook", async (t) => {
   const h = await host(t, {
@@ -238,4 +249,50 @@ test("session_switch to an unseen stock destination restores the native selectio
   current = first;
   await h.events.session_switch({ type: "session_switch", reason: "resume", previousSessionFile: undefined }, h.ctx);
   assert.doesNotMatch(await h.execute({ action: "help" }), /disabled/);
+});
+
+test("transcript editor after session_compact exposes only still-live results, not the stale pre-compaction snapshot", async (t) => {
+  // Tool-only access: the in-memory document is built from the raw snapshot
+  // the last context hook captured, with no transcript file in between.
+  const h = await host(t, { ui: true });
+  assert.match(await h.run("access tool"), /tool only/);
+  await h.observe();
+  // OMP appends the compaction entry (keeping entries from a2 onward) and a
+  // following message, then emits session_compact — all before the next
+  // context hook can refresh the captured snapshot.
+  const compactionEntry = {
+    id: "cmp1",
+    type: "compaction",
+    timestamp: "2026-01-01T00:00:00.000Z",
+    summary: "compacted summary",
+    tokensBefore: 4321,
+    firstKeptEntryId: "a2",
+  };
+  h.branch.push(compactionEntry, msg("u3", "user", "after compaction"));
+  await h.events.session_compact({ type: "session_compact", compactionEntry }, h.ctx);
+  let prefill = "";
+  h.ctx.ui.editor = async (_title, text) => {
+    prefill = text;
+    return undefined;
+  };
+  assert.match(await h.run("transcript edit"), /cancelled/);
+  const exposed = j(prefill);
+  assert.ok(
+    exposed.entries.some((e) => e.id === "c"),
+    "still-live result c remains in the editor",
+  );
+  assert.ok(!exposed.entries.some((e) => e.id === "a" || e.id === "b"), "compacted-away results are not exposed");
+  assert.equal(transactionCommits(h).length, 0);
+  // A still-live result can still be edited as one reversible transaction,
+  // measured against the post-compaction context.
+  h.ctx.ui.editor = async (_title, text) => {
+    prefill = text;
+    const doc = j(text);
+    doc.entries.find((e) => e.id === "c").text = "short c";
+    return JSON.stringify(doc, null, 2);
+  };
+  h.confirmQueue.push(true);
+  assert.match(await h.run("transcript edit"), /applied as one reversible transaction/);
+  assert.ok(!j(prefill).entries.some((e) => e.id === "a" || e.id === "b"));
+  assert.equal(transactionCommits(h).length, 1);
 });

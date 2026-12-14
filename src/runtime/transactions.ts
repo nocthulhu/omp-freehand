@@ -1,3 +1,4 @@
+import { buildSessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { measureContextEdit, latestRecordedRequest } from "../resources.ts";
 import type { ContextEditMeasurement, RecordedRequest } from "../resources.ts";
 import { notifyUI } from "../ui.ts";
@@ -24,21 +25,22 @@ export function createTransactions(R: BaseRuntime) {
     const id = ctx?.sessionManager?.getSessionId?.();
     return typeof id === "string" && id.length ? id : undefined;
   }
-  function branchMessages(branch: readonly unknown[]): unknown[] {
-    return branch
-      .filter(
-        (entry): entry is { type: string; message: unknown } =>
-          !!entry && typeof entry === "object" && "type" in entry && entry.type === "message",
-      )
-      .map((entry) => entry.message);
+  function branchContext(ctx: HookCtx): unknown[] {
+    return buildSessionContext(ctx.sessionManager.getBranch(), undefined, undefined, { model: ctx.model }).messages;
   }
-  // The same raw messages feed every visible projection. Never project from an
-  // already-projected array: before and after must differ only by the overlay.
+  function refreshRawAfterCompaction(s: State, ctx: HookCtx) {
+    const r = rt(s);
+    r.raw = branchContext(ctx);
+    r.written = undefined;
+  }
+  // Never project from an already-projected array: before and after must
+  // differ only by the overlay. The host's branch journal includes history
+  // that is no longer in the context after compaction or a reset boundary.
   function rawMessagesFor(s: State, ctx: HookCtx): unknown[] {
     const r = rt(s);
     if (Array.isArray(r.raw)) return r.raw.slice();
     if (Array.isArray(r.written)) return r.written.slice();
-    return branchMessages(ctx.sessionManager.getBranch());
+    return branchContext(ctx);
   }
   // One tool-result overlay helper for the context hook and for measurements.
   function applyToolOverlay(
@@ -237,7 +239,7 @@ export function createTransactions(R: BaseRuntime) {
   }
   return {
     transactionOwner,
-    branchMessages,
+    refreshRawAfterCompaction,
     rawMessagesFor,
     applyToolOverlay,
     projectVisible,

@@ -31,7 +31,7 @@ type LifecycleDeps = BaseRuntime &
   Pick<ReturnType<typeof createUsageEdits>, "readOmpNotes"> &
   Pick<ToolProfile, "apply" | "syncBaseline"> &
   Pick<ReturnType<typeof createContextTool>, "register"> &
-  Pick<ReturnType<typeof createTransactions>, "reviewRecoveredTransaction">;
+  Pick<ReturnType<typeof createTransactions>, "reviewRecoveredTransaction" | "refreshRawAfterCompaction">;
 
 export function createLifecycle(R: LifecycleDeps) {
   const pi = R.pi;
@@ -446,6 +446,9 @@ export function createLifecycle(R: LifecycleDeps) {
     s.lastFooter = undefined;
     s.coldCachePending = undefined;
     s.lastAlertKey = undefined;
+    // The branch already contains the compaction entry. Refresh the editor’s
+    // context now rather than waiting for the next model request.
+    R.refreshRawAfterCompaction(s, ctx);
     try {
       discardTranscript(s);
     } catch {

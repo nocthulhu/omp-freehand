@@ -96,3 +96,13 @@ declare module "@oh-my-pi/pi-coding-agent/internal-urls/local-root" {
     platform?: string,
   ): string;
 }
+
+// The native session projection resolves compaction and tree boundaries in raw branch entries.
+declare module "@oh-my-pi/pi-coding-agent/session/session-context" {
+  export function buildSessionContext(
+    entries: unknown[],
+    leafId?: string | null,
+    byId?: Map<string, unknown>,
+    options?: { model?: unknown },
+  ): { messages: unknown[] };
+}

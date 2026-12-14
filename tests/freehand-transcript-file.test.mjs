@@ -185,6 +185,7 @@ test("transcript file: cache-aware timing defers a warm-cache break, leaves the 
       message: { role: "user", content: `big ${i} ` + "z".repeat(20000) },
     });
   await h.prep();
+  await h.observe(); // A provider request must happen before the cache is warm.
   const { path: p } = JSON.parse(await h.run("transcript"));
   const doc = JSON.parse(fs.readFileSync(p, "utf8"));
   doc.entries.find((e) => e.id === "a").text = "summary of A";
@@ -210,6 +211,7 @@ test("transcript file: cache-aware timing defers a warm-cache break, leaves the 
 test("transcript file: cache-aware timing applies a warm-cache edit inside the last 8k tokens", async (t) => {
   const h = await host(t, { config: { agents: "main=freehand", editTiming: "cache-aware" } });
   await h.prep();
+  await h.observe(); // A provider request must happen before the cache is warm.
   const { path: p } = JSON.parse(await h.run("transcript"));
   const doc = JSON.parse(fs.readFileSync(p, "utf8"));
   doc.entries.find((e) => e.id === "c").text = "summary of C";
@@ -231,6 +233,7 @@ test("transcript file: immediate timing applies the same warm-cache edit", async
       message: { role: "user", content: `big ${i} ` + "z".repeat(20000) },
     });
   await h.prep();
+  await h.observe(); // A provider request must happen before the cache is warm.
   const { path: p } = JSON.parse(await h.run("transcript"));
   const doc = JSON.parse(fs.readFileSync(p, "utf8"));
   doc.entries.find((e) => e.id === "a").text = "summary of A";

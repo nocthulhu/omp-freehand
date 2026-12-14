@@ -38,7 +38,7 @@ import {
 } from "../transcript.ts";
 import { stripProjectContext, prepareCatalog, prepareSelectedTactics, buildDescriptivePrompt } from "../prompt.ts";
 import { cacheDecisionContext } from "./edits.ts";
-import type { BaseRuntime, HookCtx } from "./context.ts";
+import type { BaseRuntime, FileRuntime, HookCtx } from "./context.ts";
 import type { ReminderPlan, createRouting } from "./routing.ts";
 import type { createMode } from "./mode.ts";
 import type { createUsageEdits } from "./edits.ts";
@@ -199,6 +199,13 @@ export function createTurnHooks(R: TurnHooksDeps) {
     r.writtenStat = R.fileStat(r.path) ?? undefined;
     r.adoptedStat = undefined;
   }
+  // Record an outbound provider request for cache-aware edit timing. Stamp
+  // only after the decisions for that request have read the previous stamp,
+  // so cache expiry and model switches are judged against the prior request.
+  function stampLastRequest(r: FileRuntime, ctx: HookCtx) {
+    r.lastRequestAt = Date.now();
+    r.lastRequestModel = modelKey(ctx) ?? r.lastRequestModel ?? null;
+  }
 
   // Track the in-flight native turn index for the meter. turn_start fires before
   // the turn's tool results; turn_end updates the fallback for hosts that omit it.
@@ -293,16 +300,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
         await R.settleTransaction(s, ctx);
       R.refreshMeasurement(s, ctx);
       if (reverted) {
-        const seen =
-          fr.raw ??
-          fr.written ??
-          ctx.sessionManager
-            .getBranch()
-            .filter(
-              (e): e is { type: string; message: unknown } =>
-                !!e && typeof e === "object" && "type" in e && e.type === "message",
-            )
-            .map((e) => e.message);
+        const seen = fr.raw ?? fr.written ?? R.rawMessagesFor(s, ctx);
         try {
           await writeTranscript(s, ctx, [...seen, ...turnResults.filter((m) => m && !seen.includes(m))]);
           fr.status = `transcript edit reverted: provider rejected the request (${rejection})`;
@@ -314,16 +312,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
         // Adopt the model's edits from this turn first, then rewrite the file so it
         // reflects them plus the new turn.
         await adoptPending(s, ctx);
-        const seen =
-          fr.raw ??
-          fr.written ??
-          ctx.sessionManager
-            .getBranch()
-            .filter(
-              (e): e is { type: string; message: unknown } =>
-                !!e && typeof e === "object" && "type" in e && e.type === "message",
-            )
-            .map((e) => e.message);
+        const seen = fr.raw ?? fr.written ?? R.rawMessagesFor(s, ctx);
         try {
           await writeTranscript(s, ctx, [
             ...seen,
@@ -586,8 +575,16 @@ export function createTurnHooks(R: TurnHooksDeps) {
         }
       }
     }
-    if (s.editsPaused) return finish(input);
+    if (s.editsPaused) {
+      stampLastRequest(r, ctx);
+      return finish(input);
+    }
     const edits = R.timedToolEdits(s, ctx, input, branch, scanned.edits);
+    // This hook runs immediately before the provider request. Stamp it only
+    // after timedToolEdits judged held edits against the previous request:
+    // the first request after cache expiry or a model switch is still cold,
+    // and later requests in the same turn read this stamp as warm.
+    stampLastRequest(r, ctx);
     if (s.layout) rememberContextSource(s.layout, input, edits);
     if (!edits.size) {
       if (ctx.model?.api === "antigravity-acp" && assistantAllowed(s, ctx))
@@ -732,26 +729,14 @@ export function createTurnHooks(R: TurnHooksDeps) {
       // a resumed or fresh session gets its file before the first request.
       await adoptPending(s, ctx);
       try {
-        await writeTranscript(
-          s,
-          ctx,
-          fr.written ??
-            ctx.sessionManager
-              .getBranch()
-              .filter(
-                (e): e is { type: string; message: unknown } =>
-                  !!e && typeof e === "object" && "type" in e && e.type === "message",
-              )
-              .map((e) => e.message),
-        );
+        await writeTranscript(s, ctx, fr.written ?? fr.raw ?? R.rawMessagesFor(s, ctx));
       } catch (e) {
         fr.status = `transcript write failed: ${String(e)}`;
       }
     }
-    // Remember the request boundary for cache-aware edit timing. Adoption
-    // above still sees the previous request's model and timestamp.
-    fr.lastRequestModel = currentModel;
-    fr.lastRequestAt = Date.now();
+    // No request stamp here: before_agent_start runs before the context hook,
+    // which stamps the outbound request after its cache decision (see there).
+    // Adoption above correctly sees the previous request's model and time.
     // A final reply with no tool call had no tool_result to carry its meter.
     // Deliver that line with the next prompt; the host places this message
     // right after the user message. Never repeat a turn already metered.

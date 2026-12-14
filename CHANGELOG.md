@@ -8,6 +8,8 @@
 - File-only skill catalogs retain descriptions. Descriptive prompts return the actual report from both `/freehand prompt` and `freehand_context`.
 - Routing screens distinguish an unsaved draft from the effective fallback. A settings write is no longer called saved if the read-back is unavailable.
 - `/new` applies saved routing to the new session instead of losing Freehand. Reapplying the compaction policy keeps the overrides that enforce Freehand's reserve.
+- Pending cache-aware context edits can take effect on the first request after the cache goes cold or the model changes.
+- The transcript editor stops listing results removed by compaction without waiting for another model request.
 
 ## 1.0.1
 

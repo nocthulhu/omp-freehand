@@ -23,3 +23,13 @@ export const resolveLocalRoot = options => `${options.getArtifactsDir()}/local`;
 export const lookup = undefined;
 export const getPluginSettings = async () => { throw new Error("stub: no native plugin settings"); };
 export const PluginManager = undefined;
+
+// Minimal host projection for fake histories (already in branch order).
+export function buildSessionContext(branch) {
+  const boundary = branch.findLastIndex((entry) => entry.type === "compaction" || entry.type === "reset_boundary");
+  const entry = branch[boundary];
+  const kept = entry?.type === "compaction"
+    ? branch.findIndex((row) => row.id === entry.firstKeptEntryId)
+    : -1;
+  return { messages: branch.slice(kept >= 0 ? kept : boundary + 1).filter((row) => row.type === "message").map((row) => row.message) };
+}
