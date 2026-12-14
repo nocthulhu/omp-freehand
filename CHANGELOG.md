@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.4
+
+- New `skillMode=native` (default fallback for `inherit`, `guided`, `native`, `off`) leaves OMP's `skillful` setting untouched, and new `skillMode=compact` (`/freehand skills compact`) keeps project-local and ungrouped skills visible by bare name while folding foreign-project OMP managed skills (via `x-omp-provenance.projects`) and large prefix families into one searchable summary line. `compact`, `catalog`, and `full` override OMP's `skillful=false` so skills never vanish; when `freehand_context(action="skills")` is active, `full` compacts automatically so full descriptions are never duplicated alongside search, and `off` omits the prompt listing while keeping `action=skills` searchable.
+- Upgraded `freehand_context(action="skills")` local search across skill modes: IDF-weighted token and light-stem ranking with multi-term coverage, project tie-breaking, and family summaries.
+- New opt-in `mcpMode=lazy` (`/freehand mcp lazy`): holds top-level MCP server tools off the active tool list, advertises deferred servers in one line, and lets the model search and enable servers on demand via `freehand_context(action="mcp")`. Fails open when `freehand_context` is hidden (`contextAccess=file`).
+- Preset distribution: `freehand-core`, `freehand-omp`, `raw`, `autonomous`, `headless` and `worker` now default to `skillMode=compact` and `mcpMode=lazy`; `lite` adds `mcpMode=lazy` with `skillMode=off` (zero prompt skill lines, still searchable via `action=skills`); `balanced` uses `skillMode=compact` with `mcpMode=native`; `guided`, `native` and `off` use `skillMode=native` with `mcpMode=native`; `freehand` and `unchained` keep their file-only skill/MCP exposure.
+- Skills and MCP servers stay within what OMP enables: only skills OMP loaded and MCP tools OMP selected are listed, searched or enabled. `/freehand tools custom` picks are no longer held back by `mcpMode=lazy`, and an MCP tool OMP later deselects leaves the baseline.
+
 ## 1.0.3
 
 - A role config now applies to its own agent whatever model that agent runs. The `default` config reaches the main session after you switch its model and its `/tan` clones. A sub-agent keeps the role OMP spawned it with (else its name, else the `@role` its definition asks for, such as scout's `@smol`) when it falls back to or is spawned on another model. Previously these sessions fell back to stock OMP.

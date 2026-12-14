@@ -120,7 +120,7 @@ const state = (patch = {}) => ({
   profile: "context",
   compactionMode: "native",
   compactionReserve: 95,
-  skillMode: "full",
+  skillMode: "native",
   reminders: "native",
   ...patch,
 });
@@ -271,6 +271,25 @@ test("native mode applies no overrides and clears ones already set", async () =>
   assert.equal(host.get("compaction.idleEnabled"), undefined);
   assert.equal(host.get("providers.cacheWarmingStrategy"), undefined);
   assert.equal(host.get("skillful"), undefined);
+});
+
+test("skillMode native leaves skillful untouched; compact/catalog/full set true; off sets false", async () => {
+  const host = fakeHost({ values: { skillful: false } });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  await adapter.sync(ctx, state({ skillMode: "native" }));
+  assert.equal(host.get("skillful"), false, "native leaves OMP skillful=false untouched");
+
+  for (const mode of ["compact", "catalog", "full"]) {
+    await adapter.sync(ctx, state({ skillMode: mode }));
+    assert.equal(host.get("skillful"), true, `${mode} overrides OMP skillful=false`);
+  }
+
+  await adapter.sync(ctx, state({ skillMode: "off" }));
+  assert.equal(host.get("skillful"), false, "off sets skillful=false");
+
+  const restored = await adapter.sync(ctx, state({ skillMode: "native" }));
+  assert(restored.cleared.includes("skillful"), "returning to native clears the skillful override");
+  assert.equal(host.get("skillful"), false, "prior OMP skillful=false value is restored");
 });
 
 test("a prior runtime override is restored on clear; a lower layer is revealed", async () => {

@@ -12,6 +12,19 @@ import {
 import type { State } from "../common.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
 import { OMP_NOTES_TOOLS } from "./edits.ts";
+import { groupMcpTools, searchMcpServers } from "../mcp-lazy.ts";
+import type { McpCatalogSnapshot, McpMode, McpServerGroup } from "../mcp-lazy.ts";
+
+type McpStatus = {
+  mode: McpMode;
+  active: boolean;
+  query?: string;
+  deferred: McpServerGroup[];
+  enabled: McpServerGroup[];
+  totalServers: number;
+  totalTools: number;
+  note: string;
+};
 
 export function createGrants(R: BaseRuntime) {
   const pi = R.pi;
@@ -231,6 +244,144 @@ export function createGrants(R: BaseRuntime) {
         "Effective session effort reported by OMP, not a provider wire measurement. Manual changes remain available. No automatic effort changes or global default writes.",
     };
   }
+  function mcpStatus(s: State, queryRaw?: unknown): McpStatus {
+    const query = typeof queryRaw === "string" ? queryRaw.trim() : "";
+    const active = s.mcpMode === "lazy" && s.profile !== "off" && s.profile !== "custom" && s.contextAccess !== "file";
+    let allTools: unknown[] | undefined;
+    let activeTools: unknown[] | undefined;
+    try {
+      const rows = pi.getAllTools();
+      if (!Array.isArray(rows)) throw new Error("Native tool registry unavailable");
+      allTools = rows;
+    } catch {
+      /* fail closed below */
+    }
+    try {
+      const rows = pi.getActiveTools();
+      if (!Array.isArray(rows)) throw new Error("Native tool selection unavailable");
+      activeTools = rows;
+    } catch {
+      /* fail closed below */
+    }
+    if (!allTools || !activeTools)
+      return {
+        mode: s.mcpMode,
+        active,
+        ...(query ? { query } : {}),
+        deferred: [],
+        enabled: [],
+        totalServers: 0,
+        totalTools: 0,
+        note: "MCP catalog unavailable (native registry or selection unreadable); showing no servers. Lazy MCP state unchanged.",
+      };
+    const snap = groupMcpTools(allTools, s.original, activeTools as string[]);
+    const deferred = query ? searchMcpServers(snap.deferred, query) : snap.deferred;
+    const enabled = query ? searchMcpServers(snap.enabled, query) : snap.enabled;
+    return {
+      mode: s.mcpMode,
+      active,
+      ...(query ? { query } : {}),
+      deferred,
+      enabled,
+      totalServers: snap.servers.size,
+      totalTools: snap.allMcpTools.size,
+      note: active
+        ? "Lazy MCP loading active: deferred servers are in the native baseline but withheld from the active selection until enabled for this session (action=mcp, operation=enable)."
+        : "Lazy MCP loading is off or unavailable for this session; listed servers reflect the current native active selection.",
+    };
+  }
+  async function enableMcpServers(
+    s: State,
+    params: { id?: string; ids?: string[] },
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    if (signal?.aborted) return { changed: false, reason: "Cancelled" };
+    if (params.id !== undefined && params.ids !== undefined) throw new Error("Use id or ids, not both");
+    const raw: unknown = params.ids ?? [params.id];
+    if (!Array.isArray(raw) || !raw.length) throw new Error("MCP servers must be 1-32 exact server names");
+    const requested: string[] = [];
+    for (const value of raw) {
+      if (typeof value !== "string" || !value.trim()) throw new Error("MCP servers must be 1-32 exact server names");
+      const name = value.trim();
+      if (!requested.includes(name)) requested.push(name);
+    }
+    if (requested.length > 32) throw new Error("MCP servers must be 1-32 exact server names");
+    if (s.dynamicBusy) return { changed: false, reason: "Tool selection is busy" };
+    let before: string[];
+    let snap: McpCatalogSnapshot;
+    try {
+      const rows = pi.getAllTools();
+      if (!Array.isArray(rows)) throw new Error("Native tool registry unavailable");
+      const activeRows = pi.getActiveTools();
+      if (!Array.isArray(activeRows)) throw new Error("Native tool selection unavailable");
+      before = activeRows as string[];
+      snap = groupMcpTools(rows, s.original, before);
+    } catch {
+      return { changed: false, reason: "Native tool registry unavailable", ...mcpStatus(s) };
+    }
+    if (s.mcpMode !== "lazy" || s.profile === "off" || s.profile === "custom" || s.contextAccess === "file")
+      return {
+        changed: false,
+        reason: "Lazy MCP loading is off or unavailable for this session.",
+        ...mcpStatus(s),
+      };
+    const missing = requested.filter((server) => !snap.servers.has(server));
+    if (missing.length)
+      return {
+        changed: false,
+        reason: "Unknown or unauthorized MCP server name(s)",
+        rejected: missing,
+        ...mcpStatus(s),
+      };
+    const additions = requested.flatMap((server) =>
+      (snap.servers.get(server)?.tools ?? []).filter((t) => s.original.includes(t) && !before.includes(t)),
+    );
+    if (!before.includes(TOOL))
+      return { changed: false, reason: "Freehand is no longer in the native active selection" };
+    if (signal?.aborted) return { changed: false, reason: "Cancelled" };
+    // Remember the requested servers even when every tool is already active
+    // (e.g. the host selected them despite lazy mode), so a later profile
+    // apply does not withhold them again.
+    s.lazyMcpEnabled ??= new Set();
+    for (const server of requested) s.lazyMcpEnabled.add(server);
+    if (!additions.length)
+      return { changed: false, reason: "Already enabled", enabledServers: requested, ...mcpStatus(s) };
+    s.dynamicBusy = true;
+    try {
+      let failed = false;
+      try {
+        await pi.setActiveTools([...before, ...additions]);
+      } catch {
+        failed = true;
+      }
+      let after: string[] = [];
+      try {
+        const rows = pi.getActiveTools();
+        if (Array.isArray(rows)) after = rows as string[];
+        else failed = true;
+      } catch {
+        failed = true;
+      }
+      const added = additions.filter((t) => after.includes(t));
+      if (added.length !== additions.length) failed = true;
+      // Only servers whose full tool set is confirmed active stay marked
+      // enabled; a rejected/partial activation must not be remembered.
+      const enabledServers = requested.filter((server) => {
+        const tools = snap.servers.get(server)?.tools ?? [];
+        return tools.length > 0 && tools.every((t) => after.includes(t));
+      });
+      for (const server of requested) if (!enabledServers.includes(server)) s.lazyMcpEnabled!.delete(server);
+      return {
+        changed: added.length > 0,
+        enabledServers,
+        addedTools: added,
+        ...(failed ? { warning: "Host rejected or partially applied MCP activation" } : {}),
+        ...mcpStatus(s),
+      };
+    } finally {
+      s.dynamicBusy = false;
+    }
+  }
   return {
     registeredNames,
     dynamicStatus,
@@ -241,5 +392,7 @@ export function createGrants(R: BaseRuntime) {
     toolStatus,
     memoryStatus,
     effortStatus,
+    mcpStatus,
+    enableMcpServers,
   };
 }

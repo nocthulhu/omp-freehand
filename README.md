@@ -16,7 +16,7 @@ omp plugin list
 omp plugin doctor
 ```
 
-Pin a release with `github:nocthulhu/omp-freehand#v1.0.3`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
+Pin a release with `github:nocthulhu/omp-freehand#v1.0.4`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
 
 ### OMP Marketplace
 
@@ -77,14 +77,14 @@ Thirteen built-ins, ordered from pure Freehand to stock OMP. `off` sits outside 
 |---|---|
 | `unchained` | Shell only, nothing steering the model: no skills, full transcript, no reminders. |
 | `freehand` | Freehand's descriptive prompt with shell, subagents and wait; the model keeps its own context. |
-| `freehand-core` | `freehand` plus OMP's `read`, `grep` and `write`. |
-| `freehand-omp` | Freehand prompt over all OMP tools; context cleanup only when it repays the cache rebuild. |
-| `raw` | Raw prompt, OMP tools, last-resort compaction, no cues, cost-gated cleanup reminders. |
-| `autonomous` | OMP tools with the Freehand prompt, adaptive telemetry and periodic cleanup reminders, for long unattended work with a person checking in. |
-| `headless` | Non-interactive runs (CI, scripts): no UI telemetry, cost-gated context reminders. |
-| `lite` | Small or cheap models: minimal prompt, core tools, no skills, periodic cleanup reminders. |
-| `worker` | Subagents: minimal prompt, OMP tools, quiet. |
-| `balanced` | Everyday interactive default: minimal prompt, telemetry, progress and context reminders. |
+| `freehand-core` | `freehand` plus OMP's `read`, `grep` and `write`; compact skills, lazy MCP tools. |
+| `freehand-omp` | Freehand prompt over all OMP tools; context cleanup only when it repays the cache rebuild; compact skills, lazy MCP tools. |
+| `raw` | Raw prompt, OMP tools, last-resort compaction, no cues, cost-gated cleanup reminders; compact skills, lazy MCP tools. |
+| `autonomous` | OMP tools with the Freehand prompt, adaptive telemetry and periodic cleanup reminders, for long unattended work with a person checking in; compact skills, lazy MCP tools. |
+| `headless` | Non-interactive runs (CI, scripts): no UI telemetry, cost-gated context reminders; compact skills, lazy MCP tools. |
+| `lite` | Small or cheap models: minimal prompt, core tools, no skills, lazy MCP tools, periodic cleanup reminders. |
+| `worker` | Subagents: minimal prompt, OMP tools, quiet; compact skills, lazy MCP tools. |
+| `balanced` | Everyday interactive default: minimal prompt, telemetry, progress and context reminders; compact skills, native MCP tools. |
 | `guided` | OMP's normal prompt plus Freehand cues, progress updates and reminders. |
 | `native` | OMP's normal prompt; Freehand tools available, widget telemetry, cost-gated cleanup reminders. |
 | `stock` | OMP untouched: no Freehand hooks, prompt edits or tool overrides. |
@@ -99,7 +99,8 @@ Every setting in a preset follows one rule based on the preset's place on the Fr
 |---|---|
 | Tool access | `bash` on Unchained and Pure Freehand; `hybrid` on Freehand + Basic Tools and for small models; `native` everywhere else. `bash` and `hybrid` trim only OMP's built-in tools; MCP servers' and other plugins' tools stay available. |
 | Prompt style | `descriptive` on the four Freehand rungs; `raw` on Raw; `freehand` for long unattended and headless runs; `minimal` for small models, subagents and Balanced; `normal` from Guided on. |
-| Skill list | `off` on Unchained and for small models; `catalog` before Guided; `full` from Guided on. |
+| Skill list | `off` on Unchained and for small models; `catalog` on Pure Freehand; `compact` on Freehand + Basic Tools, Freehand + OMP Tools, Raw, Autonomous, Headless, Subagent Worker and Balanced; `native` from Guided on (OMP's own `skillful` setting). |
+| MCP tools | `lazy` on Freehand + Basic Tools, Freehand + OMP Tools, Raw, Autonomous, Headless, Lite and Subagent Worker; `native` everywhere else. |
 | Memory tools | `lean` on the pure Freehand rungs and for small models and subagents; `native` from Freehand + OMP Tools on. |
 | Context access | Transcript file where tools are bash only; tool plus file on Freehand + Basic Tools and Freehand + OMP Tools; tool everywhere else. |
 | Transcript scope | `full` only on Unchained; `safe` everywhere else. |
@@ -115,7 +116,7 @@ Every setting in a preset follows one rule based on the preset's place on the Fr
 | Adaptive reminder repeat | Every 12 tool rounds on the Freehand rungs and Guided, 16 on Balanced and headless runs, 24 on Raw, 32 on Native, while cleanup still pays. `0` (no repeat) elsewhere. |
 | All other settings | Schema defaults in every preset: project context kept, context edits enabled, essential discovery, pulse interval 8, pressure threshold 60, status bar on. |
 
-A preset sets tool access, prompt style, skills, memory and telemetry. Fields a preset leaves open come from your saved feature settings, and you can override any of them for a model, role or session. `bash` and `hybrid` tool access trim only OMP's built-in tools: tools from MCP servers and other plugins stay available.
+A preset sets tool access, prompt style, skills, MCP tools, memory and telemetry. Fields a preset leaves open come from your saved feature settings, and you can override any of them for a model, role or session. `skillMode` and `mcpMode` are configurable per model, per role and per preset in `/freehand config` and in native plugin settings. `bash` and `hybrid` tool access trim only OMP's built-in tools: tools from MCP servers and other plugins stay available.
 
 ## Settings workspace and precedence
 
@@ -140,6 +141,8 @@ omp plugin config set omp-freehand models "@smol=stock,*opus*=freehand-omp"
 ## Context tools and transcript
 
 `freehand_context` lets the model inspect and trim its own tool results. Edits are journaled overlays: originals are kept and every edit is reversible. `drop` accepts 1–100 exact IDs in one batch, applies every applicable ID as a single reversible entry, and reports the skipped IDs by reason; it fails only when none can be dropped. `shorten`, `restore` and `reset` work the same way.
+
+`freehand_context action="skills"` searches all verified skills locally in `catalog` and `compact` modes, with IDF-weighted token and light-stem ranking, multi-term coverage, project tie-breaking, and family summaries. With `mcpMode=lazy`, `freehand_context action="mcp"` searches deferred MCP servers and enables them on demand.
 
 The transcript file (`contextAccess=file|both`) is written beside the session's other artifacts as `local://freehand-transcript.json` (subagents in scope get their own `freehand-transcript.<agent>.json`). The model edits it directly; edits are adopted before the next request and at turn end. Invalid edits are rejected whole and reported; if the provider then rejects the request for shape reasons (HTTP 400/413/415/422, invalid request, tool pairing or validation errors), the adopted edit is reverted. Rate limits, 5xx, network errors and aborts revert nothing. Real messages are never reordered, and tool calls and their results are omitted together.
 
@@ -172,7 +175,7 @@ Compaction stays OMP's; Freehand only picks the trigger. `native` leaves OMP's s
 | `/freehand compaction native\|last-resort` · `compaction reserve <n>` | Compaction policy and status. |
 | `/freehand access tool\|file\|both` · `transcript safe\|full` | Context surface and transcript scope. |
 | `/freehand transcript rollback` | Review the latest transcript transaction and confirm a rollback when reversible. |
-| `/freehand prompt descriptive` · `prompt context on\|off` · `skills off` | Descriptive prompt controls. |
+| `/freehand prompt descriptive` · `prompt context on\|off` · `skills compact\|off` · `mcp lazy` | Descriptive prompt controls; compact skill list; lazy MCP loading. |
 | `/freehand tools custom` | Choose the tools for this session. Toggle rows, then apply or cancel. |
 | `/freehand effort max` | Explicit exact-model effort permission. Presets and routing never grant effort. |
 | `/freehand perf` / `/freehand doctor` / `/freehand status` | Local counters, native-settings diagnostics, applied preset and source. |
@@ -192,8 +195,9 @@ Defaults below are the schema defaults; most settings also accept `inherit`, whi
 | `promptMode` | `inherit` | `normal` / `minimal` / `freehand` / `raw` / `descriptive`. An explicit native template takes precedence. |
 | `promptProjectContext` | `true` | Keep project/user context (AGENTS, rules, workstation, memories) in the descriptive prompt. |
 | `toolProfile` | `inherit` | `native` / `hybrid` (core OMP tools) / `bash` (bash plus OMP-native task tools) / `off`. `hybrid` and `bash` keep MCP servers' and other plugins' tools; only OMP built-ins are trimmed. Global `off` pauses Freehand’s filtering, prompt changes and native overrides; it takes precedence over presets and routing rules. |
-| `skillMode` | `inherit` | `catalog` / `full` / `off`. |
+| `skillMode` | `inherit` | `native` / `compact` / `catalog` / `full` / `off`. `native` leaves OMP's `skillful` setting untouched. `compact`, `catalog`, and `full` override OMP's `skillful=false` so skills never vanish: when `freehand_context action=skills` is active, `compact` and `full` show the compact index (no full descriptions duplicated alongside search) and `off` hides the prompt list while keeping `action=skills` searchable; when `freehand_context` is hidden (`contextAccess=file`), `compact`, `catalog`, and `full` keep the full prompt list. |
 | `memoryMode` | `inherit` | `native` / `lean`; applies where memory tools are exposed. |
+| `mcpMode` | `inherit` | `native` / `lazy`. `lazy` holds top-level MCP server tools off the active tool list, advertises deferred servers in one line, and lets the model search and enable them on demand via `freehand_context action=mcp`; it fails open when `freehand_context` is hidden (`contextAccess=file`). |
 | `telemetry` | `inherit` | `manual` / `auto` / `adaptive` / `ui` / `meter`. |
 | `telemetryInterval` | `8` | Completed turns between pulses or meter lines (1–128). |
 | `pressureThreshold` | `60` | Context percent (0–95, step 5) at which adaptive telemetry adds a pulse. |

@@ -86,6 +86,8 @@ export function createLifecycle(R: LifecycleDeps) {
     s.memoryMode = selected.memoryMode as State["memoryMode"];
     s.promptMode = selected.promptMode as State["promptMode"];
     s.skillMode = selected.skillMode as State["skillMode"];
+    s.mcpMode = selected.mcpMode as State["mcpMode"];
+    if (s.mcpMode !== "lazy") s.lazyMcpEnabled = undefined;
     s.autoTelemetry = selected.autoTelemetry;
     if (s.uiPrefs.uiTelemetry) s.autoTelemetry = false;
     R.applyMode(s, selected);
@@ -118,7 +120,9 @@ export function createLifecycle(R: LifecycleDeps) {
     } catch (e) {
       s.memoryMode = "native";
       s.promptMode = "normal";
-      s.skillMode = "full";
+      s.skillMode = "native";
+      s.mcpMode = "native";
+      s.lazyMcpEnabled = undefined;
       s.autoTelemetry = false;
       notifyUI(ctx, `Freehand settings could not be applied; falling back to context-only: ${String(e)}`, "warning");
       await R.syncNative(s, ctx, "context");
@@ -173,8 +177,9 @@ export function createLifecycle(R: LifecycleDeps) {
     const original = pi.getActiveTools().filter((t) => t !== TOOL);
     return {
       memoryMode: "native",
+      mcpMode: "native",
       promptMode: "normal",
-      skillMode: "full",
+      skillMode: "native",
       catalog: [],
       profile: "off",
       original,
@@ -378,6 +383,7 @@ export function createLifecycle(R: LifecycleDeps) {
       s.promptReport = undefined;
       s.promptCache = undefined;
       s.effortGrant = undefined;
+      s.lazyMcpEnabled = undefined;
       resetUI(ctx, s, isMainAgent(ctx));
       refreshStatus(ctx, s, modelKey(ctx), isMainAgent(ctx));
     } else if (isMainAgent(ctx)) clearUI(ctx);

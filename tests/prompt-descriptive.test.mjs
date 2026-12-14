@@ -23,7 +23,7 @@ const options = (more = {}) => ({
   contextAccess: "both",
   meter: true,
   projectContext: true,
-  skills: "full",
+  skills: "native",
   ...more,
 });
 const full = () => buildDescriptivePrompt(base, options());
@@ -143,16 +143,56 @@ test("project, instruction, workstation, memory and user blocks follow the flag"
   );
 });
 
-test("skills off, full, and catalog follow the requested mode", () => {
-  const off = buildDescriptivePrompt(base, options({ skills: "off" }));
-  assert.doesNotMatch(all(off.blocks), /<skills>|Skill catalog:|Reviews code changes/);
-  assert.ok(!off.report.keptSections.includes("skills"));
+test("skills native, off, full, and catalog follow Option 3 and search visibility", () => {
+  const offWithSearch = buildDescriptivePrompt(base, options({ skills: "off", contextAccess: "both" }));
+  assert.doesNotMatch(all(offWithSearch.blocks), /<skills>|Skill catalog:|Reviews code changes/);
+  assert.ok(!offWithSearch.report.keptSections.includes("skills"));
+  assert.deepEqual(
+    offWithSearch.catalog.map((r) => r.name),
+    ["review", "test"],
+    "off keeps action=skills searchable when freehand_context is visible",
+  );
 
-  const fullSkills = full();
-  assert.match(all(fullSkills.blocks), /<skills>/);
-  assert.match(all(fullSkills.blocks), /# Skills & Rules/);
-  assert.match(all(fullSkills.blocks), /Reviews code changes for correctness/);
-  assert.ok(fullSkills.report.keptSections.includes("skills"));
+  const offFileOnly = buildDescriptivePrompt(base, options({ skills: "off", contextAccess: "file" }));
+  assert.doesNotMatch(all(offFileOnly.blocks), /<skills>|Skill catalog:|Reviews code changes/);
+  assert.deepEqual(offFileOnly.catalog, []);
+
+  const nativeSkills = full();
+  assert.match(all(nativeSkills.blocks), /<skills>/);
+  assert.match(all(nativeSkills.blocks), /# Skills & Rules/);
+  assert.match(all(nativeSkills.blocks), /Reviews code changes for correctness/);
+  assert.ok(nativeSkills.report.keptSections.includes("skills"));
+
+  // Native respects OMP omitting <skills> (skillful=false) even if skillBlocks are supplied.
+  const stockWithoutSkills = base.map((b) => b.replace(/# Skills & Rules[\s\S]*?<\/skills>/, ""));
+  const nativeAbsent = buildDescriptivePrompt(
+    stockWithoutSkills,
+    options({ skills: "native", skillBlocks: ["- review: Reviews code changes"] }),
+  );
+  assert.doesNotMatch(all(nativeAbsent.blocks), /<skills>/);
+
+  // Option 3: full with search open automatically compacts instead of duplicating full descriptions.
+  const fullWithSearch = buildDescriptivePrompt(base, options({ skills: "full", contextAccess: "both" }));
+  const fullSearchText = all(fullWithSearch.blocks);
+  assert.match(fullSearchText, /Skill catalog: search the verified descriptions with freehand_context action=skills/);
+  assert.match(fullSearchText, /- review\b/);
+  assert.doesNotMatch(fullSearchText, /Reviews code changes for correctness/);
+  assert.deepEqual(
+    fullWithSearch.catalog.map((r) => r.name),
+    ["review", "test"],
+  );
+
+  // Full with search closed (file-only) keeps the full descriptions and synthesizes if OMP omitted them.
+  const fullFileOnly = buildDescriptivePrompt(
+    stockWithoutSkills,
+    options({
+      skills: "full",
+      contextAccess: "file",
+      skillBlocks: ["- review: Reviews code changes for correctness"],
+    }),
+  );
+  assert.match(all(fullFileOnly.blocks), /Reviews code changes for correctness/);
+  assert.ok(fullFileOnly.report.keptSections.includes("skills"));
 
   const catalog = buildDescriptivePrompt(base, options({ skills: "catalog" }));
   const catalogText = all(catalog.blocks);

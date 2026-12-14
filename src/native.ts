@@ -488,9 +488,12 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
         const value = mergeTemplate(h, settings, key, state.promptTemplate);
         if (value) desired.set(TEMPLATE_SETTING, { handle: h.systemPromptTemplates, value });
       }
-      // OMP has no catalog mode; only "off" needs a native override. The plugin
-      // keeps its own catalog/full prompt handling for the other modes.
+      // native leaves OMP's skillful untouched; off disables it; compact,
+      // catalog, and full force skillful=true so OMP renders its enabled
+      // skills even when the user disabled skillful in OMP.
       if (state.skillMode === "off") desired.set("skillful", { handle: h.skillful, value: false });
+      else if (state.skillMode === "compact" || state.skillMode === "catalog" || state.skillMode === "full")
+        desired.set("skillful", { handle: h.skillful, value: true });
       if (state.reminders === "off") {
         desired.set("todo.reminders", { handle: h.todoReminders, value: false });
         // OMP's own description says reminders=off also disables mid-run nudges,

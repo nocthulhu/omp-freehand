@@ -1,6 +1,6 @@
 {
   "name": "omp-freehand",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "module",
   "description": "Native-first model autonomy and reversible context management for OMP",
   "license": "MIT",
@@ -92,12 +92,14 @@
         "type": "enum",
         "values": [
           "inherit",
+          "native",
+          "compact",
           "catalog",
           "full",
           "off"
         ],
         "default": "inherit",
-        "description": "How skills appear in the system prompt. Skills stay loadable through skill:// in every mode. inherit: Use the value from the active preset; if the preset sets none, Full. catalog: The prompt's skill section is replaced by a compact name: description list, checked against OMP's skill registry; left unchanged if they disagree. full: OMP's skill section, unchanged. off: Sets OMP's skillful=false for the session, so no skill list is in the prompt."
+        "description": "How skills appear in the system prompt. Skills stay loadable through skill:// in every mode. inherit: Use the value from the active preset; if the preset sets none, Native. native: Leaves OMP's own skillful setting untouched. Whatever OMP puts in the prompt stays as-is. compact: Overrides OMP's skillful=false when needed, lists project-relevant and ungrouped skills by bare name, folds foreign-project managed skills and large prefix families into one searchable summary line, and searches all verified skills through freehand_context action=skills. Falls back to the full list when freehand_context is unavailable. catalog: Overrides OMP's skillful=false when needed, replaces the prompt's skill descriptions with bare names verified against OMP's skill registry, and searches descriptions through freehand_context action=skills. Falls back to the full list when freehand_context is unavailable. full: Overrides OMP's skillful=false so skills never disappear. When freehand_context action=skills is unavailable (file-only access), keeps OMP's full skill list in the prompt; when search is active, compacts the prompt list so full descriptions are not duplicated alongside search. off: Sets OMP's skillful=false for the session so no skill list is placed in the prompt. When freehand_context is visible, action=skills still searches OMP's enabled skills."
       },
       "memoryMode": {
         "type": "enum",
@@ -108,6 +110,16 @@
         ],
         "default": "inherit",
         "description": "Whether OMP's memory tools (recall, retain, reflect, memory_edit, learn, manage_skill) stay, in every Tool access setting. Stored memories and OMP's memory settings are unchanged. inherit: Use the value from the active preset; if the preset sets none, Native. native: Built-in tool profiles keep the memory tools OMP enabled. lean: Removes the memory tools from the model's tool list, whatever Tool access is."
+      },
+      "mcpMode": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "native",
+          "lazy"
+        ],
+        "default": "inherit",
+        "description": "Whether top-level MCP server tools load upfront or stay deferred behind a compact server index until enabled via freehand_context action=mcp. When Context access hides freehand_context, MCP tools stay native so none are stranded. inherit: Use the value from the active preset; if the preset sets none, Native. native: Keeps every MCP server tool OMP selected active from the start of the session. lazy: Holds top-level MCP server tools off the active tool list, advertises deferred servers in one line, and lets the model enable servers on demand via freehand_context action=mcp."
       },
       "cues": {
         "type": "enum",

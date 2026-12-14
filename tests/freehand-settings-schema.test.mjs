@@ -15,7 +15,7 @@ import { host, j } from "./helpers/freehand-host.mjs";
 
 test("every setting and choice is documented, and the manifest carries the full text", () => {
   const m = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url)));
-  assert.equal(m.version, "1.0.3");
+  assert.equal(m.version, "1.0.4");
   for (const [key, field] of Object.entries(SETTINGS_SCHEMA)) {
     const doc = SETTING_DOCS[key];
     assert.ok(doc?.label && doc.help.length >= 40, `${key} needs a label and a real explanation`);

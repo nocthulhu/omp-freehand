@@ -153,7 +153,7 @@ test("late-start hybrid session retains a post-baseline MCP tool across reapply"
   // the MCP server connects afterwards, and /freehand tools hybrid reapply
   // must not drop the tool OMP added to the active selection.
   const h = await host(t, {
-    config: { models: "*=freehand-core" },
+    config: { customPresets: "core_native=freehand-core+mcpMode:native", models: "*=core_native" },
     nativeTools: ["read", "bash", "edit", "task"],
     toolSources: { mcp__late: "mcp", ext__late: "extension", sdk__regonly: "sdk" },
   });
@@ -247,7 +247,7 @@ test("/freehand tools output advertises the custom menu and known registry tools
 
 test("revoking a dynamic grant does not hide an MCP tool that OMP added independently", async (t) => {
   const h = await host(t, {
-    config: { agents: "main=freehand-core" },
+    config: { customPresets: "core_native=freehand-core+mcpMode:native", agents: "main=core_native" },
     nativeTools: ["bash", "read", "edit"],
     toolSources: { mcp_late: "mcp" },
   });

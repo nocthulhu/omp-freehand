@@ -1,6 +1,15 @@
 // Exact bounded single-entry cache: no stale-by-object-identity assumptions.
+import { skillCacheFingerprint } from "./skills.ts";
+
 export type PromptCache = {
-  key: { base: string[]; skills: string[] | null; mode: string; skillMode: string; toolVisible: boolean };
+  key: {
+    base: string[];
+    skills: string[] | null;
+    mode: string;
+    skillMode: string;
+    toolVisible: boolean;
+    cwd: string | null;
+  };
   value: any;
 };
 export function promptCacheKey(
@@ -9,14 +18,21 @@ export function promptCacheKey(
   mode: string,
   skillMode: string,
   toolVisible = true,
+  cwd?: string,
 ): PromptCache["key"] | null {
   let chars = 0;
   if (base.length > 128) return null;
   for (const b of base) {
     if (typeof b !== "string" || (chars += b.length) > 524288) return null;
   }
+  const effectiveCompact = skillMode === "compact" || (skillMode === "full" && toolVisible);
+  const usesSkills =
+    skillMode === "catalog" ||
+    skillMode === "compact" ||
+    skillMode === "full" ||
+    ((skillMode === "off" || skillMode === "native") && toolVisible);
   let rows: string[] | null = null;
-  if (skillMode === "catalog" && Array.isArray(skills)) {
+  if (usesSkills && Array.isArray(skills)) {
     if (skills.length > 2048) return null;
     rows = [];
     // Invalid registry rows are ignored by prepareCatalog; ordered valid pairs
@@ -25,11 +41,20 @@ export function promptCacheKey(
     for (const s of skills) {
       if (!s || typeof s.name !== "string" || typeof s.description !== "string" || !/^[A-Za-z0-9_.-]+$/.test(s.name))
         continue;
-      if ((total += s.name.length + s.description.length) > 262144) return null;
+      const fingerprint = effectiveCompact || toolVisible ? skillCacheFingerprint(s) : "";
+      if ((total += s.name.length + s.description.length + fingerprint.length) > 262144) return null;
       rows.push(s.name, s.description);
+      if (effectiveCompact || toolVisible) rows.push(fingerprint);
     }
   }
-  return { base: base.slice(), skills: rows, mode, skillMode, toolVisible };
+  return {
+    base: base.slice(),
+    skills: rows,
+    mode,
+    skillMode,
+    toolVisible,
+    cwd: effectiveCompact || toolVisible ? (typeof cwd === "string" ? cwd : null) : null,
+  };
 }
 const same = (a: string[] | null, b: string[] | null) =>
   a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]));
@@ -38,11 +63,12 @@ export function samePromptKey(a: PromptCache["key"], b: PromptCache["key"]) {
     a.mode === b.mode &&
     a.toolVisible === b.toolVisible &&
     a.skillMode === b.skillMode &&
+    a.cwd === b.cwd &&
     same(a.base, b.base) &&
     same(a.skills, b.skills)
   );
 }
-export function prepareCached(s: any, base: string[], skills: unknown, compute: () => any) {
+export function prepareCached(s: any, base: string[], skills: unknown, compute: () => any, cwd?: string) {
   const stats = (s.perf ??= {
     promptHits: 0,
     promptMisses: 0,
@@ -54,7 +80,7 @@ export function prepareCached(s: any, base: string[], skills: unknown, compute: 
   const key =
     s.uiPrefs?.promptCache === false
       ? null
-      : promptCacheKey(base, skills, s.promptMode, s.skillMode, s.contextAccess !== "file");
+      : promptCacheKey(base, skills, s.promptMode, s.skillMode, s.contextAccess !== "file", cwd);
   if (key && s.promptCache && samePromptKey(key, s.promptCache.key)) {
     stats.promptHits++;
     return s.promptCache.value;

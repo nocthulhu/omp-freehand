@@ -27,8 +27,9 @@ const HELP_TOPICS: Record<string, Record<string, string>> = {
     models: "Authenticated model catalog; query, offset, or query=@role.",
   },
   capabilities: {
-    skills: "Search verified skill catalog (query, offset); read skill natively before use.",
+    skills: "Search verified skill catalog with ranked local matching (query, offset); read skill natively before use.",
     tools: "Inspect user-granted tools; id or ids activates only exact authorized native names.",
+    mcp: "List, search (query), or enable (id or ids) deferred MCP servers when mcpMode=lazy.",
     prompt: "Show prompt preparation report.",
     help: "List topics or query a topic/action for details.",
   },

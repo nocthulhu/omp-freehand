@@ -15,14 +15,20 @@ const nativeTools = [
 ];
 const toolSources = { mcp__github_search: "mcp", chrome_devtools: "extension", web_search: "builtin" };
 
-for (const [preset, dropped] of [
-  ["freehand-core", ["edit", "web_search"]],
-  ["freehand", ["read", "edit", "grep", "write", "web_search"]],
+for (const [label, config, dropped, mcpDeferred] of [
+  ["freehand-core (default lazy MCP)", { models: "*=freehand-core" }, ["edit", "web_search"], true],
+  [
+    "freehand-core with mcpMode=native",
+    { customPresets: "core_native=freehand-core+mcpMode:native", models: "*=core_native" },
+    ["edit", "web_search"],
+    false,
+  ],
+  ["freehand", { models: "*=freehand" }, ["read", "edit", "grep", "write", "web_search"], false],
 ]) {
-  test(`${preset} keeps MCP and extension tools and trims only OMP built-ins`, async (t) => {
-    const h = await host(t, { config: { models: "*=" + preset }, nativeTools, toolSources });
+  test(`${label} keeps extension tools, honors mcpMode, and trims only OMP built-ins`, async (t) => {
+    const h = await host(t, { config, nativeTools, toolSources });
     await h.prep();
-    assert(h.selection.includes("mcp__github_search"), "MCP tool kept");
+    assert.equal(h.selection.includes("mcp__github_search"), !mcpDeferred, "MCP tool matches mcpMode");
     assert(h.selection.includes("chrome_devtools"), "extension tool kept");
     for (const name of dropped) assert(!h.selection.includes(name), `${name} trimmed`);
   });

@@ -1,7 +1,7 @@
 // Plugin identity, the settings schema, and the preference types derived from it.
 import { schemaDescription } from "../setting-docs.ts";
 export const PLUGIN_NAME = "omp-freehand";
-export const VERSION = "1.0.3";
+export const VERSION = "1.0.4";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
 // Stable command IDs, in order from fewer harness instructions to full OMP.
@@ -43,7 +43,7 @@ export const SETTINGS_SCHEMA = {
   models: { type: "string", default: "", description: schemaDescription("models") },
   skillMode: {
     type: "enum",
-    values: ["inherit", "catalog", "full", "off"],
+    values: ["inherit", "native", "compact", "catalog", "full", "off"],
     default: "inherit",
     description: schemaDescription("skillMode"),
   },
@@ -52,6 +52,12 @@ export const SETTINGS_SCHEMA = {
     values: ["inherit", "native", "lean"],
     default: "inherit",
     description: schemaDescription("memoryMode"),
+  },
+  mcpMode: {
+    type: "enum",
+    values: ["inherit", "native", "lazy"],
+    default: "inherit",
+    description: schemaDescription("mcpMode"),
   },
   cues: { type: "enum", values: ["inherit", "on", "off"], default: "inherit", description: schemaDescription("cues") },
   reminders: {

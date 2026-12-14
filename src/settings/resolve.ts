@@ -229,6 +229,8 @@ export function effectiveSettingValue(prefs: PresetPreferences, key: NativeSetti
       return mode.skillMode;
     case "memoryMode":
       return mode.memoryMode;
+    case "mcpMode":
+      return mode.mcpMode;
     case "telemetry":
       return mode.meter
         ? "meter"
@@ -299,6 +301,11 @@ export const SETTING_PARAMETERS: Partial<
   discovery: {
     owner: "contextAccess",
     when: (p) => effectiveSettingValue(p, "contextAccess") !== "file",
+    needs: "Context access is freehand_context or Both",
+  },
+  mcpMode: {
+    owner: "contextAccess",
+    when: (p) => effectiveSettingValue(p, "mcpMode") !== "lazy" || effectiveSettingValue(p, "contextAccess") !== "file",
     needs: "Context access is freehand_context or Both",
   },
   progressUpdates: {
@@ -390,6 +397,7 @@ type ResolvedPreferences = ResolvedModeSettings & {
   promptMode: string;
   skillMode: string;
   memoryMode: string;
+  mcpMode: string;
   autoTelemetry: boolean;
   telemetry?: string;
 };
@@ -402,8 +410,9 @@ export function resolvePreferences(p: PresetPreferences): ResolvedPreferences {
   const out: ResolvedPreferences = {
     profile: "context",
     promptMode: "normal",
-    skillMode: "full",
+    skillMode: "native",
     memoryMode: "native",
+    mcpMode: "native",
     autoTelemetry: false,
     ...preset,
     ...resolveModeSettings(p),
@@ -413,6 +422,7 @@ export function resolvePreferences(p: PresetPreferences): ResolvedPreferences {
     out.profile = p.toolProfile === "native" ? "context" : String(p.toolProfile);
   if (p.skillMode && p.skillMode !== "inherit") out.skillMode = String(p.skillMode);
   if (p.memoryMode && p.memoryMode !== "inherit") out.memoryMode = String(p.memoryMode);
+  if (p.mcpMode && p.mcpMode !== "inherit") out.mcpMode = String(p.mcpMode);
   if (p.telemetry && p.telemetry !== "inherit") {
     out.telemetry = String(p.telemetry);
     out.autoTelemetry = p.telemetry === "auto" || p.telemetry === "meter";

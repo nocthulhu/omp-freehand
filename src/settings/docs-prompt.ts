@@ -98,22 +98,57 @@ export const promptDocs = {
       },
     },
   },
+  mcpMode: {
+    label: "MCP loading",
+    help: "Whether top-level MCP server tools load upfront or stay deferred behind a compact server index until enabled via freehand_context action=mcp. When Context access hides freehand_context, MCP tools stay native so none are stranded.",
+    choices: {
+      inherit: inherit("Native"),
+      native: {
+        name: "Native",
+        description: "OMP's MCP tools upfront",
+        detail: "Keeps every MCP server tool OMP selected active from the start of the session.",
+      },
+      lazy: {
+        name: "Lazy",
+        description: "Defer MCP schemas until needed",
+        detail:
+          "Holds top-level MCP server tools off the active tool list, advertises deferred servers in one line, and lets the model enable servers on demand via freehand_context action=mcp.",
+      },
+    },
+  },
   skillMode: {
     label: "Skill list",
     help: "How skills appear in the system prompt. Skills stay loadable through skill:// in every mode.",
     choices: {
-      inherit: inherit("Full"),
+      inherit: inherit("Native"),
+      native: {
+        name: "Native",
+        description: "Leave OMP's skillful setting unchanged",
+        detail: "Leaves OMP's own skillful setting untouched. Whatever OMP puts in the prompt stays as-is.",
+      },
+      compact: {
+        name: "Compact",
+        description: "Project-aware, grouped skill index",
+        detail:
+          "Overrides OMP's skillful=false when needed, lists project-relevant and ungrouped skills by bare name, folds foreign-project managed skills and large prefix families into one searchable summary line, and searches all verified skills through freehand_context action=skills. Falls back to the full list when freehand_context is unavailable.",
+      },
       catalog: {
         name: "Catalog",
-        description: "One line per skill",
+        description: "One bare-name line per skill",
         detail:
-          "The prompt's skill section is replaced by a compact name: description list, checked against OMP's skill registry; left unchanged if they disagree.",
+          "Overrides OMP's skillful=false when needed, replaces the prompt's skill descriptions with bare names verified against OMP's skill registry, and searches descriptions through freehand_context action=skills. Falls back to the full list when freehand_context is unavailable.",
       },
-      full: { name: "Full", description: "OMP's skill section", detail: "OMP's skill section, unchanged." },
+      full: {
+        name: "Full",
+        description: "Full list when search is off; compact when search is on",
+        detail:
+          "Overrides OMP's skillful=false so skills never disappear. When freehand_context action=skills is unavailable (file-only access), keeps OMP's full skill list in the prompt; when search is active, compacts the prompt list so full descriptions are not duplicated alongside search.",
+      },
       off: {
         name: "Off",
-        description: "No skill list",
-        detail: "Sets OMP's skillful=false for the session, so no skill list is in the prompt.",
+        description: "No skill list in prompt",
+        detail:
+          "Sets OMP's skillful=false for the session so no skill list is placed in the prompt. When freehand_context is visible, action=skills still searches OMP's enabled skills.",
       },
     },
   },

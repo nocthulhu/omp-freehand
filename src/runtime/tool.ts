@@ -24,6 +24,7 @@ import {
 } from "../context.ts";
 import { textTokens } from "../context-economics.ts";
 import { formatTokenCount } from "../format.ts";
+import { searchSkillCatalog } from "../skills.ts";
 import { operationHelp, modelDiscovery } from "../capabilities.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
 import type { createRouting } from "./routing.ts";
@@ -42,7 +43,10 @@ type ToolParams = {
 type ToolDeps = BaseRuntime &
   Pick<ReturnType<typeof createRouting>, "pulseOptions" | "reclaimableReport"> &
   Pick<ReturnType<typeof createUsageEdits>, "reply"> &
-  Pick<ReturnType<typeof createGrants>, "nativeContextStatus" | "activateDynamic" | "effortStatus">;
+  Pick<
+    ReturnType<typeof createGrants>,
+    "nativeContextStatus" | "activateDynamic" | "effortStatus" | "mcpStatus" | "enableMcpServers"
+  >;
 
 export function createContextTool(R: ToolDeps) {
   const pi = R.pi;
@@ -74,6 +78,16 @@ export function createContextTool(R: ToolDeps) {
       if (params.action === "pulse") {
         if (signal?.aborted) return R.reply("Cancelled.");
         return R.reply(await footer(ctx, s, R.pulseOptions(ctx, s)));
+      }
+      if (params.action === "mcp") {
+        try {
+          if (params.id === undefined && params.ids === undefined) {
+            return R.reply(JSON.stringify(R.mcpStatus(s, params.query), null, 2));
+          }
+          return R.reply(JSON.stringify(await R.enableMcpServers(s, params, signal), null, 2));
+        } catch (e) {
+          return R.reply(`MCP operation failed: ${String(e)}`);
+        }
       }
       if (params.action === "tools") {
         try {
@@ -182,29 +196,17 @@ export function createContextTool(R: ToolDeps) {
           ),
         );
       if (params.action === "skills") {
-        const query = (params.query ?? "").trim().toLowerCase();
-        const words = query.split(/\s+/).filter(Boolean);
-        const rows = s.catalog
-          .map((row) => ({
-            row,
-            score: words.reduce(
-              (n, w) =>
-                n + (row.name.toLowerCase().includes(w) ? 3 : row.description.toLowerCase().includes(w) ? 1 : 0),
-              0,
-            ),
-          }))
-          .filter((r) => !words.length || r.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .map((r) => r.row);
+        const found = searchSkillCatalog(s.catalog, params.query, offset, 12);
         return R.reply(
           JSON.stringify(
             {
               mode: s.skillMode,
               status: R.rt(s).descriptive?.status ?? s.promptReport?.status ?? "not-prepared-yet",
-              query,
-              total: rows.length,
-              offset,
-              results: rows.slice(offset, offset + 12),
+              query: found.query,
+              total: found.total,
+              offset: found.offset,
+              results: found.results,
+              ...(found.families.length ? { families: found.families } : {}),
               note: "Only verified catalog entries from the main prompt. Skill descriptions are metadata; read the actual skill through the native read tool before use.",
             },
             null,
@@ -564,7 +566,7 @@ export function createContextTool(R: ToolDeps) {
       label: "Freehand Context",
       loadMode: R.registeredLoadMode,
       description:
-        'Freehand context controls; keeping stale output trimmed is the model\'s job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. Use freehand_context(action="inspect") after a [FH pulse] when candidates are unclear, freehand_context(action="drop", ids=["<exact id>"]) for strict stale IDs (1–100 per call), freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") for useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.',
+        'Freehand context controls; keeping stale output trimmed is the model\'s job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. Use freehand_context(action="inspect") after a [FH pulse] when candidates are unclear, freehand_context(action="drop", ids=["<exact id>"]) for strict stale IDs (1–100 per call), freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") for useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/mcp/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.',
       parameters: z.object({
         action: z.enum([
           "inspect",
@@ -587,6 +589,7 @@ export function createContextTool(R: ToolDeps) {
           "effort",
           "models",
           "tools",
+          "mcp",
           "help",
           "pulse",
           "history",
