@@ -110,6 +110,24 @@ export function createConfigEditorComponent(
     replace(field, choices[ceCycle(idx, delta, choices.length)].value);
   };
   const changed = () => !ceTargetConfigsEqual(options.start, config);
+  const reviewChanges = () => {
+    if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
+    else if (!changed()) notice = "No unsaved changes to review.";
+    else mode = { kind: "review", scroll: 0 };
+  };
+  const acceptNumber = (field: ConfigEditorField, text: string): boolean => {
+    const range = field.range;
+    if (!range) return false;
+    const value = text ? Number(text) : undefined;
+    if (value !== undefined && !ceValidNumber(range, value)) {
+      if (mode?.kind === "number")
+        mode = { ...mode, error: `Enter ${range.min}–${range.max} in steps of ${range.step}` };
+      return false;
+    }
+    replace(field, value);
+    mode = undefined;
+    return true;
+  };
   const finish = (result: ConfigEditorResult) => {
     finished = true;
     done(result);
@@ -286,7 +304,9 @@ export function createConfigEditorComponent(
 
       if (mode?.kind === "detail" && field && draft) {
         const wrapped = wrapConfigLines(fullDetailDocument(field, draft), W);
-        const hint = "↑↓/PgUp/PgDn Scroll  ·  Esc or ? Back to editor";
+        const hint = options.readOnlyReason
+          ? "↑↓/PgUp/PgDn Scroll  ·  Esc or ? Back to editor"
+          : "Ctrl+S Review & save  ·  ↑↓/PgUp/PgDn Scroll  ·  Esc or ? Back to editor";
         const hintLines = wrapConfigText(hint, W, 2);
         const bodyCap = screen - header.length - hintLines.length - 1;
         const maxScroll = Math.max(0, wrapped.length - bodyCap);
@@ -302,9 +322,10 @@ export function createConfigEditorComponent(
       }
 
       const primaryActions = [
-        ...(!options.readOnlyReason ? ["S Review & save"] : []),
-        ...(canSavePreset(draft) ? ["C Save as preset"] : []),
-      ].join("  ·  ");
+        ...(!options.readOnlyReason ? ["Ctrl+S Review & save"] : []),
+        ...(!mode && canSavePreset(draft) ? ["C Save as preset"] : []),
+      ];
+      const actionLine = primaryActions.join("  ·  ");
       const mainCommands = [
         ...(!options.readOnlyReason && presetKeyOn && options.presets.length ? ["P Load preset"] : []),
         ...(!options.readOnlyReason && options.supportsInheritance && config ? ["X Routing"] : []),
@@ -350,7 +371,7 @@ export function createConfigEditorComponent(
         helpTitle = hit ? `${hit.field.label} (${hit.sectionName})` : "Search";
         help = hit
           ? hit.field.help
-          : "Type letters to filter settings across all sections. Shortcuts are paused while searching.";
+          : "Type letters to filter settings across all sections. Letter shortcuts are paused while searching.";
         hint = "Type to filter  ·  ↑↓ Move  ·  Enter Jump to setting  ·  Backspace Erase  ·  Esc Back";
       } else if (mode?.kind === "presets") {
         const preset = options.presets[mode.index];
@@ -453,7 +474,9 @@ export function createConfigEditorComponent(
         : W;
       const detailWidth = wide ? W - listWidth - 4 : W;
       const shortcuts = [
-        ...(!mode && primaryActions ? [theme.bold(theme.fg("accent", fit(primaryActions)))] : []),
+        ...(visibleTextWidth(actionLine) <= W && actionLine ? [actionLine] : primaryActions).map((line) =>
+          theme.bold(theme.fg("accent", fit(line))),
+        ),
         ...wrapConfigText(hint, W, 3).map((line) => theme.fg("muted", line)),
         ...wrapConfigText(commands, W, 3).map((line) => theme.fg("muted", line)),
       ].slice(0, Math.max(0, screen - header.length - 2)); // Keep the heading and focused row.
@@ -554,6 +577,18 @@ export function createConfigEditorComponent(
           continue;
         }
 
+        if (key === "ctrl-s") {
+          // Review the highlighted value or valid numeric input, not a pending preset load.
+          if (!options.readOnlyReason && mode?.kind === "number" && field && !acceptNumber(field, mode.text)) continue;
+          if (!options.readOnlyReason && mode?.kind === "choices" && field) {
+            const choice = optionsFor(field)[mode.index];
+            if (choice) replace(field, choice.value);
+            mode = undefined;
+          }
+          reviewChanges();
+          continue;
+        }
+
         if (mode?.kind === "detail") {
           if (key === "escape" || ch === "?") mode = undefined;
           else if (key === "up") mode.scroll = Math.max(0, mode.scroll - 1);
@@ -614,7 +649,6 @@ export function createConfigEditorComponent(
         }
 
         if (mode?.kind === "number" && field?.range) {
-          const range = field.range;
           if (key === "escape") mode = undefined;
           else if (key === "delete") mode = { kind: "number", text: "", replace: false };
           else if (key === "backspace")
@@ -625,15 +659,7 @@ export function createConfigEditorComponent(
             const digits = ev.text.replace(/\D/g, "");
             if (digits)
               mode = { kind: "number", text: ((mode.replace ? "" : mode.text) + digits).slice(0, 9), replace: false };
-          } else if (key === "enter") {
-            if (!mode.text) {
-              replace(field, undefined);
-              mode = undefined;
-            } else if (ceValidNumber(range, Number(mode.text))) {
-              replace(field, Number(mode.text));
-              mode = undefined;
-            } else mode = { ...mode, error: `Enter ${range.min}–${range.max} in steps of ${range.step}` };
-          }
+          } else if (key === "enter") acceptNumber(field, mode.text);
           continue;
         }
 
@@ -699,9 +725,7 @@ export function createConfigEditorComponent(
         } else if (ch === "]" || key === "pagedown") {
           detailScroll += 3;
         } else if (lower === "s") {
-          if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
-          else if (!changed()) notice = "No unsaved changes to review.";
-          else mode = { kind: "review", scroll: 0 };
+          reviewChanges();
         } else if (lower === "c" && options.supportsSnapshot && draft) {
           if (options.readOnlyReason) notice = `Read-only: ${options.readOnlyReason}`;
           else finish({ action: "snapshot", config: draft });

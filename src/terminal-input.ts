@@ -6,6 +6,7 @@ export type TerminalKey =
   | "tab"
   | "backtab"
   | "enter"
+  | "ctrl-s"
   | "escape"
   | "backspace"
   | "delete"
@@ -21,6 +22,9 @@ export type TerminalEvent =
   | { kind: "noop" };
 
 const tiCsiKeys: Readonly<Record<string, TerminalKey>> = {
+  "\x1b[115;5u": "ctrl-s",
+  "\x1b[115;5:1u": "ctrl-s",
+  "\x1b[27;5;115~": "ctrl-s",
   "\x1b[A": "up",
   "\x1b[B": "down",
   "\x1b[C": "right",
@@ -142,6 +146,11 @@ export function createTerminalInputParser(): (data: string) => TerminalEvent[] {
         const cp = data.codePointAt(i + 1);
         i += 1 + (cp !== undefined && cp > 0xffff ? 2 : 1);
         events.push({ kind: "noop" });
+        continue;
+      }
+      if (ch === "\x13") {
+        events.push({ kind: "key", key: "ctrl-s" });
+        i++;
         continue;
       }
       if (ch === "\t") {

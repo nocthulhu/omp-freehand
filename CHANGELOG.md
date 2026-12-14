@@ -2,6 +2,7 @@
 
 ## 1.0.2
 
+- **Ctrl+S** opens the Config editor’s review directly, including from a value picker. Enter confirms; Escape returns to the draft.
 - `/freehand tools custom` opens a session-only toggle menu for OMP tools, including MCP and extension tools. Apply or cancel the staged selection; the command still accepts an exact comma-separated list in headless mode.
 - Changing tool profiles now keeps MCP, extension and SDK tools that OMP enabled after startup, without re-enabling tools OMP deselected.
 - File-only skill catalogs retain descriptions. Descriptive prompts return the actual report from both `/freehand prompt` and `freehand_context`.

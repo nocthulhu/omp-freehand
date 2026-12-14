@@ -634,6 +634,55 @@ test("without a custom UI the editor opens nothing, so the native menus stay in 
   assert.equal(await openConfigEditor({ hasUI: true, ui: {} }, editorOptions()), undefined);
 });
 
+test("Ctrl+S reviews the highlighted choice without leaving the picker first", async () => {
+  const { frame, press, session, pending } = open();
+  assert.match(frame().join("\n"), /Ctrl\+S Review & save/);
+  press(KEY.down, KEY.down, KEY.enter, KEY.down);
+  assert.match(frame().join("\n"), /Ctrl\+S Review & save/);
+  press("\x1b[115;5u");
+  assert.match(frame().join("\n"), /REVIEW CHANGES/);
+  press("\x13");
+  assert.equal(session.result, undefined, "repeating Ctrl+S does not confirm the review");
+  press(KEY.enter);
+  assert.deepEqual(await pending, {
+    action: "save",
+    config: { base: "freehand", overrides: { compaction: "native" } },
+    confirmed: true,
+  });
+});
+
+test("Ctrl+S validates numeric input, then reviews the corrected value without saving", async () => {
+  const { frame, press, session, pending } = open();
+  press(KEY.enter, "0", "\x13");
+  assert.match(frame().join("\n"), /Enter 1–128 in steps of 1/);
+  assert.doesNotMatch(frame().join("\n"), /REVIEW CHANGES/);
+  press(KEY.del, "9", "\x13");
+  assert.match(frame().join("\n"), /REVIEW CHANGES/);
+  assert.equal(session.result, undefined);
+  press(KEY.esc);
+  assert.match(frame().join("\n"), /Unsaved changes/);
+  press("\x13", KEY.enter);
+  assert.deepEqual(await pending, {
+    action: "save",
+    config: { base: "freehand", overrides: { telemetryInterval: 9 } },
+    confirmed: true,
+  });
+});
+
+test("Ctrl+S cannot save a clean or read-only config, or trigger from a paste", () => {
+  const clean = open();
+  clean.press("\x13");
+  assert.match(clean.frame().join("\n"), /No unsaved changes to review/);
+  clean.press(KEY.right, "\x1b[200~\x13\x1b[201~");
+  assert.doesNotMatch(clean.frame().join("\n"), /REVIEW CHANGES/);
+  clean.press("\x13");
+  assert.match(clean.frame().join("\n"), /REVIEW CHANGES/);
+  const readOnly = open({ readOnlyReason: "Native settings unavailable" });
+  readOnly.press("\x13");
+  assert.match(readOnly.frame().join("\n"), /Read-only: Native settings unavailable/);
+  assert.doesNotMatch(readOnly.frame().join("\n"), /REVIEW CHANGES/);
+});
+
 test("terminal input parser and visual width helpers handle split paste, coalesced keys and wide glyphs", () => {
   const parse = createTerminalInputParser();
   assert.deepEqual(parse("\x1b[200~hello"), []);
