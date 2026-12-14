@@ -242,7 +242,42 @@ test("native settings form reports a project override after saving and reloading
   const message = await h.run("settings advanced");
   assert.deepEqual(writes, [{ name: "omp-freehand", cwd: h.dir, key: "preset", value: "balanced" }]);
   assert.equal(h.settingsReads, 4);
-  assert.match(message, /Saved preset = balanced/);
-  assert.match(message, /Effective preset is still native; check project overrides/);
+  assert.doesNotMatch(message, /Saved preset/);
+  assert.match(message, /Not kept: preset\. OMP read back different values right after writing them/);
   assert.match(await h.run("status"), /prompt=normal/);
+});
+
+test("a reset whose keys another OMP session rewrites from an older copy reports exactly the lost keys", async (t) => {
+  const saved = { preset: "freehand", toolProfile: "hybrid", promptMode: "freehand", telemetry: "auto" };
+  const fields = Object.keys(saved);
+  let h;
+  let written = 0;
+  h = await host(t, {
+    ui: true,
+    config: { ...saved },
+    // OMP rewrites the whole settings file. After Freehand's last write, another
+    // OMP session saves its older copy, restoring two of the previous values.
+    writeSetting: async (_name, _cwd, key, value) => {
+      h.setConfig({ ...h.config, [key]: value });
+      if (++written === fields.length) h.setConfig({ ...h.config, preset: "freehand", telemetry: "auto" });
+    },
+  });
+  h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
+  h.formQueue.push({ data: Object.fromEntries(fields.map((key) => [key, "inherit"])) });
+  h.confirmQueue.push(true);
+  const message = await h.run("settings advanced");
+  assert.equal(written, fields.length);
+  assert.match(message, /^Saved promptMode = inherit, toolProfile = inherit\. /);
+  assert.match(message, /Not kept: preset, telemetry\. /);
+});
+
+test("a save that OMP keeps reports no lost keys", async (t) => {
+  const h = await host(t, { ui: true, config: { preset: "freehand", telemetry: "auto" } });
+  h.formQueue.push({ data: { preset: "inherit", telemetry: "inherit" } });
+  h.confirmQueue.push(true);
+  h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
+  const message = await h.run("settings advanced");
+  assert.match(message, /Saved preset = inherit, telemetry = inherit\./);
+  assert.doesNotMatch(message, /Not kept/);
+  assert.deepEqual(h.config, { preset: "inherit", telemetry: "inherit" });
 });

@@ -75,10 +75,18 @@ export function createSettingsReload(R: SettingsReloadDeps) {
   ) {
     const id = ctx.sessionManager.getSessionId();
     const next = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
+    // Read back every written key. OMP rewrites omp-plugins.lock.json whole, so
+    // another OMP process holding an older copy can drop a write that just succeeded.
+    const lost = next.status === "native" ? changes.filter(({ key, value }) => next.preferences[key] !== value) : [];
+    const kept = changes.filter((change) => !lost.includes(change));
     const outcome =
-      (changes.length
-        ? `Saved ${changes.map(({ key, value }) => (preserveUnchanged && (key === "targetConfigs" || key === "customPresets") ? key : `${key} = ${value}`)).join(", ")}. `
-        : "") + (failure ? `${failure} ` : "");
+      (kept.length
+        ? `Saved ${kept.map(({ key, value }) => (preserveUnchanged && (key === "targetConfigs" || key === "customPresets") ? key : `${key} = ${value}`)).join(", ")}. `
+        : "") +
+      (lost.length
+        ? `Not kept: ${lost.map(({ key }) => key).join(", ")}. OMP read back different values right after writing them; another OMP session or project plugin override may have replaced them. Close other OMP settings screens and save again. `
+        : "") +
+      (failure ? `${failure} ` : "");
     if (next.status !== "native")
       return notifyUI(ctx, `${outcome}Native plugin settings unavailable; live configuration unchanged.`, "warning");
     try {
@@ -100,12 +108,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
             const stock = isolatedSessions.get(id ?? "");
             if (stock) stock.snapshot = next;
           }
-          const masked = changes.filter(({ key, value }) => next.preferences[key] !== value).map(({ key }) => key);
-          return notifyUI(
-            ctx,
-            `${outcome}Current session unchanged.${masked.length ? ` Check project overrides for ${masked.join(", ")}.` : ""}`,
-            failure || masked.length ? "warning" : "info",
-          );
+          return notifyUI(ctx, `${outcome}Current session unchanged.`, failure || lost.length ? "warning" : "info");
         }
       }
       if (s) {
@@ -120,14 +123,10 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       if (await R.retarget(ctx, true, true)) rebuildNext.add(id ?? "");
       const active = get(ctx);
       if (s && active) resetUI(ctx, active, R.isMainAgent(ctx));
-      const overrides = changes.filter(({ key, value }) => next.preferences[key] !== value);
-      const overridden = overrides.length
-        ? ` ${overrides.map(({ key }) => `Effective ${key} is still ${next.preferences[key] ?? "unset"}`).join("; ")}; check project overrides.`
-        : "";
       const applied = active
         ? `Saved/native preferences applied; requested discovery=${loadMode(next.preferences)} (registered=${R.registeredLoadMode}; restart if different). Session-only changes replaced.`
         : "Saved preferences applied: this session now runs stock OMP.";
-      return notifyUI(ctx, `${outcome}${applied}${overridden}`, failure || overrides.length ? "warning" : "info");
+      return notifyUI(ctx, `${outcome}${applied}`, failure || lost.length ? "warning" : "info");
     } catch (e) {
       return notifyUI(ctx, `${outcome}Reload failed; inspect /freehand status: ${String(e)}`, "warning");
     }

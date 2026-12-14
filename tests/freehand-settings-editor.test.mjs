@@ -215,7 +215,7 @@ test("writeNativeSetting rejects invalid enum and unknown key before the injecte
   assert.deepEqual(args, ["omp-freehand", process.cwd(), "preset", "balanced"]);
 });
 
-test("settings apply warns when reread value is masked by a project override", async (t) => {
+test("settings apply reports a value OMP did not keep instead of claiming it saved", async (t) => {
   const writes = [];
   const h = await host(t, {
     ui: true,
@@ -233,8 +233,8 @@ test("settings apply warns when reread value is masked by a project override", a
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
   assert.deepEqual(writes, [{ name: "omp-freehand", cwd: h.dir, key: "preset", value: "balanced" }]);
-  assert.match(message, /Saved preset = balanced/);
-  assert.match(message, /Effective preset is still native; check project overrides/);
+  assert.doesNotMatch(message, /Saved preset/);
+  assert.match(message, /Not kept: preset\. OMP read back different values right after writing them/);
   assert.equal(h.settingsReads, 4);
   assert.match(await h.run("status"), /prompt=normal/);
 });
