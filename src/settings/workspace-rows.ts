@@ -117,7 +117,10 @@ export function swTargetDetailLines(
   }
   if (unlisted) lines.push("", "Note: saved but not in the current host inventory (kept so it is never lost).");
   if (target.kind === "role" && target.id === "default") {
-    lines.push("", "Default is OMP's default model role; this badge is its saved Freehand preset.");
+    lines.push(
+      "",
+      "Default is OMP's default model role; this badge is its saved Freehand preset. It applies to the main agent whatever model that agent runs.",
+    );
   }
   const shadow = targetShadowingNotes(prefs, target, roleModels);
   if (shadow.length) lines.push("", ...shadow);

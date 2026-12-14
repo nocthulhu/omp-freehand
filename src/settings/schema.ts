@@ -1,7 +1,7 @@
 // Plugin identity, the settings schema, and the preference types derived from it.
 import { schemaDescription } from "../setting-docs.ts";
 export const PLUGIN_NAME = "omp-freehand";
-export const VERSION = "1.0.2";
+export const VERSION = "1.0.3";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
 // Stable command IDs, in order from fewer harness instructions to full OMP.

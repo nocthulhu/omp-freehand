@@ -997,7 +997,7 @@ async function saveConfigSnapshot(
   return built;
 }
 const TARGET_PRECEDENCE_NOTE =
-  "When both match, a model config takes precedence over a role config (they do not merge).";
+  "When both match, a model config takes precedence over a role config (they do not merge), including after a fallback. An agent's own roles (main and /tan clones: default; sub-agent: its spawn role, name, then definition @role) match whatever model it runs.";
 export function buildTargetReviewLines(
   prefs: NativePreferences,
   target: ConfigTarget,

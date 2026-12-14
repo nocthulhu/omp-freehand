@@ -470,7 +470,7 @@ test("a model rule switches a running session between stock and Freehand at the 
   await h.before({ systemPrompt: ["stock"] });
   assert.ok(h.tools.freehand_context);
   assert.deepEqual(h.selection, ["bash", "task", "wait", "yield"]);
-  assert.match(await h.run("status"), /^Freehand 1\.0\.2: bash; preset=freehand;/);
+  assert.match(await h.run("status"), /^Freehand 1\.0\.3: bash; preset=freehand;/);
   assert.match(
     h.notifications.map((n) => n.message).join("\n"),
     /preset freehand \(model\) for anthropic\/claude-opus-5.5/,
@@ -489,10 +489,10 @@ test("agent presets give main and a subagent different presets", async (t) => {
   const config = { agents: "main=freehand,task=freehand-core,scout=stock" };
   const main = makeHarness(t, { agent: { kind: "main" }, sessionId: "p-main", config });
   await main.start();
-  assert.match(await main.run("status"), /^Freehand 1\.0\.2: bash; preset=freehand;/);
+  assert.match(await main.run("status"), /^Freehand 1\.0\.3: bash; preset=freehand;/);
   const task = makeHarness(t, { agent: { kind: "sub", name: "task" }, sessionId: "p-task", config });
   await task.start();
-  assert.match(await task.run("status"), /^Freehand 1\.0\.2: hybrid; preset=freehand-core;/);
+  assert.match(await task.run("status"), /^Freehand 1\.0\.3: hybrid; preset=freehand-core;/);
   const scout = makeHarness(t, { agent: { kind: "sub", name: "scout" }, sessionId: "p-scout", config });
   await scout.start();
   assert.equal(scout.tools.freehand_context, undefined);
@@ -539,7 +539,7 @@ test("models and agents commands override saved rules until reset", async (t) =>
   assert.match(await h.run("models bad"), /models unchanged/);
   assert.match(await h.run("models reset"), /Freehand models: none \(saved settings\)/);
   await h.before({ systemPrompt: ["base"] });
-  assert.match(await h.run("status"), /^Freehand 1\.0\.2: context; preset=native;/);
+  assert.match(await h.run("status"), /^Freehand 1\.0\.3: context; preset=native;/);
   assert.match(await h.run("agents reset"), /Freehand agents: main=native \(saved settings\)/);
 });
 
@@ -557,7 +557,7 @@ test("custom preset and assigned model role route using their own fields, and re
   const doctor = JSON.parse(await h.run("doctor"));
   assert.deepEqual(
     [doctor.version, doctor.preset, doctor.presetSource, doctor.presetRule],
-    ["1.0.2", "quiet", "model", "@smol"],
+    ["1.0.3", "quiet", "model", "@smol"],
   );
   assert.equal(doctor.freehandMode.compaction.mode, "native");
   assert.deepEqual(h.selection, ["bash", "task", "wait", "yield"]);
@@ -612,7 +612,7 @@ test("specific preset leaves unrelated settings in force without overriding tool
   await h.start();
   assert.deepEqual(h.selection, h.native);
   const status = await h.run("status");
-  assert.match(status, /^Freehand 1\.0\.2: off; preset=balanced;/);
+  assert.match(status, /^Freehand 1\.0\.3: off; preset=balanced;/);
   assert.match(status, /prompt=minimal/);
   assert.match(status, /editTiming=cache-aware/);
   const base = ["native prompt"];
@@ -694,6 +694,42 @@ test("Model > Role: the first matched role with a config wins, and roles never m
   });
   h.ctx.model = { ...model, id: "other-model" };
   await h.start();
+  assert.match(await h.run("status"), /preset=freehand;.*presetSource=role-config \(smol\)/);
+});
+
+test("a retry fallback re-resolves mid-run: the fallback model's own config outranks the session's role", async (t) => {
+  const config = { agents: "main" };
+  config.targetConfigs = withTargetConfig(config, { kind: "role", id: "smol" }, { base: "freehand", overrides: {} });
+  config.targetConfigs = withTargetConfig(
+    config,
+    { kind: "model", id: "test/model-b" },
+    { base: "guided", overrides: { compaction: "last-resort" } },
+  );
+  const h = makeHarness(t, {
+    agent: { kind: "sub", name: "scout" },
+    sessionId: "fallback-mid-run",
+    config,
+    host: { matchedRoles: () => ["smol"] },
+  });
+  h.ctx.model = { ...model, id: "model-a" };
+  await h.start();
+  assert.match(await h.run("status"), /preset=freehand;.*presetSource=role-config \(smol\)/);
+  // OMP swaps the model, then emits retry_fallback_applied; no before_agent_start follows.
+  h.ctx.model = { ...model, id: "model-b" };
+  await h.events.retry_fallback_applied(
+    { type: "retry_fallback_applied", from: "test/model-a", to: "test/model-b", role: "smol" },
+    h.ctx,
+  );
+  assert.match(
+    await h.run("status"),
+    /preset=guided;.*presetSource=model-config \(test\/model-b\);.*compaction=last-resort/,
+  );
+  // A fallback model without its own config keeps the session's role config.
+  h.ctx.model = { ...model, id: "model-c" };
+  await h.events.retry_fallback_applied(
+    { type: "retry_fallback_applied", from: "test/model-b", to: "test/model-c", role: "smol" },
+    h.ctx,
+  );
   assert.match(await h.run("status"), /preset=freehand;.*presetSource=role-config \(smol\)/);
 });
 

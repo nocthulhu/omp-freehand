@@ -198,6 +198,7 @@ export function createLifecycle(R: LifecycleDeps) {
     const s = newState();
     s.nativeSettings = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
     s.uiPrefs = effectiveUi(s.nativeSettings.preferences);
+    await options.host?.prepareAgentRoles?.(ctx);
     const target = R.targetPreset(ctx, s.nativeSettings.preferences);
     if (target.preset === "stock") return isolateSession(ctx, id, s.nativeSettings, target);
     R.setActivePreset(s, target);
@@ -299,6 +300,14 @@ export function createLifecycle(R: LifecycleDeps) {
   }
   // Sessions whose next prompt must be rebuilt after a command switched presets.
   const rebuildNext = R.rebuildNext;
+  // A retry fallback swaps the model mid-run and OMP fires no before_agent_start for it.
+  // Re-resolve now so the new model's exact config (or else the session's role) drives the
+  // remaining requests; the base prompt follows at the next prompt, as OMP keeps its own
+  // prompt across fallback hops.
+  pi.on("retry_fallback_applied", async (_event: unknown, ctx) => {
+    const id = ctx?.sessionManager?.getSessionId?.();
+    if (id && (await retarget(ctx, false, true))) rebuildNext.add(id);
+  });
   // Force one base-prompt rebuild so the prompt matches the current overrides.
   async function rebuiltPrompt(ctx: HookCtx, current: unknown): Promise<string[] | undefined> {
     if (

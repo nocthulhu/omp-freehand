@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import freehand from "../src/core.ts";
-import plugin from "../src/index.ts";
+import plugin, { definitionRoles, matchedConfiguredRoles } from "../src/index.ts";
 import { compatibility } from "../src/compat.ts";
 import { stageTranscriptTransaction } from "../src/transcript-journal.ts";
 import { BATCH_ENTRY } from "../src/common.ts";
@@ -32,7 +32,7 @@ test("headless startup: native selection, no dialogs/widgets, no precompact hook
   await h.run("");
   assert.equal(h.dialogs.length, 0);
   assert.equal(h.widgets.length, 0);
-  assert.match(h.notifications.at(-1).x, /^Freehand 1\.0\.2:/);
+  assert.match(h.notifications.at(-1).x, /^Freehand 1\.0\.3:/);
 });
 
 test("subagent cannot initialize or invoke Freehand", async (t) => {
@@ -89,6 +89,76 @@ test("plugin entrypoint src/index.ts wires native settings mode", async (t) => {
   plugin(pi);
   assert.equal(typeof events.session_start, "function");
   assert.equal(typeof commands.freehand?.handler, "function");
+});
+
+test("an agent's own role config matches whatever model it runs; other roles need their bound model", () => {
+  const bound = { "@default": "google/gemini", "@smol": "anthropic/opus", "@task": "openai/gpt" };
+  const ctx = (agent, current = "anthropic/opus") => {
+    const [provider, id] = current.split("/");
+    return {
+      cwd: process.cwd(),
+      agent,
+      model: { provider, id },
+      models: {
+        resolve: (spec) => {
+          const key = bound[spec];
+          if (!key) return undefined;
+          const [p, i] = key.split("/");
+          return { provider: p, id: i };
+        },
+      },
+    };
+  };
+  const configured = ["task", "smol", "default"];
+  // Main session switched to Opus while @default stays bound to Gemini.
+  assert.deepEqual(matchedConfiguredRoles(ctx({ kind: "main" }), configured), ["default", "smol"]);
+  assert.deepEqual(matchedConfiguredRoles(ctx({ kind: "sub", name: "Task" }), configured), ["task", "smol"]);
+  assert.deepEqual(matchedConfiguredRoles(ctx({ kind: "sub", name: "scout" }), configured), ["smol"]);
+  assert.deepEqual(matchedConfiguredRoles(ctx(undefined), configured), ["smol"]);
+  assert.deepEqual(matchedConfiguredRoles(ctx({ kind: "main" }), ["smol"]), ["smol"]);
+  assert.deepEqual(matchedConfiguredRoles(ctx({ kind: "main" }, "other/x"), ["smol"]), []);
+  // A scout asks for @smol; on a fallback or explicit model it keeps that role identity.
+  assert.deepEqual(
+    matchedConfiguredRoles(ctx({ kind: "sub", name: "scout" }, "other/x"), configured, definitionRoles(["@smol"])),
+    ["smol"],
+  );
+  // A task agent spawned on another model is still @task, ahead of roles that merely share its model.
+  assert.deepEqual(matchedConfiguredRoles(ctx({ kind: "sub", name: "task" }, "anthropic/opus"), configured), [
+    "task",
+    "smol",
+  ]);
+  // Like OMP's resolveExplicitModelRole: the first role alias wins.
+  assert.deepEqual(definitionRoles(["openai/gpt", "@Smol:high", "@slow"]), ["smol"]);
+  assert.deepEqual(definitionRoles("provider/x, pi/slow:xhigh"), ["slow"]);
+  assert.deepEqual(definitionRoles(["*:high"]), ["default"]);
+  assert.deepEqual(definitionRoles("@task, provider/x"), ["task"]);
+  assert.deepEqual(definitionRoles(["openai/gpt-5:high"]), []);
+  assert.deepEqual(definitionRoles(undefined), []);
+  // The role OMP recorded at spawn leads; fallback, temporary and internal retry roles never replace it.
+  const recorded = (agent, entries, current = "other/x") => ({
+    ...ctx(agent, current),
+    sessionManager: { getBranch: () => entries },
+  });
+  const spawnedSlow = [
+    { type: "model_change", model: "openai/gpt", role: "slow" },
+    { type: "message" },
+    { type: "model_change", model: "other/x", role: "fallback" },
+    { type: "model_change", model: "other/x", role: "temporary" },
+    { type: "model_change", model: "other/x", role: "subagent:abc" },
+  ];
+  assert.deepEqual(
+    matchedConfiguredRoles(recorded({ kind: "sub", name: "scout" }, spawnedSlow), ["smol", "slow"], ["smol"]),
+    ["slow", "smol"],
+  );
+  assert.deepEqual(matchedConfiguredRoles(recorded({ kind: "sub", name: "scout" }, []), ["smol", "slow"], ["smol"]), [
+    "smol",
+  ]);
+  // /tan clones (OMP names them "sub") continue the main conversation: they take the default role.
+  assert.deepEqual(matchedConfiguredRoles(recorded({ kind: "sub", name: "sub" }, spawnedSlow), ["default", "slow"]), [
+    "default",
+  ]);
+  // A sub-agent whose definition happens to be called "tan" is an ordinary sub-agent.
+  assert.deepEqual(matchedConfiguredRoles(recorded({ kind: "sub", name: "tan" }, []), ["default", "tan"]), ["tan"]);
 });
 
 test("headless RPC safety without ctx.ui or waitForIdle and Tern agent_view_changed", async (t) => {

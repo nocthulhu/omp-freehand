@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3
+
+- A role config now applies to its own agent whatever model that agent runs. The `default` config reaches the main session after you switch its model and its `/tan` clones. A sub-agent keeps the role OMP spawned it with (else its name, else the `@role` its definition asks for, such as scout's `@smol`) when it falls back to or is spawned on another model. Previously these sessions fell back to stock OMP.
+- An exact model config still takes precedence, now also mid-run: a retry fallback to a model with its own config switches to that config for the remaining requests instead of waiting for the next prompt.
+
 ## 1.0.2
 
 - **Ctrl+S** opens the Config editor’s review directly, including from a value picker. Enter confirms; Escape returns to the draft.

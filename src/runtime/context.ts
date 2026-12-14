@@ -149,6 +149,8 @@ export type FreehandHost = PluginSettingsApi & {
   findScopedSettings?: (cwd?: string) => unknown;
   presetRoles?: (ctx: HookCtx, rules: readonly ModelRule[]) => readonly string[];
   matchedRoles?: (ctx: HookCtx, roles: readonly string[]) => readonly string[];
+  // Reads what a sub-agent's matchedRoles needs before its first routing decision.
+  prepareAgentRoles?: (ctx: HookCtx) => Promise<void>;
   routingInventory?: (ctx: HookCtx, rules: readonly ModelRule[]) => Promise<RoutingInventory>;
 };
 export type FreehandOptions = {

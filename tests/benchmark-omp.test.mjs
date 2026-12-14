@@ -63,7 +63,7 @@ async function makeFakeRepo(root) {
     path.join(repo, "package.json"),
     JSON.stringify({
       name: "omp-freehand",
-      version: "1.0.2",
+      version: "1.0.3",
       omp: { name: "Freehand", extensions: ["./src/index.ts"] },
     }),
   );
@@ -117,7 +117,7 @@ function fakeHost(scenario = {}) {
       let stdout = "";
       if (text.endsWith(" plugin list --json")) {
         stdout = JSON.stringify({
-          npm: variant === "freehand" ? [{ name: "omp-freehand", version: "1.0.2", enabled: true }] : [],
+          npm: variant === "freehand" ? [{ name: "omp-freehand", version: "1.0.3", enabled: true }] : [],
         });
       } else if (text.includes(" plugin config list ")) {
         stdout = JSON.stringify({

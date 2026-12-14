@@ -105,7 +105,7 @@ export function sharedRoleWarnings(prefs: NativePreferences, inventory: RoutingI
     .filter(([, roles]) => roles.length > 1)
     .map(
       ([model, roles]) =>
-        `Roles ${roles.join(", ")} all use ${model}. A session applies one role config: the role matching its agent first (main: default; sub-agent: its name), then the rest in configured order. A model config still wins over every role.`,
+        `Roles ${roles.join(", ")} all use ${model}. A session applies one role config: its agent's own roles first (main and /tan clones: default; sub-agent: its spawn role, name, then definition @role) whatever model it runs, then roles bound to its model in configured order. A model config still wins over every role.`,
     );
 }
 function presetDefinition(name: string, prefs: NativePreferences): CustomPresetDefinition | undefined {

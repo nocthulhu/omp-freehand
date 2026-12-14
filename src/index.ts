@@ -58,8 +58,22 @@ const handles = {
   resolveLocalRoot,
 } as unknown as HostHandles;
 type InventoryHost = {
-  discoverAgents?: (cwd: string) => Promise<{ agents: readonly { name: string }[] }>;
+  discoverAgents?: (cwd: string) => Promise<{ agents: readonly { name: string; model?: unknown }[] }>;
 };
+// The role an agent definition asks for, as OMP's resolveExplicitModelRole reads it: the first
+// role alias among its model patterns (`@smol`, legacy `pi/slow`, `*` for default). OMP keeps
+// that role identity when the spawn runs another model (fallback or an explicit model).
+export function definitionRoles(model: unknown): string[] {
+  const specs: unknown[] = Array.isArray(model) ? model : typeof model === "string" ? [model] : [];
+  for (const spec of specs.flatMap((value) => (typeof value === "string" ? value.split(",") : []))) {
+    const base = spec.trim().replace(/:[^/]*$/, "");
+    if (base === "*") return ["default"];
+    const prefix = ["@", "pi/"].find((candidate) => base.startsWith(candidate));
+    const role = prefix ? liveRoleName(base.slice(prefix.length)) : "";
+    if (role) return [role];
+  }
+  return [];
+}
 function assignedRoles(ctx: ExtensionContext, rules: readonly ModelRule[]): string[] {
   const current = ctx.model,
     models = ctx.models;
@@ -137,40 +151,96 @@ function roleResolvesToCurrent(ctx: ExtensionContext, role: string, record?: Rec
   const currentKey = `${current.provider}/${current.id}`;
   return roleModelKey(ctx, role, record) === currentKey;
 }
-// The role an agent prefers when several configured roles match: "default" for the main agent,
-// the agent's own name for a sub-agent, and nothing otherwise.
-function agentPreferredRole(ctx: ExtensionContext): string {
-  const agent: unknown = "agent" in ctx ? ctx.agent : undefined;
-  if (typeof agent !== "object" || agent === null) return "";
-  const kind: unknown = "kind" in agent ? agent.kind : undefined;
-  if (kind === "main") return "default";
-  return kind === "sub" && "name" in agent ? liveRoleName(agent.name) : "";
+// The name a /tan clone of the main conversation reports: OMP spawns it without an agent name,
+// so it takes the generic sub-agent name (sdk.ts resolvedAgentName; task spawns pass theirs).
+const TAN_CLONE_NAME = "sub";
+// Roles OMP records on model_change entries for switches no configured role made: a retry
+// fallback, a prewalk handoff, a temporary pick (session-entries.ts), and the internal
+// `subagent:<id>` retry role.
+const UNASSIGNED_MODEL_CHANGE_ROLES = new Set(["fallback", "prewalk", "temporary"]);
+function subAgentName(ctx: ExtensionContext): string {
+  const agent: unknown = ctx && "agent" in ctx ? ctx.agent : undefined;
+  if (typeof agent !== "object" || agent === null || !("kind" in agent) || agent.kind !== "sub") return "";
+  return "name" in agent ? liveRoleName(agent.name) : "";
+}
+function isMainAgentCtx(ctx: ExtensionContext): boolean {
+  const agent: unknown = ctx && "agent" in ctx ? ctx.agent : undefined;
+  return typeof agent === "object" && agent !== null && "kind" in agent && agent.kind === "main";
+}
+// The configured role OMP last assigned this session's model (a spawn's `@smol`), from its own
+// model_change entries. Retry fallbacks and temporary picks record no role, so it survives them.
+export function recordedSessionRole(ctx: ExtensionContext): string {
+  const manager: unknown = ctx?.sessionManager;
+  let branch: unknown;
+  try {
+    if (typeof manager === "object" && manager !== null && "getBranch" in manager) {
+      const getBranch: unknown = manager.getBranch;
+      if (typeof getBranch === "function") branch = getBranch.call(manager);
+    }
+  } catch {
+    return "";
+  }
+  if (!Array.isArray(branch)) return "";
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry: unknown = branch[i];
+    if (typeof entry !== "object" || entry === null || !("type" in entry) || entry.type !== "model_change") continue;
+    const role = "role" in entry && typeof entry.role === "string" ? liveRoleName(entry.role) : "";
+    if (role && !UNASSIGNED_MODEL_CHANGE_ROLES.has(role) && !role.startsWith("subagent:")) return role;
+  }
+  return "";
+}
+// The agent's own roles, strongest first. Main agent and /tan clones of it: default. Sub-agent:
+// the role its spawn recorded, its name, then the role aliases its definition asks for.
+function ownRoles(ctx: ExtensionContext, declaredRoles: readonly string[]): string[] {
+  if (isMainAgentCtx(ctx)) return ["default"];
+  const name = subAgentName(ctx);
+  if (!name) return [];
+  if (name === TAN_CLONE_NAME) return ["default"];
+  return [recordedSessionRole(ctx), name, ...declaredRoles.map(liveRoleName)];
+}
+// Configured roles for this session, in the order their configs apply. The agent's own roles
+// apply whatever model the session runs; any other role applies only where it resolves to the
+// session's current model. A model config for the current model outranks all of them
+// (exactConfigTarget), so after a fallback the new model's config applies when it has one.
+export function matchedConfiguredRoles(
+  ctx: ExtensionContext,
+  configuredRoles: readonly string[],
+  declaredRoles: readonly string[] = [],
+): string[] {
+  if (!ctx) return [];
+  const names = [...new Set(configuredRoles.map(liveRoleName).filter(Boolean))];
+  const own = [...new Set(ownRoles(ctx, declaredRoles))].filter((role) => role && names.includes(role));
+  const record = liveRoleRecord(ctx);
+  const others = names.filter((role) => !own.includes(role) && roleResolvesToCurrent(ctx, role, record));
+  return [...own, ...others];
 }
 
 export default function plugin(pi: ExtensionAPI) {
   // The injected host namespace exposes discovery; importing the bare SDK at
   // runtime does not resolve in a loaded extension.
   const sdk = (pi as unknown as { pi?: InventoryHost }).pi;
+  // Definition role aliases per working directory and agent name, read before a sub-agent's
+  // first routing decision so its role survives a fallback or an explicit model.
+  const agentRoles = new Map<string, Map<string, string[]>>();
+  const rememberAgents = (cwd: string, agents: readonly { name: string; model?: unknown }[] | undefined) => {
+    if (agents)
+      agentRoles.set(cwd, new Map(agents.map((agent) => [liveRoleName(agent.name), definitionRoles(agent.model)])));
+  };
   const host = {
     lookup,
     findScopedSettings,
     getPluginSettings,
     PluginManager,
     presetRoles: assignedRoles,
-    // Configured roles that resolve to this session's model; the agent's own role leads.
-    matchedRoles(ctx: ExtensionContext, configuredRoles: readonly string[]): string[] {
-      if (!ctx) return [];
-      const names = [...new Set(configuredRoles.map(liveRoleName).filter(Boolean))];
-      const record = liveRoleRecord(ctx);
-      const matched = names.filter((role) => roleResolvesToCurrent(ctx, role, record));
-      if (!matched.length) return matched;
-      const preferred = agentPreferredRole(ctx);
-      return preferred && matched.includes(preferred)
-        ? [preferred, ...matched.filter((role) => role !== preferred)]
-        : matched;
+    async prepareAgentRoles(ctx: ExtensionContext) {
+      if (!subAgentName(ctx) || !sdk?.discoverAgents) return;
+      rememberAgents(ctx.cwd, (await sdk.discoverAgents(ctx.cwd).catch(() => undefined))?.agents);
     },
+    matchedRoles: (ctx: ExtensionContext, configuredRoles: readonly string[]) =>
+      matchedConfiguredRoles(ctx, configuredRoles, agentRoles.get(ctx?.cwd)?.get(subAgentName(ctx)) ?? []),
     async routingInventory(ctx: ExtensionContext, rules: readonly ModelRule[]) {
       const agents = await sdk?.discoverAgents?.(ctx.cwd).catch(() => undefined);
+      rememberAgents(ctx.cwd, agents?.agents);
       const models = ctx.models?.list?.();
       const canResolve = typeof ctx.models?.resolve === "function";
       // Live OMP roles plus any @role rule that resolves; each role's bound model rides along.

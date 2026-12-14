@@ -1,6 +1,6 @@
 {
   "name": "omp-freehand",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "description": "Native-first model autonomy and reversible context management for OMP",
   "license": "MIT",

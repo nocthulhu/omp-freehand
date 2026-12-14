@@ -279,6 +279,8 @@ test("copy as preset from the model editor is a separate library save, and the t
   assert.equal(library.get("portable-model").overrides.telemetryInterval, 4);
   assert.deepEqual(methodsOf(calls), ["select"]);
 });
+const PRECEDENCE_NOTE =
+  /When\s+both\s+match,\s+a\s+model\s+config\s+takes\s+precedence\s+over\s+a\s+role\s+config\s+\(they\s+do\s+not\s+merge\),\s+including\s+after\s+a\s+fallback\./;
 test("role target editor reviews Model > Role precedence and shows its bound model and matching preset badge", async () => {
   const prefs = {
     ...TARGET_PREFS,
@@ -309,7 +311,7 @@ test("role target editor reviews Model > Role precedence and shows its bound mod
     review,
     /The model config for test\/model outranks this role config on that model \(they do not\s+merge\)\./,
   );
-  assert.match(review, /When both match, a model config takes precedence over a role config \(they do not merge\)\./);
+  assert.match(review, PRECEDENCE_NOTE);
   editor.press(KEY.enter);
   const result = await pending;
   assert.equal(result.kind, "save");
@@ -318,10 +320,7 @@ test("role target editor reviews Model > Role precedence and shows its bound mod
     result.review,
     /The model config for test\/model outranks this role config on that model \(they do not\s+merge\)\./,
   );
-  assert.match(
-    result.review,
-    /When both match, a model config takes precedence over a role config \(they do not merge\)\./,
-  );
+  assert.match(result.review, PRECEDENCE_NOTE);
   assert.deepEqual(calls[0].options, ["smol → test/model [spare]"]);
   assert.deepEqual(
     result.steps.map((step) => step.key),

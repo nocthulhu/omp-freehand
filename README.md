@@ -16,7 +16,7 @@ omp plugin list
 omp plugin doctor
 ```
 
-Pin a release with `github:nocthulhu/omp-freehand#v1.0.2`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
+Pin a release with `github:nocthulhu/omp-freehand#v1.0.3`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
 
 ### OMP Marketplace
 
@@ -124,7 +124,7 @@ Bare `/freehand` (alias: `/freehand settings`) opens a fullscreen workspace with
 Precedence, highest first:
 
 1. A session override (`/freehand preset <name>`, `/freehand agents`, `/freehand models`).
-2. An exact model config, then an exact role config. They never merge; a config with zero overrides still shadows routing until removed.
+2. An exact model config, then an exact role config. They never merge; a config with zero overrides still shadows routing until removed. An agent's own roles apply whatever model the agent runs, including a fallback or a model chosen at spawn: `default` for the main agent and its `/tan` clones; for a sub-agent, the role OMP recorded when spawning it (`@slow` when asked for), then its name, then the `@role` its definition asks for (scout's `@smol`). Any other role applies only to sessions running the model it is bound to in OMP. A model config still comes first: when a retry fallback moves a session to a model with its own config, that config takes over for the remaining requests (its prompt text from the next prompt, as OMP keeps the prompt across fallback hops).
 3. Routing rules: the first matching `models` rule, then the agent's entry in `agents`. Unlisted agents stay stock.
 4. Saved feature settings, for the fields the chosen preset leaves open. They never select a preset.
 
