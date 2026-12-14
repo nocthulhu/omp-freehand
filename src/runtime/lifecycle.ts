@@ -21,7 +21,7 @@ import type { BaseRuntime, HookCtx } from "./context.ts";
 import type { createRouting } from "./routing.ts";
 import type { createMode } from "./mode.ts";
 import type { createUsageEdits } from "./edits.ts";
-import type { createToolProfile } from "./profile.ts";
+import type { ToolProfile } from "./profile.ts";
 import type { createContextTool } from "./tool.ts";
 import type { createTransactions } from "./transactions.ts";
 
@@ -29,7 +29,7 @@ type LifecycleDeps = BaseRuntime &
   Pick<ReturnType<typeof createRouting>, "targetPreset" | "setActivePreset" | "presetPreferences" | "reminderState"> &
   Pick<ReturnType<typeof createMode>, "applyMode" | "syncNative" | "clearNative"> &
   Pick<ReturnType<typeof createUsageEdits>, "readOmpNotes"> &
-  Pick<ReturnType<typeof createToolProfile>, "apply"> &
+  Pick<ToolProfile, "apply" | "syncBaseline"> &
   Pick<ReturnType<typeof createContextTool>, "register"> &
   Pick<ReturnType<typeof createTransactions>, "reviewRecoveredTransaction">;
 
@@ -46,6 +46,15 @@ export function createLifecycle(R: LifecycleDeps) {
   const sessionPresets = R.sessionPresets;
   const runtimes = R.runtimes;
   const rt = R.rt;
+  // Most recently activated Freehand state per agent, so a session switch to
+  // an unseen destination can restore the native tool baseline that the
+  // outgoing session last synced (see the session_switch handler below).
+  const lastActivated = new Map<string, State>();
+  function agentKey(ctx: HookCtx): string {
+    const agent = ctx?.agent;
+    const name = agent?.kind === "sub" && typeof agent.name === "string" ? agent.name.trim().toLowerCase() : undefined;
+    return `${agent?.kind ?? ""}:${name ?? ""}`;
+  }
   // Session grants never come from saved preferences.
   async function applyPreferences(s: State, ctx: HookCtx) {
     const pref = R.presetPreferences(s);
@@ -125,6 +134,7 @@ export function createLifecycle(R: LifecycleDeps) {
     snapshot: SettingsSnapshot | undefined,
     target: PresetTarget,
   ) {
+    lastActivated.delete(agentKey(ctx));
     const known = isolatedSessions.get(id);
     if (known) {
       known.snapshot = snapshot;
@@ -156,6 +166,7 @@ export function createLifecycle(R: LifecycleDeps) {
     }
     await applyPreferences(s, ctx);
     R.reviewRecoveredTransaction(s, ctx);
+    lastActivated.set(agentKey(ctx), s);
     return true;
   }
   function newState(): State {
@@ -175,7 +186,10 @@ export function createLifecycle(R: LifecycleDeps) {
       telemetryPrepared: 0,
     };
   }
-  pi.on("session_start", async (_event: unknown, ctx) => {
+  // Start Freehand for the session ctx now points at, or isolate it when its
+  // target preset is stock. Used by session_start and by session_switch for
+  // destinations OMP never gave a session_start (unseen ids only).
+  async function initializeSession(ctx: HookCtx) {
     const agent = ctx?.agent;
     if (agent?.kind !== "main" && agent?.kind !== "sub") return;
     const id = ctx.sessionManager.getSessionId();
@@ -197,6 +211,9 @@ export function createLifecycle(R: LifecycleDeps) {
     refreshStatus(ctx, s, modelKey(ctx), isMainAgent(ctx));
     if (isMainAgent(ctx) && !s.uiPrefs?.quietStartup)
       notifyUI(ctx, `Freehand ${VERSION}: ${s.profile}; effort=${s.effortGrant?.ceiling ?? "off"}. /freehand`, "info");
+  }
+  pi.on("session_start", async (_event: unknown, ctx) => {
+    await initializeSession(ctx);
   });
   function removeTemporaryTranscript(s: State) {
     const r = runtimes.get(s);
@@ -375,9 +392,32 @@ export function createLifecycle(R: LifecycleDeps) {
     completionCheck.clear(ctx);
     clearTransient(ctx);
   });
-  pi.on("session_switch", (_event: unknown, ctx) => {
+  pi.on("session_switch", async (_event: unknown, ctx) => {
     completionCheck.clear(ctx);
     clearTransient(ctx);
+    // OMP 19.6.1 emits session_switch (reason new/resume/fork) only after the
+    // session manager already points at the destination, and emits no
+    // session_start for it (AgentSession.newSession/switchSession/fork), so
+    // /new and resuming a never-started session would otherwise run with no
+    // Freehand state at all. Start an unseen destination exactly as
+    // session_start would; seen destinations keep the clearTransient
+    // semantics above and are not re-initialized.
+    const agent = ctx?.agent;
+    if (agent?.kind !== "main" && agent?.kind !== "sub") return;
+    const id = ctx.sessionManager.getSessionId();
+    if (!id || states.has(id) || isolatedSessions.has(id)) return;
+    const prev = lastActivated.get(agentKey(ctx));
+    if (prev) {
+      // The active selection still holds the outgoing session's applied
+      // profile. Restore its synced native baseline first so newState()
+      // captures the full baseline instead of the previous profile's trim
+      // (and a stock destination is left with the untrimmed selection).
+      const baseline = R.syncBaseline(prev);
+      const active = pi.getActiveTools();
+      if (baseline.length !== active.length || baseline.some((t, i) => t !== active[i]))
+        await pi.setActiveTools(baseline);
+    }
+    await initializeSession(ctx);
   });
   pi.on("session_branch", (_event: unknown, ctx) => {
     completionCheck.clear(ctx);
@@ -449,6 +489,7 @@ export function createLifecycle(R: LifecycleDeps) {
     removeTemporaryTranscript(s);
     resetUI(ctx, s, isMainAgent(ctx));
     if (id) {
+      if (lastActivated.get(agentKey(ctx)) === s) lastActivated.delete(agentKey(ctx));
       states.delete(id);
       sessionAgents.delete(id);
       isolatedSessions.delete(id);

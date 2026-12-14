@@ -220,6 +220,9 @@ export type State = {
   layout?: ContextLayout;
   lastModel?: string | null;
   customTools?: string[];
+  // Last profile selection, excluding separately tracked dynamic-grant additions.
+  // OMP-side changes are measured against this selection.
+  appliedTools?: string[];
   memoryMode: MemoryMode;
   effortGrant?: EffortGrant;
   promptMode: PromptMode;

@@ -211,7 +211,7 @@ const TARGET_PREFS = {
 };
 const INVENTORY = { models: ["test/model", "test/other"], roles: ["smol"], roleModels: { smol: "test/model" } };
 test("a model editor review returns exactly that model config, shows its preset badge and Model > Role precedence, and leaves other targets alone", async () => {
-  const { ctx, calls } = scriptedUI({ pick: pickMatching(/^test\/model \[inherit\]/) });
+  const { ctx, calls } = scriptedUI({ pick: pickMatching(/^test\/model \[routing\]/) });
   const editor = customEditor();
   ctx.ui.custom = editor.custom;
   const pending = manageTargetConfigs(ctx, TARGET_PREFS, INVENTORY, "model");
@@ -259,7 +259,7 @@ test("a model editor review returns exactly that model config, shows its preset 
   assert.deepEqual(methodsOf(calls), ["select"]);
 });
 test("copy as preset from the model editor is a separate library save, and the target config is not written", async () => {
-  const { ctx, calls } = scriptedUI({ pick: pickMatching(/^test\/model \[inherit\]/) });
+  const { ctx, calls } = scriptedUI({ pick: pickMatching(/^test\/model \[routing\]/) });
   ctx.ui.input = async () => "portable-model";
   const editor = customEditor();
   ctx.ui.custom = editor.custom;
@@ -329,7 +329,7 @@ test("role target editor reviews Model > Role precedence and shows its bound mod
   );
 });
 test("Esc in the model editor saves nothing", async () => {
-  const { ctx, calls } = scriptedUI({ pick: pickMatching(/^test\/model \[inherit\]/) });
+  const { ctx, calls } = scriptedUI({ pick: pickMatching(/^test\/model \[routing\]/) });
   const editor = customEditor();
   ctx.ui.custom = editor.custom;
   const pending = manageTargetConfigs(ctx, TARGET_PREFS, INVENTORY, "model");
@@ -340,6 +340,29 @@ test("Esc in the model editor saves nothing", async () => {
   editor.press(KEY.down, KEY.down, KEY.enter);
   assert.equal(await pending, undefined);
   assert.deepEqual(methodsOf(calls), ["select"]);
+});
+
+test("RPC reset to routing uses the workspace review wording and removes only that exact config", async () => {
+  const { ctx, calls } = scriptedUI({
+    pick: (options) =>
+      options.includes("Reset to routing") ? "Reset to routing" : options.find((option) => option.startsWith("smol →")),
+  });
+  const result = await manageTargetConfigs(ctx, TARGET_PREFS, INVENTORY, "role");
+  assert.equal(result?.title, "Reset role smol to routing");
+  assert.match(
+    result?.review ?? "",
+    /Remove this exact configuration\. The target falls back to Models and Agents rules, and runs stock OMP when none assigns a preset\./,
+  );
+  assert.match(result?.review ?? "", /Only role smol changes\./);
+  assert.doesNotMatch(result?.review ?? "", /inherit/i);
+  assert.deepEqual(
+    result?.steps.map((step) => step.key),
+    ["targetConfigs"],
+  );
+  const saved = JSON.parse(result?.steps[0].value ?? "{}");
+  assert.deepEqual(saved.role, {});
+  assert.deepEqual(saved.model, { "test/other": "balanced" });
+  assert.deepEqual(methodsOf(calls), ["select", "select"]);
 });
 
 // ---- Freehand reminders: one section in both editors, policy in previews/reviews ----

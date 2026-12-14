@@ -21,7 +21,7 @@ test("headless startup: native selection, no dialogs/widgets, no precompact hook
   await h.run("");
   assert.equal(h.dialogs.length, 0);
   assert.equal(h.widgets.length, 0);
-  assert.match(h.notifications.at(-1).x, /^Freehand 1\.0\.1:/);
+  assert.match(h.notifications.at(-1).x, /^Freehand 1\.0\.2:/);
 });
 
 test("subagent cannot initialize or invoke Freehand", async (t) => {
@@ -164,4 +164,78 @@ test("session_stop without a host exec API reports completion check unsupported"
   };
   assert.equal(await h.events.session_stop(stop, h.ctx), undefined);
   assert.match(h.notifications.at(-1).x, /not supported here: the host exposes no exec API/);
+});
+
+test("session_switch to an unseen destination starts routed Freehand (/new) with the full tool baseline", async (t) => {
+  const h = await host(t, { defer: true, config: { agents: "main=lite" } });
+  const first = h.ctx.sessionManager.getSessionId();
+  let current = first;
+  h.ctx.sessionManager.getSessionId = () => current;
+  await h.events.session_start({}, h.ctx);
+  assert.ok(
+    h.selection.includes("freehand_context") && !h.selection.includes("edit"),
+    "hybrid preset trims edit first",
+  );
+  const reads = h.settingsReads;
+  h.setConfig({ agents: "main=native" });
+  current = "fh-new-explicit";
+  // OMP emits session_switch for /new with the destination already current
+  // and no following session_start; the destination must still start Freehand.
+  await h.events.session_switch({ type: "session_switch", reason: "new", previousSessionFile: undefined }, h.ctx);
+  assert.ok(h.settingsReads > reads, "destination was initialized from settings");
+  assert.deepEqual(h.selection, [
+    "bash",
+    "read",
+    "grep",
+    "task",
+    "context_notes",
+    "new_context",
+    "recall",
+    "edit",
+    "write",
+    "freehand_context",
+  ]);
+  assert.match(await h.run("status"), /preset=native/);
+  assert.doesNotMatch(await h.execute({ action: "help" }), /disabled/);
+  // Switching back to the seen first session clears transient state only:
+  // no re-initialization and no tool reselection.
+  const readsSeen = h.settingsReads,
+    setsSeen = h.sets;
+  current = first;
+  await h.events.session_switch({ type: "session_switch", reason: "resume", previousSessionFile: undefined }, h.ctx);
+  assert.equal(h.settingsReads, readsSeen);
+  assert.equal(h.sets, setsSeen);
+  assert.doesNotMatch(await h.execute({ action: "help" }), /disabled/);
+});
+
+test("session_switch to an unseen stock destination restores the native selection and stays isolated", async (t) => {
+  const h = await host(t, { defer: true, config: { agents: "main=lite" } });
+  const first = h.ctx.sessionManager.getSessionId();
+  let current = first;
+  h.ctx.sessionManager.getSessionId = () => current;
+  await h.events.session_start({}, h.ctx);
+  assert.ok(!h.selection.includes("edit"), "hybrid preset trims edit first");
+  h.setConfig({});
+  current = "fh-new-stock";
+  const notes = h.notifications.length;
+  await h.events.session_switch({ type: "session_switch", reason: "new", previousSessionFile: undefined }, h.ctx);
+  assert.deepEqual(h.selection, [
+    "bash",
+    "read",
+    "grep",
+    "task",
+    "context_notes",
+    "new_context",
+    "recall",
+    "edit",
+    "write",
+  ]);
+  assert.match(await h.execute({ action: "help" }), /disabled/);
+  assert.ok(
+    !h.notifications.slice(notes).some(({ x }) => /^Freehand 1\.0\.\d+:/.test(x)),
+    "no Freehand startup in a stock session",
+  );
+  current = first;
+  await h.events.session_switch({ type: "session_switch", reason: "resume", previousSessionFile: undefined }, h.ctx);
+  assert.doesNotMatch(await h.execute({ action: "help" }), /disabled/);
 });

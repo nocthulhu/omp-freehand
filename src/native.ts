@@ -179,7 +179,13 @@ async function contextWindowOf(ctx: NativeContext): Promise<number | null> {
   return null;
 }
 
-type OverrideRecord = { handle: AnyHandle; hadPriorRuntime: boolean; priorValue: unknown; isolated?: boolean };
+type OverrideRecord = {
+  handle: AnyHandle;
+  hadPriorRuntime: boolean;
+  priorValue: unknown;
+  isolated?: boolean;
+  value?: unknown;
+};
 type BaselineRecord = { handle: AnyHandle; value: unknown };
 // Baselines are keyed by the settings object the override was applied to, so a
 // different adapter/session can find ancestor overrides through overlayParent.
@@ -307,9 +313,10 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
         }
         if (!storedBaselines.has(id)) storedBaselines.set(id, { handle, value: baselineValue });
         handle.override(settings, value);
-        records.set(id, { handle, hadPriorRuntime, priorValue });
+        records.set(id, { handle, hadPriorRuntime, priorValue, value });
       } else {
         handle.override(settings, value);
+        existing.value = value;
       }
       if (!applied.includes(id)) applied.push(id);
     } catch (e) {
@@ -432,24 +439,32 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
             value: clampReserve(state.compactionReserve),
           });
           // A pre-existing fixed token limit outranks the percentage; neutralize it.
+          // On a repeat sync the read back is our own -1, so ownership—not the
+          // effective value—must keep it neutralized; otherwise clearing the
+          // now-undesired record would revive the saved host limit over the reserve.
+          // An unowned -1 (host default or another layer's value) is left untouched.
+          let tokens: unknown;
           try {
-            const tokens = h.compactionThresholdTokens?.get?.(settings);
-            if (typeof tokens === "number" && tokens > 0) {
-              desired.set("compaction.thresholdTokens", { handle: h.compactionThresholdTokens, value: -1 });
-            }
+            tokens = h.compactionThresholdTokens?.get?.(settings);
           } catch {
             /* leave a fixed limit in place if it cannot be read */
+          }
+          if (records.get("compaction.thresholdTokens")?.value === -1 || (typeof tokens === "number" && tokens > 0)) {
+            desired.set("compaction.thresholdTokens", { handle: h.compactionThresholdTokens, value: -1 });
           }
         }
         desired.set("compaction.idleEnabled", { handle: h.compactionIdleEnabled, value: false });
         // Per-model entries outrank both fields; disable them for this session
-        // only when they exist and are enabled.
+        // only when they exist and are enabled. As above, a repeat sync reads
+        // back our own false, so an owned neutralization stays desired while
+        // entries exist; an unowned false is left untouched.
         try {
           const enabled = h.compactionModelThresholdsEnabled?.get?.(settings);
           const thresholds = h.compactionModelThresholds?.get?.(settings);
           const hasEntries =
             !!thresholds && typeof thresholds === "object" && Object.keys(thresholds as object).length > 0;
-          if (enabled === true && hasEntries) {
+          const ownDisabled = records.get("compaction.modelThresholdsEnabled")?.value === false;
+          if (hasEntries && (enabled === true || ownDisabled)) {
             desired.set("compaction.modelThresholdsEnabled", {
               handle: h.compactionModelThresholdsEnabled,
               value: false,
@@ -562,7 +577,13 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
               value = patch;
             }
             baseline.handle.override(settings, value);
-            records.set(id, { handle: baseline.handle, hadPriorRuntime: false, priorValue: undefined, isolated: true });
+            records.set(id, {
+              handle: baseline.handle,
+              hadPriorRuntime: false,
+              priorValue: undefined,
+              isolated: true,
+              value,
+            });
             restored.push(id);
             seen.add(id);
           } catch (e) {

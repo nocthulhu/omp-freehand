@@ -56,7 +56,8 @@ import type { DocumentedSetting, SettingDoc } from "../setting-docs.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
 import type { createRouting } from "./routing.ts";
 import type { createMode } from "./mode.ts";
-import type { createToolProfile } from "./profile.ts";
+import type { ToolProfile } from "./profile.ts";
+import { openCustomToolsMenu } from "./tool-menu.ts";
 import type { createGrants } from "./grants.ts";
 import type { createLifecycle } from "./lifecycle.ts";
 import type { createTranscriptCommands } from "./transcript-commands.ts";
@@ -76,7 +77,7 @@ type CommandDeps = BaseRuntime &
     | "explainActive"
   > &
   Pick<ReturnType<typeof createMode>, "promptRouting" | "syncNative"> &
-  Pick<ReturnType<typeof createToolProfile>, "apply"> &
+  Pick<ToolProfile, "apply" | "syncBaseline"> &
   Pick<
     ReturnType<typeof createGrants>,
     | "registeredNames"
@@ -1011,17 +1012,19 @@ export function createFreehandCommand(R: CommandDeps) {
       }
     }
     if (cmd === "tools") return notifyUI(ctx, JSON.stringify(R.toolStatus(s), null, 2), "info");
-    if (cmd === "tools custom" || cmd.startsWith("tools custom ")) {
+    if (cmd === "tools custom") {
+      const opened = await openCustomToolsMenu(R, ctx, s);
+      if (opened === "applied") return notifyUI(ctx, JSON.stringify(R.toolStatus(s), null, 2), "info");
+      return;
+    }
+    if (cmd.startsWith("tools custom ")) {
       try {
-        const selected =
-          cmd === "tools custom"
-            ? undefined
-            : validateCustomTools(
-                rawArgs
-                  .slice("tools custom ".length)
-                  .split(",")
-                  .map((t) => t.trim()),
-              );
+        const selected = validateCustomTools(
+          rawArgs
+            .slice("tools custom ".length)
+            .split(",")
+            .map((t) => t.trim()),
+        );
         await R.apply(s, "custom", selected);
         return notifyUI(ctx, JSON.stringify(R.toolStatus(s), null, 2), "info");
       } catch (e) {
@@ -1391,7 +1394,7 @@ export function createFreehandCommand(R: CommandDeps) {
     }
     notifyUI(
       ctx,
-      "Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | completion | completion set <JSON argv> | completion off | effort off | effort <ceiling> | memory | memory native | memory lean | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain",
+      "Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom [names] | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills full | skills catalog | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | completion | completion set <JSON argv> | completion off | effort off | effort <ceiling> | memory | memory native | memory lean | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain",
       "warning",
     );
   };

@@ -390,6 +390,10 @@ test("bracketed paste is ignored outside search; search accepts isolated paste i
 test("Targets onboarding appears only when no model or role configs exist", () => {
   const empty = mountWorkspace({ snapshot: { preferences: { targetConfigs: emptyTargets() } } });
   assert.ok(empty.frame().join("\n").includes("No configs assigned yet"));
+  assert.ok(
+    empty.frame().join("\n").includes("Models and Agents rules still apply, then stock OMP"),
+    "onboarding names the routing fallback before stock OMP",
+  );
   const configured = mountWorkspace();
   assert.ok(!configured.frame().join("\n").includes("No configs assigned yet"));
 });
@@ -403,14 +407,14 @@ test("Roles are the initial target scope; Models and Roles shortcuts preserve or
   assert.ok(frame.includes("Scope: [Roles] / Models"));
   assert.ok(frame.includes("r Roles · m Models"));
   assert.ok(frame.includes("Selected: Role default"));
-  const defaultRole = frame.indexOf("▸ default [inherit]");
+  const defaultRole = frame.indexOf("▸ default [routing]");
   const unlistedRole = frame.indexOf("orphan [Guided OMP] [unlisted]");
-  const discoveredRole = frame.indexOf("scout [inherit]");
+  const discoveredRole = frame.indexOf("scout [routing]");
   assert.ok(
     defaultRole >= 0 && unlistedRole > defaultRole && discoveredRole > unlistedRole,
     "default role precedes configured-unlisted and discovered roles",
   );
-  assert.ok(!frame.includes("default [inherit] [default]"), "default role has no redundant default badge");
+  assert.ok(!frame.includes("default [routing] [default]"), "default role has no redundant default badge");
   ws.press("?");
   assert.ok(
     ws.frame().join("\n").includes("Default is OMP's default model role"),
@@ -421,9 +425,9 @@ test("Roles are the initial target scope; Models and Roles shortcuts preserve or
   ws.press("m");
   frame = ws.frame().join("\n");
   assert.ok(frame.includes("Scope: Roles / [Models]"));
-  const current = frame.indexOf("test/model [inherit]");
+  const current = frame.indexOf("test/model [routing]");
   const unlisted = frame.indexOf("test/unlisted [Guided OMP]");
-  const discovered = frame.indexOf("test/discovered [inherit]");
+  const discovered = frame.indexOf("test/discovered [routing]");
   assert.ok(
     current >= 0 && unlisted > current && discovered > unlisted,
     "current model precedes configured-unlisted and discovered models",
@@ -478,7 +482,7 @@ test("wide target pane adapts to long labels and badges with a stable bounded di
   assertWidth(moved, 160, "wide moved long-role list");
 });
 
-test("Targets show inherit, built-in, custom, override-count and Full OMP preset badges", () => {
+test("Targets show routing, built-in, custom, override-count and Full OMP preset badges", () => {
   const ws = mountWorkspace({
     snapshot: {
       preferences: {
@@ -497,7 +501,7 @@ test("Targets show inherit, built-in, custom, override-count and Full OMP preset
   ws.press("m");
   const frame = ws.frame().join("\n");
   for (const badge of [
-    "[inherit]",
+    "[routing]",
     "[Unchained]",
     "[Pure Freehand]",
     "[my-preset]",
@@ -558,7 +562,7 @@ test("selecting a model or role opens Presets and keeps the chosen target visibl
     role.press(tab[0]);
     frame = role.frame().join("\n");
     assert.ok(frame.includes(`[${tab}]`));
-    assert.ok(frame.includes("Selected: Role scout  [inherit]"));
+    assert.ok(frame.includes("Selected: Role scout  [routing]"));
   }
   role.press("2", KEY.down, KEY.enter); // saved quick preset
   frame = role.frame().join("\n");
@@ -579,6 +583,15 @@ test("Config embeds the feature editor, cycles feature sections, disables P, and
   assert.ok(frame.includes("[Tools & prompt]"));
   assert.ok(frame.includes("Selected: Model test/model"));
   assert.ok(frame.includes("Active session: freehand via agent (main)"));
+  assert.ok(
+    frame.includes("No exact config · Models/Agents rules, then stock OMP"),
+    "no exact config shows routing then stock, not inherited defaults",
+  );
+  assert.ok(
+    frame.includes("New-draft seed: native"),
+    "rows are labelled as a new-draft seed, separate from effective routing",
+  );
+  assert.ok(!frame.includes("Inherits defaults"), "the old inherited-defaults status is gone");
 
   const beforePresetKey = ws.frame().join("\n");
   ws.press("P");

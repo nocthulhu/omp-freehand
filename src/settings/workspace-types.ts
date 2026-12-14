@@ -62,7 +62,8 @@ export const swManagerDocs = ["customPresets", "targetConfigs"] as const;
 export const swMinColumns = 40;
 export const swMinRows = 12;
 export const swWideColumns = 96;
-export const swOnboardingHint = "No configs assigned yet — OMP runs untouched until you configure a Model or Role.";
+export const swOnboardingHint =
+  "No configs assigned yet — Models and Agents rules still apply, then stock OMP, until you configure a Model or Role exact config.";
 export const swPresetHint =
   "Enter loads this preset into 3 Config for the selected target. It is a preview: nothing is saved until you save there.";
 export const swSessionScope =

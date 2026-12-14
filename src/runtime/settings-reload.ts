@@ -65,7 +65,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
   const get = R.get;
   const sessionPresets = R.sessionPresets;
   const rebuildNext = R.rebuildNext;
-  const commandDescription = `Freehand ${VERSION}: open settings (no args) | menu | agents [main|all|names][=preset],… | agents reset | models <pattern=preset>,… | models none | models reset | preset [auto|${RULE_PRESETS.join("|")}|<custom>] | configure | guide | explain | settings | settings advanced | configs | presets | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom <names> | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | meter details | completion | completion set <JSON argv> | completion off | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset`;
+  const commandDescription = `Freehand ${VERSION}: open settings (no args) | menu | agents [main|all|names][=preset],… | agents reset | models <pattern=preset>,… | models none | models reset | preset [auto|${RULE_PRESETS.join("|")}|<custom>] | configure | guide | explain | settings | settings advanced | configs | presets | doctor | perf | explore | statusbar on/off | telemetry ui | telemetry adaptive | telemetry meter | telemetry interval <n> | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom [names] | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | skills full | skills catalog | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt descriptive | prompt context on/off | prompt | cues on/off | access tool/file/both | transcript | transcript safe/full | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | meter details | completion | completion set <JSON argv> | completion off | compaction | compaction native/last-resort/freehand | compaction reserve <n> | effort off | effort <ceiling> | memory | memory native | memory lean | pulse | discovery | resources | resources tree | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset`;
   async function reloadPluginSettings(
     ctx: HookCtx,
     s: State | undefined,
@@ -75,9 +75,17 @@ export function createSettingsReload(R: SettingsReloadDeps) {
   ) {
     const id = ctx.sessionManager.getSessionId();
     const next = await readNativeSettings(ctx.cwd, options.readSettings, options.host);
-    // Read back every written key. OMP rewrites omp-plugins.lock.json whole, so
-    // another OMP process holding an older copy can drop a write that just succeeded.
-    const lost = next.status === "native" ? changes.filter(({ key, value }) => next.preferences[key] !== value) : [];
+    const failureText = failure ? `${failure} ` : "";
+    if (next.status !== "native") {
+      const unverified = changes.length ? `Could not verify: ${changes.map(({ key }) => key).join(", ")}. ` : "";
+      return notifyUI(
+        ctx,
+        `${unverified}${failureText}Native plugin settings unavailable; live configuration unchanged.`,
+        "warning",
+      );
+    }
+    // Only claim values that the native settings reader actually confirms.
+    const lost = changes.filter(({ key, value }) => next.preferences[key] !== value);
     const kept = changes.filter((change) => !lost.includes(change));
     const outcome =
       (kept.length
@@ -86,9 +94,7 @@ export function createSettingsReload(R: SettingsReloadDeps) {
       (lost.length
         ? `Not kept: ${lost.map(({ key }) => key).join(", ")}. OMP read back different values right after writing them; another OMP session or project plugin override may have replaced them. Close other OMP settings screens and save again. `
         : "") +
-      (failure ? `${failure} ` : "");
-    if (next.status !== "native")
-      return notifyUI(ctx, `${outcome}Native plugin settings unavailable; live configuration unchanged.`, "warning");
+      failureText;
     try {
       const previous = s?.nativeSettings ?? isolatedSessions.get(id ?? "")?.snapshot;
       if (preserveUnchanged) {

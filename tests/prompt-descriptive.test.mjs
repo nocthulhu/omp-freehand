@@ -167,6 +167,17 @@ test("skills off, full, and catalog follow the requested mode", () => {
   assert.equal(catalog.report.status, "prepared");
 });
 
+test("catalog keeps verified descriptions when the search tool is file-only", () => {
+  const result = buildDescriptivePrompt(base, options({ skills: "catalog", contextAccess: "file" }));
+  const text = all(result.blocks);
+  assert.match(text, /- review: Reviews code changes for correctness/);
+  assert.match(text, /- test: Runs the project's tests/);
+  assert.doesNotMatch(text, /Skill catalog:/);
+  assert.doesNotMatch(text, /freehand_context action=skills/);
+  assert.deepEqual(result.catalog, []);
+  assert.equal(result.report.status, "prepared-catalog-fallback");
+});
+
 test("catalog can use supplied skill blocks instead of the stock section", () => {
   const long = "A supplied skill description with enough detail to be projected. ".repeat(12);
   const result = buildDescriptivePrompt(

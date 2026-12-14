@@ -90,17 +90,19 @@ export function prepareCatalog(base: string[], hostSkills: unknown, toolVisible 
   diagnostics.matchedRows = hits.length;
   if (!hits.length) return unchanged("no-verifiable-skill-rows");
   const rows = hits.map((h) => h.row);
+  // Without a visible search tool the prompt is the only place the model can
+  // read these descriptions, so keep them byte-for-byte. Parsing and registry
+  // verification above still ran, so unsafe inputs keep their refusal status;
+  // `unchanged` returns the caller's array itself rather than a stripped copy.
+  if (!toolVisible) return unchanged("search-tool-unavailable", rows);
   // Replace only verified single lines, not the entire enclosing block. Unknown
   // descriptions, headings and native instructions are retained byte-for-byte.
   const out = lines.slice();
   for (const hit of hits) out[hit.index] = `${hit.prefix}${hit.row.name}`;
   const first = hits[0].index;
   const newline = lines[first + 1] || "\n";
-  const search = toolVisible
-    ? `search the verified descriptions with ${TOOL} action=skills and query=<keywords>. `
-    : "";
   out[first] =
-    `Skill catalog: ${search}Read applicable skill:// entries before proceeding; native skill rules still apply.${newline}${out[first]}`;
+    `Skill catalog: search the verified descriptions with ${TOOL} action=skills and query=<keywords>. Read applicable skill:// entries before proceeding; native skill rules still apply.${newline}${out[first]}`;
   const prepared = out.join("");
   if (prepared.length >= base[i].length) return unchanged("catalog-not-smaller", rows);
   const blocks = base.slice();

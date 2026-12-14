@@ -281,3 +281,21 @@ test("a save that OMP keeps reports no lost keys", async (t) => {
   assert.doesNotMatch(message, /Not kept/);
   assert.deepEqual(h.config, { agents: "main", telemetry: "inherit" });
 });
+
+test("a write is not reported as saved if OMP cannot read it back", async (t) => {
+  let h;
+  h = await host(t, {
+    ui: true,
+    config: { agents: "main=native" },
+    writeSetting: async () => h.setConfig(new Error("read unavailable after write")),
+  });
+  h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
+  h.formQueue.push({ data: { agents: "main=balanced" } });
+  h.confirmQueue.push(true);
+  const message = await h.run("settings advanced");
+  assert.doesNotMatch(message, /Saved agents/);
+  assert.match(message, /Could not verify: agents/);
+  assert.match(message, /live configuration unchanged/i);
+  assert.equal(h.notifications.at(-1).type, "warning");
+  assert.match(await h.run("status"), /preset=native/);
+});

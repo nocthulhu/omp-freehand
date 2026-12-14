@@ -176,8 +176,8 @@ test("a cached skill catalog only recommends the context tool while it is availa
   await h.run("access file");
   const file = await prompt();
   assert.doesNotMatch(file, /freehand_context/);
-  assert.match(file, /skill:\/\//);
-  assert.match(file, /- review/);
+  assert.doesNotMatch(file, /Skill catalog:/);
+  assert.match(file, /- review: Reviews code changes for correctness\./);
   await h.run("access both");
   assert.match(await prompt(), /freehand_context action=skills/);
 });
@@ -194,4 +194,48 @@ test("descriptive presets expose the skill descriptions they replace with a sear
     await h.prep(["unrecognized template"]);
     assert.equal(j(await h.execute({ action: "skills" })).total, 0);
   }
+});
+
+test("prepareCatalog keeps verified descriptions when the search tool is unavailable", () => {
+  const description = "Reviews code changes for correctness. ".repeat(4).trim();
+  const base = [`<skills>\n- review: ${description}\n</skills>`];
+  const skills = [{ name: "review", description }];
+  const prepared = prepareCatalog(base, skills, false);
+  assert.equal(prepared.blocks, base, "returns the caller's blocks instead of a stripped copy");
+  assert.match(prepared.blocks[0], /- review: Reviews code changes for correctness\./);
+  assert.doesNotMatch(prepared.blocks[0], /Skill catalog:|freehand_context/);
+  assert.equal(prepared.status, "search-tool-unavailable");
+  assert.equal(prepared.rows.length, 1);
+  assert.equal(prepared.diagnostics.matchedRows, 1);
+});
+
+test("prepareCatalog without a visible search tool still refuses unsafe input", () => {
+  const description = "Reviews code changes for correctness. ".repeat(4).trim();
+  const skills = [{ name: "review", description }];
+  const ambiguous = [`<skills>\n- review: ${description}\n</skills>\n<skills>\n- review: ${description}\n</skills>`];
+  const refused = prepareCatalog(ambiguous, skills, false);
+  assert.equal(refused.blocks, ambiguous);
+  assert.equal(refused.status, "ambiguous-xml-skill-block");
+  const base = [`<skills>\n- review: ${description}\n</skills>`];
+  const mismatch = prepareCatalog(base, [{ name: "review", description: "a different description" }], false);
+  assert.equal(mismatch.blocks, base);
+  assert.equal(mismatch.status, "no-verifiable-skill-rows");
+});
+
+test("descriptive prompt and skills actions report the descriptive preparation", async (t) => {
+  const h = await host(t, { config: { agents: "main=freehand-core" } });
+  await h.prep([stockPrompt]);
+  const viaCommand = j(await h.run("prompt"));
+  assert.deepEqual(j(await h.execute({ action: "prompt" })), viaCommand);
+  assert.equal(viaCommand.mode, "descriptive");
+  const skills = j(await h.execute({ action: "skills", query: "maintainability" }));
+  assert.equal(skills.status, viaCommand.status);
+  assert.equal(skills.results[0].name, "review");
+  await h.prep(["unrecognized template"]);
+  const fallback = j(await h.run("prompt"));
+  assert.equal(fallback.status, "native-prompt-not-found");
+  assert.deepEqual(j(await h.execute({ action: "prompt" })), fallback);
+  const fallbackSkills = j(await h.execute({ action: "skills" }));
+  assert.equal(fallbackSkills.status, fallback.status);
+  assert.equal(fallbackSkills.total, 0);
 });

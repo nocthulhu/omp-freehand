@@ -1016,7 +1016,7 @@ export function buildTargetReviewLines(
         ? ["Use Full OMP (stock) for this target; Freehand stays out completely (no hooks or overrides)."]
         : [
             ...(!before
-              ? ["Create an exact config for this target (no longer inherit routing)."]
+              ? ["Create an exact config for this target (routing rules will no longer apply)."]
               : before === "stock"
                 ? ["Replace Full OMP with an active configuration."]
                 : []),
@@ -1025,7 +1025,7 @@ export function buildTargetReviewLines(
             ...inactiveSettingNotes({ preset: definition.base, ...definition.overrides }, PRESET_OVERRIDE_KEYS),
             ...(Object.keys(definition.overrides).length === 0
               ? [
-                  `Even with every field same as ${definition.base}, this exact config document still shadows routing rules. Reset this target to inherit to remove it.`,
+                  `Even with every field same as ${definition.base}, this exact config document still shadows routing rules. Reset this target to routing to remove it.`,
                 ]
               : []),
           ];
@@ -1167,7 +1167,7 @@ export async function workspacePresetAction(
   }
   return built;
 }
-/** RPC fallback for Targets: pick a model or role, then apply a preset, edit its features, save it as a preset, or reset it to inherit. */
+/** RPC fallback for Targets: pick a model or role, then apply a preset, edit its features, save it as a preset, or reset it to routing. */
 export async function manageTargetConfigs(
   ctx: any,
   prefs: NativePreferences,
@@ -1208,7 +1208,7 @@ export async function manageTargetConfigs(
     const config = getTargetConfig(prefs, { kind: scope, id });
     const bound = scope === "role" ? ` → ${inventory.roleModels?.[id] ?? "no model bound"}` : "";
     const tail = id === current ? " · current" : known.has(id) ? "" : " · not currently listed by OMP";
-    return { id, label: `${id}${bound} [${describeTargetPreset(prefs, config) ?? "inherit"}]${tail}` };
+    return { id, label: `${id}${bound} [${describeTargetPreset(prefs, config) ?? "routing"}]${tail}` };
   });
   const selected = await choose(
     ctx,
@@ -1241,12 +1241,18 @@ export async function manageTargetConfigs(
     reviewLines: (next) => buildTargetReviewLines(prefs, target, before, defaults, next, roleModels),
   });
   if (terminal) return finishTargetDraft(ctx, prefs, target, terminal, before, defaults, roleModels);
-  const choices = ["Apply a preset", "Edit features", "Save as a preset", ...(before ? ["Reset to inherit"] : [])];
+  const choices = ["Apply a preset", "Edit features", "Save as a preset", ...(before ? ["Reset to routing"] : [])];
   const action = await choose(ctx, `Freehand · ${label}`, choices);
-  if (action === "Reset to inherit")
-    return saveTargetConfig(ctx, prefs, target, label, undefined, `Reset ${label} to inherit`, [
-      "Remove this exact configuration and return to inherited routing.",
-    ]);
+  if (action === "Reset to routing")
+    return saveTargetConfig(
+      ctx,
+      prefs,
+      target,
+      label,
+      undefined,
+      `Reset ${label} to routing`,
+      buildTargetReviewLines(prefs, target, before, defaults, undefined, roleModels),
+    );
   if (action === "Apply a preset") {
     const options = targetEditorPresets(prefs, true);
     const chosen = await choose(

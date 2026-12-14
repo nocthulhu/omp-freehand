@@ -77,7 +77,7 @@ export const promptDocs = {
         name: "Off",
         description: "Global tool-off safety floor",
         detail:
-          "Keeps the active preset's other settings but turns tool access off for the session. As a global setting it still wins over session, model and role routing and exact model or role configs: those cannot widen tools again until it is changed. Use Preset Off instead to also reset prompt, skills and memory to their stock values.",
+          "Pauses Freehand's tool filtering, prompt changes and native overrides, leaving OMP's own behavior in place. As a global safety switch it wins over session presets, rules and exact model or role configs. Change this setting before a preset can take effect again.",
       },
     },
   },

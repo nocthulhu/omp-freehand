@@ -26,6 +26,11 @@ test("freehand file-only guidance names the transcript file and never leaks the 
   assert.doesNotMatch(text, /freehand_context/, "no hidden-tool instructions anywhere in the prompt");
   assert.doesNotMatch(text, /action="(?:inspect|drop|shorten|recall)"/);
   assert.doesNotMatch(text, /clean stale tool output in one batch/);
+  assert.match(
+    text,
+    /- review: Reviews code changes for correctness/,
+    "descriptions stay when the search tool is hidden",
+  );
 });
 
 test("freehand-core and freehand-omp explain the freehand_context cleanup actions", async (t) => {

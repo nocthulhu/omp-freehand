@@ -109,7 +109,7 @@ export function swTargetDetailLines(
     lines.push(`Status: exact config saved — based on ${config.base} (${plural(n, "override")}).`);
     if (n === 0)
       lines.push(
-        "Note: with 0 overrides this exact config still shadows routing rules. In 3 Config, press X to inherit instead.",
+        "Note: with 0 overrides this exact config still shadows routing rules. In 3 Config, press X to remove it and return to routing instead.",
       );
     else lines.push(...presetDiff({ base: config.base, overrides: {} }, config, false));
     const inactive = inactiveSettingNotes({ preset: config.base, ...config.overrides }, PRESET_OVERRIDE_KEYS);
@@ -305,7 +305,7 @@ export function swBuildPresetRows(options: WorkspaceActionOptions): SwRow[] {
       "",
       "Keep the current config",
       [
-        "Enter opens 3 Config without loading a preset. Start from the selected target’s saved config or inherited defaults.",
+        "Enter opens 3 Config without loading a preset. With a saved exact config, start from it; with no exact config, Models/Agents rules apply (then stock OMP) and the rows are a new-draft seed based on Native until you save.",
       ],
       { type: "preset-keep-current" },
     ),

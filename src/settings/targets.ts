@@ -169,14 +169,15 @@ function effectiveFingerprint(definition: CustomPresetDefinition): string {
   const settings: PresetPreferences = { ...definition.overrides, preset: definition.base };
   return JSON.stringify(PRESET_OVERRIDE_KEYS.map((key) => effectiveSettingValue(settings, key)));
 }
-// The name a target's config shows as: inherit, Full OMP, a saved custom preset's exact name,
-// or the built-in name with the number of overrides.
+// The name a target's config shows as: routing (no exact config, so Models/Agents rules
+// apply, then stock OMP), Full OMP, a saved custom preset's exact name, or the built-in name
+// with the number of overrides.
 export function describeTargetPreset(
   prefs: NativePreferences,
   config: TargetConfig | undefined,
   compact = false,
 ): string {
-  if (config === undefined) return "inherit";
+  if (config === undefined) return "routing";
   if (config === "stock") return "Full OMP";
   const fingerprint = effectiveFingerprint(config);
   for (const [name, definition] of customPresetsFromPreferences(prefs))

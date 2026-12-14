@@ -16,7 +16,7 @@ omp plugin list
 omp plugin doctor
 ```
 
-Pin a release with `github:nocthulhu/omp-freehand#v1.0.1`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
+Pin a release with `github:nocthulhu/omp-freehand#v1.0.2`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
 
 ### OMP Marketplace
 
@@ -173,8 +173,11 @@ Compaction stays OMP's; Freehand only picks the trigger. `native` leaves OMP's s
 | `/freehand access tool\|file\|both` · `transcript safe\|full` | Context surface and transcript scope. |
 | `/freehand transcript rollback` | Review the latest transcript transaction and confirm a rollback when reversible. |
 | `/freehand prompt descriptive` · `prompt context on\|off` · `skills off` | Descriptive prompt controls. |
+| `/freehand tools custom` | Choose the tools for this session. Toggle rows, then apply or cancel. |
 | `/freehand effort max` | Explicit exact-model effort permission. Presets and routing never grant effort. |
 | `/freehand perf` / `/freehand doctor` / `/freehand status` | Local counters, native-settings diagnostics, applied preset and source. |
+
+In an active Freehand session, run `/freehand tools custom` for a session-only on/off menu. Select a row to toggle it, then **Apply staged changes** or **Cancel**. The menu lists the tools OMP knows about, including MCP and extension tools. Tools disabled by OMP are visible but cannot be enabled here. OMP's wait/yield tools stay on when available; Freehand context and memory access follow their own settings. Select at least one tool to apply the custom profile. In headless mode use `/freehand tools custom read,bash` with exact names from `/freehand tools`.
 
 ## Settings reference
 
@@ -188,7 +191,7 @@ Defaults below are the schema defaults; most settings also accept `inherit`, whi
 | `targetConfigs` | empty | Exact model and role configs, managed in **1 Targets**. |
 | `promptMode` | `inherit` | `normal` / `minimal` / `freehand` / `raw` / `descriptive`. An explicit native template takes precedence. |
 | `promptProjectContext` | `true` | Keep project/user context (AGENTS, rules, workstation, memories) in the descriptive prompt. |
-| `toolProfile` | `inherit` | `native` / `hybrid` (core OMP tools) / `bash` (bash plus OMP-native task tools) / `off`. `hybrid` and `bash` keep MCP servers' and other plugins' tools; only OMP built-ins are trimmed. Global `off` takes precedence over presets and routing rules. |
+| `toolProfile` | `inherit` | `native` / `hybrid` (core OMP tools) / `bash` (bash plus OMP-native task tools) / `off`. `hybrid` and `bash` keep MCP servers' and other plugins' tools; only OMP built-ins are trimmed. Global `off` pauses Freehand’s filtering, prompt changes and native overrides; it takes precedence over presets and routing rules. |
 | `skillMode` | `inherit` | `catalog` / `full` / `off`. |
 | `memoryMode` | `inherit` | `native` / `lean`; applies where memory tools are exposed. |
 | `telemetry` | `inherit` | `manual` / `auto` / `adaptive` / `ui` / `meter`. |

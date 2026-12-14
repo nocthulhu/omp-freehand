@@ -603,10 +603,16 @@ test("C copies the draft as a portable snapshot, separate from saving, and only 
   assert.deepEqual(await plain.pending, { action: "cancel" });
 });
 
-test("X inherits, so Review saves an empty config that removes the exact configuration", async () => {
+test("X removes the exact config, so Review saves an empty config and the status shows routing then stock", async () => {
   const { frame, press, pending } = open({ start: { base: "freehand", overrides: { telemetryInterval: 4 } } });
   press("x");
-  assert.ok(frame().some((line) => line.includes("Inherits defaults · freehand")));
+  const text = frame().join("\n");
+  assert.ok(text.includes("No exact config · Models/Agents rules, then stock OMP"));
+  assert.ok(
+    text.includes("New-draft seed: freehand"),
+    "the displayed rows are the unsaved draft seed, not effective routing",
+  );
+  assert.ok(!text.includes("Inherits defaults"));
   press("s", KEY.enter);
   assert.deepEqual(await pending, { action: "save", config: undefined, confirmed: true });
 });

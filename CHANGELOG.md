@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.2
+
+- `/freehand tools custom` opens a session-only toggle menu for OMP tools, including MCP and extension tools. Apply or cancel the staged selection; the command still accepts an exact comma-separated list in headless mode.
+- Changing tool profiles now keeps MCP, extension and SDK tools that OMP enabled after startup, without re-enabling tools OMP deselected.
+- File-only skill catalogs retain descriptions. Descriptive prompts return the actual report from both `/freehand prompt` and `freehand_context`.
+- Routing screens distinguish an unsaved draft from the effective fallback. A settings write is no longer called saved if the read-back is unavailable.
+- `/new` applies saved routing to the new session instead of losing Freehand. Reapplying the compaction policy keeps the overrides that enforce Freehand's reserve.
+
 ## 1.0.1
 
 - Nothing assigned now means stock OMP. The global `preset` setting is gone; a target gets a preset only from a session preset, an exact model or role config, a Models rule or an Agents rule, and an old saved `preset` value is ignored silently and never blocks saving. A saved feature field fills in what a chosen preset leaves open, but never selects one on its own.

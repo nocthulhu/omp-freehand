@@ -178,12 +178,25 @@ export function createGrants(R: BaseRuntime) {
   }
   function toolStatus(s: State) {
     const active = pi.getActiveTools();
+    let knownTools: string[] | null = null;
+    try {
+      const rows = pi.getAllTools();
+      if (Array.isArray(rows))
+        knownTools = [...new Set(rows.filter((t) => typeof t?.name === "string").map((t) => t.name))];
+    } catch {
+      knownTools = null;
+    }
     return {
       profile: s.profile,
       baseline: s.original,
       active,
+      knownTools,
       customTools: s.customTools ?? null,
+      memoryMode: s.memoryMode,
+      contextAccess: s.contextAccess ?? null,
       ompSessionTools: ompSessionTools(active),
+      customMenu:
+        "Interactive: /freehand tools custom opens a session-only on/off checklist in the UI (staged Apply/Cancel). Headless: /freehand tools custom <comma-separated exact tool names>.",
       scope:
         "Bash replaces ordinary file tools, not live OMP session capabilities. Custom keeps an explicit native tool list. The host still controls permissions and direct versus discoverable exposure.",
     };

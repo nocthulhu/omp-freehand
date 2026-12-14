@@ -248,11 +248,11 @@ test("targetShadowingNotes adds the global toolProfile=off safety floor and othe
   assert.deepEqual(targetShadowingNotes({}, { kind: "role", id: "smol" }), []);
 });
 
-test("describeTargetPreset labels each target config inline: inherit, Full OMP, a saved preset name, a built-in name, or built-in plus its override count", () => {
+test("describeTargetPreset labels each target config inline: routing, Full OMP, a saved preset name, a built-in name, or built-in plus its override count", () => {
   const prefs = { customPresets: "quiet=freehand+compaction:native" };
   const saved = parseCustomPresets("x=freehand+compaction:native").get("x");
 
-  assert.equal(describeTargetPreset(prefs, undefined), "inherit");
+  assert.equal(describeTargetPreset(prefs, undefined), "routing");
   assert.equal(describeTargetPreset(prefs, "stock"), "Full OMP");
   // A config whose effective settings match a saved custom preset shows that preset's exact name.
   assert.equal(describeTargetPreset(prefs, saved), "quiet");

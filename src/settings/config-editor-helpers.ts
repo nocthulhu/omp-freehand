@@ -74,7 +74,7 @@ export function ceDefaultReviewLines(
 ): string[] {
   const lines: string[] = [];
   if (after === undefined) {
-    lines.push("Remove this exact configuration and return to inherited routing.");
+    lines.push("Remove this exact configuration. Models and Agents rules apply; with no match, OMP runs unchanged.");
     return lines;
   }
   if (after === "stock") {

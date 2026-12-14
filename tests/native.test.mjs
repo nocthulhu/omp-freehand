@@ -160,6 +160,90 @@ test("last-resort maps to thresholdPercent, idle off, cache keepalive, and neutr
   });
 });
 
+test("repeated last-resort syncs keep neutralized outranking limits until exit", async () => {
+  const host = fakeHost({
+    values: {
+      "compaction.thresholdTokens": 250000,
+      "compaction.modelThresholdsEnabled": true,
+      "compaction.modelThresholds": { "test/*": 80 },
+    },
+  });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  for (let i = 0; i < 3; i++) {
+    await adapter.sync(ctx, freehand({ compactionMode: "last-resort", compactionReserve: 90, skillMode: "off" }));
+    assert.equal(host.get("compaction.thresholdPercent"), 90, `sync ${i + 1} reserve`);
+    assert.equal(host.get("compaction.thresholdTokens"), -1, `sync ${i + 1} fixed tokens stay neutralized`);
+    assert.equal(
+      host.get("compaction.modelThresholdsEnabled"),
+      false,
+      `sync ${i + 1} per-model thresholds stay disabled`,
+    );
+  }
+  const cleared = await adapter.clear(ctx);
+  assert(cleared.includes("compaction.thresholdTokens"));
+  assert(cleared.includes("compaction.modelThresholdsEnabled"));
+  assert(cleared.includes("compaction.thresholdPercent"));
+  assert.equal(host.get("compaction.thresholdTokens"), 250000);
+  assert.equal(host.get("compaction.modelThresholdsEnabled"), true);
+  assert.equal(host.get("compaction.thresholdPercent"), undefined);
+});
+
+test("repeated freehand syncs are stable across known-window and fallback modes and restore on exit", async () => {
+  const host = fakeHost({
+    values: {
+      "compaction.thresholdTokens": 250000,
+      "compaction.modelThresholdsEnabled": true,
+      "compaction.modelThresholds": { "test/*": 80 },
+    },
+  });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  const knownCtx = { ...ctx, model: { contextWindow: 200000 } };
+  for (let i = 0; i < 2; i++) {
+    await adapter.sync(knownCtx, state({ compactionMode: "freehand" }));
+    assert.equal(host.get("compaction.thresholdTokens"), 183616, `known sync ${i + 1} fixed tokens`);
+    assert.equal(host.get("compaction.modelThresholdsEnabled"), false, `known sync ${i + 1} per-model disabled`);
+  }
+  for (let i = 0; i < 2; i++) {
+    const report = await adapter.sync(ctx, state({ compactionMode: "freehand", compactionReserve: 88 }));
+    assert.equal(report.compaction.fallback, true);
+    assert.equal(host.get("compaction.thresholdPercent"), 88, `fallback sync ${i + 1} reserve`);
+    assert.equal(host.get("compaction.thresholdTokens"), -1, `fallback sync ${i + 1} fixed tokens neutralized`);
+    assert.equal(host.get("compaction.modelThresholdsEnabled"), false, `fallback sync ${i + 1} per-model disabled`);
+  }
+  const report = await adapter.sync(ctx, state());
+  assert(report.cleared.includes("compaction.thresholdTokens"));
+  assert(report.cleared.includes("compaction.modelThresholdsEnabled"));
+  assert.equal(host.get("compaction.thresholdTokens"), 250000);
+  assert.equal(host.get("compaction.modelThresholdsEnabled"), true);
+});
+
+test("last-resort sync does not claim unowned neutralized host values", async () => {
+  const host = fakeHost({
+    values: {
+      "compaction.thresholdTokens": -1,
+      "compaction.modelThresholdsEnabled": false,
+      "compaction.modelThresholds": { "test/*": 80 },
+    },
+  });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  for (let i = 0; i < 2; i++) {
+    const report = await adapter.sync(ctx, freehand({ compactionMode: "last-resort", compactionReserve: 90 }));
+    assert.equal(host.get("compaction.thresholdTokens"), -1);
+    assert.equal(host.get("compaction.modelThresholdsEnabled"), false);
+    assert(!report.applied.includes("compaction.thresholdTokens"), `sync ${i + 1} must not claim tokens`);
+    assert(
+      !report.applied.includes("compaction.modelThresholdsEnabled"),
+      `sync ${i + 1} must not claim model thresholds`,
+    );
+  }
+  const report = await adapter.sync(ctx, state());
+  assert(!report.cleared.includes("compaction.thresholdTokens"));
+  assert(!report.cleared.includes("compaction.modelThresholdsEnabled"));
+  assert.equal(host.get("compaction.thresholdTokens"), -1);
+  assert.equal(host.get("compaction.modelThresholdsEnabled"), false);
+  assert.equal(host.get("compaction.thresholdPercent"), undefined);
+});
+
 test("native mode applies no overrides and clears ones already set", async () => {
   const host = fakeHost();
   const adapter = createNativeAdapter({ loadHost: async () => host.handles });

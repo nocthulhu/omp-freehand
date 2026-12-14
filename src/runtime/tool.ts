@@ -175,7 +175,8 @@ export function createContextTool(R: ToolDeps) {
       if (params.action === "prompt")
         return R.reply(
           JSON.stringify(
-            s.promptReport ?? { mode: s.skillMode, promptMode: s.promptMode, status: "not-prepared-yet" },
+            R.rt(s).descriptive ??
+              s.promptReport ?? { mode: s.skillMode, promptMode: s.promptMode, status: "not-prepared-yet" },
             null,
             2,
           ),
@@ -199,7 +200,7 @@ export function createContextTool(R: ToolDeps) {
           JSON.stringify(
             {
               mode: s.skillMode,
-              status: s.promptReport?.status ?? (s.catalog.length ? "prepared" : "not-prepared"),
+              status: R.rt(s).descriptive?.status ?? s.promptReport?.status ?? "not-prepared-yet",
               query,
               total: rows.length,
               offset,

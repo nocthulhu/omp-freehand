@@ -218,7 +218,7 @@ export function createConfigEditorComponent(
           ? "Full OMP · Freehand bypassed"
           : config
             ? `Based on ${config.base}`
-            : `Inherits defaults · ${options.defaults.base}`;
+            : "No exact config · Models/Agents rules, then stock OMP";
 
       const tabs = options.topTabs;
       const header: string[] = [
@@ -239,6 +239,15 @@ export function createConfigEditorComponent(
           ),
         ),
       ];
+      if (config === undefined)
+        header.push(
+          theme.fg(
+            "muted",
+            fit(
+              `New-draft seed: ${options.defaults.base} — rows show an unsaved draft, not the effective routing above; saving an exact config replaces routing.`,
+            ),
+          ),
+        );
       if (options.effectiveSource && !tabs)
         header.push(theme.fg("muted", fit(`Session active: ${options.effectiveSource}`)));
       if (options.note) header.push(theme.fg("muted", fit(options.note)));
@@ -298,7 +307,7 @@ export function createConfigEditorComponent(
       ].join("  ·  ");
       const mainCommands = [
         ...(!options.readOnlyReason && presetKeyOn && options.presets.length ? ["P Load preset"] : []),
-        ...(!options.readOnlyReason && options.supportsInheritance && config ? ["X Inherit"] : []),
+        ...(!options.readOnlyReason && options.supportsInheritance && config ? ["X Routing"] : []),
         ...(draft ? ["/ Search", "? Full help"] : []),
         ...(tabs && options.onTabKey ? [`1–${tabs.labels.length} Tabs`] : []),
         tabs ? "Esc Back" : "Esc Cancel",
@@ -414,9 +423,9 @@ export function createConfigEditorComponent(
         heading = "FREEHAND FEATURES";
         helpTitle = "Full OMP";
         help = !presetKeyOn
-          ? "Press X to inherit routing, or choose another preset in 2 Presets."
+          ? "Press X to remove the exact config and use routing (Models/Agents rules, then stock OMP), or choose another preset in 2 Presets."
           : options.supportsInheritance
-            ? "Press X to inherit the defaults, or P to load a preset and configure individual features."
+            ? "Press X for routing (Models/Agents rules, then stock OMP), or P to load a preset and configure individual features."
             : "Press P to load a preset to configure individual features.";
         commands = mainCommands;
       }
