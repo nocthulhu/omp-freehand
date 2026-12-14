@@ -34,7 +34,6 @@ function mountWorkspace(overrides = {}, { columns = 132, rows = 36, currentModel
     snapshot: {
       status: "native",
       preferences: {
-        preset: "inherit",
         agents: "main",
         models: "",
         customPresets: "quick=balanced+compaction:native",
@@ -47,7 +46,7 @@ function mountWorkspace(overrides = {}, { columns = 132, rows = 36, currentModel
       models: ["test/model", "test/alt", "bare-unqualified"],
       roleModels: {},
     },
-    active: { preset: "freehand", source: "global" },
+    active: { preset: "freehand", source: "agent", rule: "main" },
     liveAgents: null,
     liveModels: null,
     explain:
@@ -268,7 +267,7 @@ test("four tabs, persistent target/session headers, Tab/backtab, digits 1–4, a
     }
     assert.ok(text.includes(`[${expectedTab}]`), `expected active tab ${expectedTab}`);
     assert.ok(text.includes("Selected: Role default"));
-    assert.ok(text.includes("Active session: freehand via global"));
+    assert.ok(text.includes("Active session: freehand via agent (main)"));
   };
   assertHeaders("1 Targets");
 
@@ -523,7 +522,7 @@ test("bare model IDs warn toward Advanced; role bindings show Model > Role and s
   let frame = ws.frame().join("\n");
   assert.ok(frame.includes("[see 4 Advanced]"));
   assert.ok(frame.includes("Role configs @default, @scout are not used on this model"));
-  assert.ok(frame.includes("Precedence: Model > Role > Inherit"));
+  assert.ok(frame.includes("Precedence: Model > Role > Models rules > Agents rules > stock OMP"));
 
   ws.press(KEY.end, KEY.enter);
   let detail = ws.frame().join("\n");
@@ -579,7 +578,7 @@ test("Config embeds the feature editor, cycles feature sections, disables P, and
   assert.ok(frame.includes("[3 Config]"));
   assert.ok(frame.includes("[Tools & prompt]"));
   assert.ok(frame.includes("Selected: Model test/model"));
-  assert.ok(frame.includes("Active session: freehand via global"));
+  assert.ok(frame.includes("Active session: freehand via agent (main)"));
 
   const beforePresetKey = ws.frame().join("\n");
   ws.press("P");
@@ -1157,7 +1156,7 @@ test("openSettingsWorkspace returns undefined when custom UI is absent or explic
   const options = {
     snapshot: { status: "native", preferences: {}, ignored: [] },
     inventory: {},
-    active: { preset: "freehand", source: "global" },
+    active: { preset: "freehand", source: "agent", rule: "main" },
     liveAgents: null,
     liveModels: null,
     explain: "ok",
@@ -1189,7 +1188,7 @@ test("Option A leaves an unassigned fresh session on stock OMP; a Role config ac
 });
 
 test("bare /freehand opens Targets for stock and active sessions; RPC and menu keep quick actions", async (t) => {
-  for (const config of [{}, { preset: "freehand" }]) {
+  for (const config of [{}, { agents: "main=freehand" }]) {
     const driver = customDriver();
     const h = await coreHost(t, { config, custom: driver.custom });
     const run = h.run("");
@@ -1202,7 +1201,7 @@ test("bare /freehand opens Targets for stock and active sessions; RPC and menu k
 
   let customCalls = 0;
   const rpc = await coreHost(t, {
-    config: { preset: "freehand" },
+    config: { agents: "main=freehand" },
     custom: async () => {
       customCalls++;
     },
@@ -1216,7 +1215,7 @@ test("bare /freehand opens Targets for stock and active sessions; RPC and menu k
 });
 
 test("RPC fallback when custom UI returns undefined opens native Targets dialogs and saves a target preset", async (t) => {
-  const h = await coreHost(t, { config: { preset: "inherit" }, custom: async () => undefined });
+  const h = await coreHost(t, { config: {}, custom: async () => undefined });
   h.queue.push(
     (options) => options.find((item) => item.startsWith("Targets — configure")),
     (options) => options.find((item) => item.startsWith("Models — exact config")),
@@ -1248,7 +1247,7 @@ test("RPC fallback when custom UI returns undefined opens native Targets dialogs
 test("workspace commit rejects an external targetConfigs change made while the draft is open", async (t) => {
   const driver = customDriver();
   const h = await coreHost(t, {
-    config: { preset: "inherit", targetConfigs: emptyTargets() },
+    config: { targetConfigs: emptyTargets() },
     custom: driver.custom,
   });
   const run = h.run("settings");
@@ -1285,7 +1284,7 @@ test("manager writes are hard-blocked when customPresets or targetConfigs is inv
 test("commit-time pin and stale live-override checks reject preset deletion", async (t) => {
   const pinnedDriver = customDriver();
   const pinned = await coreHost(t, {
-    config: { preset: "freehand", customPresets: "temp_preset=balanced", targetConfigs: emptyTargets() },
+    config: { agents: "main=freehand", customPresets: "temp_preset=balanced", targetConfigs: emptyTargets() },
     custom: pinnedDriver.custom,
   });
   const pinnedRun = pinned.run("presets");
@@ -1302,7 +1301,7 @@ test("commit-time pin and stale live-override checks reject preset deletion", as
 
   const liveDriver = customDriver();
   const live = await coreHost(t, {
-    config: { preset: "freehand", customPresets: "live_ref=balanced", targetConfigs: emptyTargets() },
+    config: { agents: "main=freehand", customPresets: "live_ref=balanced", targetConfigs: emptyTargets() },
     custom: liveDriver.custom,
   });
   await live.run("agents main=live_ref");
@@ -1320,7 +1319,6 @@ test("partial multi-step rename reports recovery guidance after the ordered writ
   let writeCount = 0;
   const h = await coreHost(t, {
     config: {
-      preset: "inherit",
       agents: "main=old_name",
       customPresets: "old_name=balanced",
       targetConfigs: emptyTargets(),
@@ -1349,7 +1347,7 @@ test("partial multi-step rename reports recovery guidance after the ordered writ
 test("live override reset through Advanced persists, and reset-all clears saved model and role configs", async (t) => {
   const liveDriver = customDriver();
   const live = await coreHost(t, {
-    config: { preset: "inherit", agents: "main", targetConfigs: emptyTargets() },
+    config: { agents: "main", targetConfigs: emptyTargets() },
     custom: liveDriver.custom,
   });
   await live.run("agents main=guided");
@@ -1364,7 +1362,6 @@ test("live override reset through Advanced persists, and reset-all clears saved 
   const resetDriver = customDriver();
   const reset = await coreHost(t, {
     config: {
-      preset: "inherit",
       targetConfigs: targetConfigs({ "test/model": "guided" }, { scout: "balanced" }),
     },
     custom: resetDriver.custom,

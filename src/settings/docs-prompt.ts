@@ -52,7 +52,7 @@ export const promptDocs = {
   },
   toolProfile: {
     label: "Tool access",
-    help: "Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Memory visibility is separate. Built-in profiles keep context_notes, new_context, read and grep when OMP has enabled all four and notes-backed context windows are on. Explicit extra-tool grants (/freehand dynamic) are separate.",
+    help: "Which of the tools OMP enabled the model may use. Freehand only removes tools; it never adds one OMP did not enable. Only OMP's built-in tools are trimmed: MCP servers' and other plugins' tools stay available in every profile. Memory visibility is separate. Built-in profiles keep context_notes, new_context, read and grep when OMP has enabled all four and notes-backed context windows are on. Explicit extra-tool grants (/freehand dynamic) are separate.",
     choices: {
       inherit: inherit("Native"),
       native: {
@@ -65,13 +65,13 @@ export const promptDocs = {
         name: "Hybrid",
         description: "Core tools plus freehand_context",
         detail:
-          "Only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. Memory tools follow Memory tools.",
+          "OMP's built-in tools trimmed to bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context; MCP servers' and other plugins' tools stay available. Memory tools follow Memory tools.",
       },
       bash: {
         name: "Bash",
         description: "Bash for file and shell work",
         detail:
-          "Keeps bash and OMP-native task, wait, yield, and the checkpoint/rewind pair when OMP enabled them. Notes-backed context and memory tools follow their own settings. Includes freehand_context when Context access includes the tool.",
+          "Keeps OMP's bash and OMP-native task, wait, yield, and the checkpoint/rewind pair when OMP enabled them; other OMP built-ins are trimmed, while MCP servers' and other plugins' tools stay available. Notes-backed context and memory tools follow their own settings. Includes freehand_context when Context access includes the tool.",
       },
       off: {
         name: "Off",

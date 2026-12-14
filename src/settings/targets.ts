@@ -9,7 +9,7 @@ import {
 } from "./custom-presets.ts";
 import type { CustomPresetDefinition } from "./custom-presets.ts";
 import { effectiveSettingValue } from "./resolve.ts";
-import type { NativePreferences } from "./schema.ts";
+import type { NativePreferences, PresetPreferences } from "./schema.ts";
 import { pluralWord } from "../format.ts";
 export type ConfigTarget = { kind: "model" | "role"; id: string };
 export type TargetConfig = CustomPresetDefinition | "stock";
@@ -136,7 +136,7 @@ export function withTargetConfig(
 }
 export type PresetTarget = {
   preset: string;
-  source: "session" | "scope" | "model" | "agent" | "global" | "model-config" | "role-config";
+  source: "session" | "scope" | "model" | "agent" | "default" | "model-config" | "role-config";
   rule?: string;
 };
 // Exact configs outrank routing rules. A model config beats every role config; among
@@ -166,7 +166,7 @@ export function configForTarget(prefs: NativePreferences, target: PresetTarget):
 }
 // Two configs are the same when every override setting resolves to the same effective value.
 function effectiveFingerprint(definition: CustomPresetDefinition): string {
-  const settings: NativePreferences = { ...definition.overrides, preset: definition.base };
+  const settings: PresetPreferences = { ...definition.overrides, preset: definition.base };
   return JSON.stringify(PRESET_OVERRIDE_KEYS.map((key) => effectiveSettingValue(settings, key)));
 }
 // The name a target's config shows as: inherit, Full OMP, a saved custom preset's exact name,

@@ -10,7 +10,7 @@ import { text, result, msg, usage, model, temp, host, j } from "./helpers/freeha
 test("UI-only pulse never adds model context and is rate limited", async (t) => {
   const h = await host(t, {
     ui: true,
-    config: { preset: "balanced", telemetry: "ui", telemetryInterval: 2 },
+    config: { customPresets: "fx=balanced+telemetry:ui+telemetryInterval:2", agents: "main=fx" },
   });
   assert.equal(await h.toolResult(), undefined);
   await h.turn();
@@ -24,7 +24,9 @@ test("UI-only pulse never adds model context and is rate limited", async (t) => 
 });
 
 test("headless UI-only telemetry does not query ledger or emit widgets", async (t) => {
-  const h = await host(t, { config: { telemetry: "ui" } });
+  const h = await host(t, {
+    config: { customPresets: "fx=native+contextReminders:off+telemetry:ui", agents: "main=fx" },
+  });
   await h.turn();
   await h.turn();
   assert.equal(h.ledgerReads, 0);
@@ -33,7 +35,7 @@ test("headless UI-only telemetry does not query ledger or emit widgets", async (
 });
 
 test("compact auto telemetry cadence configurable, same-batch dedup", async (t) => {
-  const h = await host(t, { config: { preset: "balanced", telemetryInterval: 3 } });
+  const h = await host(t, { config: { customPresets: "fx=balanced+telemetryInterval:3", agents: "main=fx" } });
   const r = await Promise.all([h.toolResult(), h.toolResult({ toolName: "bash" })]);
   assert.equal(r[0].additionalContext, r[1].additionalContext);
   await h.turn();
@@ -88,7 +90,12 @@ test("treeResources skips non-object JSONL lines without crashing or inventing u
 });
 
 test("adaptive telemetry alerts on pressure and cold-cache model switch, dedups batch, and clears after batch drop", async (t) => {
-  const h = await host(t, { config: { telemetry: "adaptive", pressureThreshold: 60 } });
+  const h = await host(t, {
+    config: {
+      customPresets: "fx=native+contextReminders:off+telemetry:adaptive+pressureThreshold:60",
+      agents: "main=fx",
+    },
+  });
   h.branch.push(
     { id: "r4", type: "message", message: result("big1", "read", "X".repeat(5000)) },
     { id: "r5", type: "message", message: result("big2", "bash", "Y".repeat(4500)) },
@@ -157,7 +164,7 @@ test("guided, auto and manual deliveries share one context read and reclaimable 
     return { h, out, reads: () => reads, scans: () => scans };
   };
   const pressure = { percent: 80, tokens: 8000, contextWindow: 10000 };
-  for (const config of [{ preset: "guided" }, { preset: "balanced" }]) {
+  for (const config of [{ agents: "main=guided" }, { agents: "main=balanced" }]) {
     const { h, out, reads, scans } = await delivery(config, pressure);
     assert.equal(reads(), 1);
     assert.equal(scans(), 1);
@@ -168,13 +175,17 @@ test("guided, auto and manual deliveries share one context read and reclaimable 
     assert.equal(reads(), 1);
     assert.equal(scans(), 1);
   }
-  const manual = await delivery({ preset: "balanced", telemetry: "manual" }, pressure);
+  const manual = await delivery({ customPresets: "fx=balanced+telemetry:manual", agents: "main=fx" }, pressure);
   assert.equal(manual.reads(), 1);
   assert.equal(manual.scans(), 1);
   assert.match(manual.out.additionalContext, /\[Freehand context\]/);
   assert(!manual.out.additionalContext.includes("Reclaimable≈"));
   assert(!manual.out.additionalContext.includes("Candidates:"));
-  const coldGuided = await delivery({ preset: "guided" }, { percent: 10, tokens: 1000, contextWindow: 10000 }, true);
+  const coldGuided = await delivery(
+    { agents: "main=guided" },
+    { percent: 10, tokens: 1000, contextWindow: 10000 },
+    true,
+  );
   assert.equal(coldGuided.reads(), 1);
   assert.equal(coldGuided.scans(), 1);
   assert.match(coldGuided.out.additionalContext, /cold cache after model switch/);
@@ -182,7 +193,12 @@ test("guided, auto and manual deliveries share one context read and reclaimable 
 });
 
 test("cleanup opportunity episodes dedup per backlog, survive read-only calls and failed drops, and reopen after resolution", async (t) => {
-  const h = await host(t, { config: { telemetry: "adaptive", pressureThreshold: 50 } });
+  const h = await host(t, {
+    config: {
+      customPresets: "fx=native+contextReminders:off+telemetry:adaptive+pressureThreshold:50",
+      agents: "main=fx",
+    },
+  });
   h.observe();
   h.ctx.getContextUsage = () => ({ percent: 20, tokens: 2000, contextWindow: 10000 });
   const pulseReads = h.branchReads;
@@ -243,7 +259,12 @@ test("cleanup opportunity episodes dedup per backlog, survive read-only calls an
 });
 
 test("paused context editing exposes no candidates and emits no adaptive pulse or missed episode", async (t) => {
-  const h = await host(t, { config: { telemetry: "adaptive", pressureThreshold: 50 } });
+  const h = await host(t, {
+    config: {
+      customPresets: "fx=native+contextReminders:off+telemetry:adaptive+pressureThreshold:50",
+      agents: "main=fx",
+    },
+  });
   await h.run("edits pause");
   h.branch.push({ id: "r4", type: "message", message: result("huge", "read", "Z".repeat(6000)) });
   h.observe();
@@ -273,7 +294,12 @@ test("paused context editing exposes no candidates and emits no adaptive pulse o
 });
 
 test("cold-only cleanup episode counts once at low pressure and compaction does not duplicate it", async (t) => {
-  const h = await host(t, { config: { telemetry: "adaptive", pressureThreshold: 60 } });
+  const h = await host(t, {
+    config: {
+      customPresets: "fx=native+contextReminders:off+telemetry:adaptive+pressureThreshold:60",
+      agents: "main=fx",
+    },
+  });
   h.branch.push(
     { id: "r4", type: "message", message: result("big1", "read", "X".repeat(5000)) },
     { id: "r5", type: "message", message: result("big2", "bash", "Y".repeat(4500)) },
@@ -295,7 +321,12 @@ test("cold-only cleanup episode counts once at low pressure and compaction does 
 });
 
 test("turning off cues does not turn off adaptive telemetry", async (t) => {
-  const h = await host(t, { config: { telemetry: "adaptive", cues: "off", pressureThreshold: 50 } });
+  const h = await host(t, {
+    config: {
+      customPresets: "fx=native+contextReminders:off+telemetry:adaptive+cues:off+pressureThreshold:50",
+      agents: "main=fx",
+    },
+  });
   h.branch.push({ id: "r4", type: "message", message: result("huge", "read", "Z".repeat(6000)) });
   h.observe();
   h.ctx.getContextUsage = () => ({ percent: 80, tokens: 8000, contextWindow: 10000 });

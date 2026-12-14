@@ -45,7 +45,9 @@ test("cache bounded and switchable, copies aliased host arrays", () => {
 });
 
 test("same prompt produces identical text and cache hit counter", async (t) => {
-  const h = await host(t, { config: { promptMode: "minimal", skillMode: "catalog" } });
+  const h = await host(t, {
+    config: { customPresets: "mini=native+promptMode:minimal+skillMode:catalog", agents: "main=mini" },
+  });
   const a = await h.prep(["a"]),
     b = await h.prep(["a"]);
   assert.deepEqual(a, b);
@@ -71,7 +73,7 @@ test("descriptive prompt accepts host Skill objects in ctx.skills and still stri
     },
   });
   const h = await host(t, {
-    config: { preset: "freehand-core", memoryMode: "native" },
+    config: { agents: "main=freehand-core", memoryMode: "native" },
     nativeAdapter: adapter,
   });
   h.ctx.skills = [{ name: "alpha", description: "Alpha\nskill", filePath: "/s/alpha/SKILL.md", source: "user" }];
@@ -108,7 +110,7 @@ test("descriptive template registers one exact pattern, follows model changes, a
     },
   });
   const h = await host(t, {
-    config: { preset: "freehand-core", memoryMode: "native" },
+    config: { agents: "main=freehand-core", memoryMode: "native" },
     nativeAdapter: adapter,
   });
   assert.equal(syncs.at(-1).promptTemplate.pattern, "test/model");
@@ -141,7 +143,7 @@ test("compaction freehand/last-resort map to session-only native overrides; nati
       return { path: "unused", location: "temp", address: "unused", root: null };
     },
   });
-  const h = await host(t, { config: { preset: "freehand" }, nativeAdapter: adapter });
+  const h = await host(t, { config: { agents: "main=freehand" }, nativeAdapter: adapter });
   const last = syncs.at(-1);
   assert.equal(last.compactionMode, "freehand");
   assert.equal(last.compactionReserve, 95);
@@ -165,7 +167,7 @@ test("compaction freehand/last-resort map to session-only native overrides; nati
 });
 
 test("a cached skill catalog only recommends the context tool while it is available", async (t) => {
-  const h = await host(t, { config: { preset: "balanced", cues: "off" } });
+  const h = await host(t, { config: { agents: "main=balanced", cues: "off" } });
   const description = "Reviews code changes for correctness. ".repeat(8).trim();
   h.ctx.skills = [{ name: "review", description }];
   const base = [`<skills>\n- review: ${description}\n</skills>`];
@@ -182,7 +184,7 @@ test("a cached skill catalog only recommends the context tool while it is availa
 
 test("descriptive presets expose the skill descriptions they replace with a search hint", async (t) => {
   for (const preset of ["freehand-core", "freehand-omp"]) {
-    const h = await host(t, { config: { preset } });
+    const h = await host(t, { config: { agents: `main=${preset}` } });
     const prompt = await h.prep([stockPrompt]);
     assert.match(prompt.systemPrompt.join("\n"), /freehand_context action=skills/);
     const found = j(await h.execute({ action: "skills", query: "maintainability" }));

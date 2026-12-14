@@ -1,7 +1,7 @@
 // Plugin identity, the settings schema, and the preference types derived from it.
 import { schemaDescription } from "../setting-docs.ts";
 export const PLUGIN_NAME = "omp-freehand";
-export const VERSION = "1.0.0";
+export const VERSION = "1.0.1";
 // Presets a session can resolve to. stock means Freehand stays out of that
 // session entirely (stock OMP prompt, tools, and settings).
 // Stable command IDs, in order from fewer harness instructions to full OMP.
@@ -24,12 +24,6 @@ export const PRESET_SPECTRUM = [...ACTIVE_PRESET_BASES, "stock"] as const;
 export const RULE_PRESETS = [...PRESET_SPECTRUM, "off"] as const;
 export type RulePreset = (typeof RULE_PRESETS)[number];
 export const SETTINGS_SCHEMA = {
-  preset: {
-    type: "enum",
-    values: ["inherit", ...RULE_PRESETS],
-    default: "inherit",
-    description: schemaDescription("preset"),
-  },
   promptMode: {
     type: "enum",
     values: ["inherit", "normal", "minimal", "freehand", "descriptive", "raw"],
@@ -219,6 +213,9 @@ export const SETTINGS_SCHEMA = {
   },
 } as const;
 export type NativePreferences = Partial<{ -readonly [K in keyof typeof SETTINGS_SCHEMA]: string | number | boolean }>;
+// A runtime overlay, not a saved setting: the built-in or custom preset a
+// session resolved through routing. It never appears in SETTINGS_SCHEMA.
+export type PresetPreferences = NativePreferences & { preset?: string };
 export type NativeSettingKey = keyof typeof SETTINGS_SCHEMA;
 export type NativeSettingValue = string | number | boolean;
 export type NativeSettingWriter = (

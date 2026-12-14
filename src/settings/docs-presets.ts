@@ -2,14 +2,8 @@
 export const presetDocs = {
   preset: {
     label: "Preset",
-    help: "The global Preset is built-in only and is the fallback for targets that nothing else assigns. Order: session preset, exact model config, exact role config (Model beats Role, and they never merge), Models rules, Agents rules, then this Preset. A rule or session preset wins for the fields it defines, and global explicit fields fill the rest and beat this Preset. An exact model or role config replaces the global fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. Reminder defaults: Progress updates On for Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Balanced and Guided, and Off for Unchained, Raw, Autonomous, Headless / Automation, Lite / Small Model, Subagent Worker, Native, Inherit, Off and Full OMP. Context reminders are Adaptive (cost-gated: they fire only when cleanup pays for itself) for Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Raw, Headless / Automation, Balanced, Guided and Native, Periodic for Autonomous (every 16 tool rounds by default) and Lite / Small Model (every 8 tool rounds, for its smaller window), and Off for every other preset.",
+    help: "A preset is a named bundle of Freehand settings. Nothing saved selects one globally: a target gets a preset only from a session preset (/freehand preset), an exact model config, an exact role config (Model beats Role, and they never merge), a Models rule or an Agents rule, in that order. A target nothing assigns runs stock OMP untouched, even with feature settings saved. A rule or session preset wins for the fields it defines, and saved feature fields fill the rest; an exact model or role config replaces the saved feature fields. Explicit toolProfile=off still wins. Presets never grant reasoning-effort, assistant-editing or extra-tool permissions. Reminder defaults: Progress updates On for Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Balanced and Guided, and Off for Unchained, Raw, Autonomous, Headless / Automation, Lite / Small Model, Subagent Worker, Native, Off and Full OMP. Context reminders are Adaptive (cost-gated: they fire only when cleanup pays for itself) for Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Raw, Headless / Automation, Balanced, Guided and Native, Periodic for Autonomous (every 16 tool rounds by default) and Lite / Small Model (every 8 tool rounds, for its smaller window), and Off for every other preset.",
     choices: {
-      inherit: {
-        name: "Inherit",
-        description: "Unassigned: OMP's own rules, changed only by explicitly saved settings",
-        detail:
-          "A target that nothing assigns (no exact model or role config, no Models or Agents rule, and no global preset) inherits OMP's own rules untouched, which is stock OMP. Only the settings you save explicitly change it.",
-      },
       unchained: {
         name: "Unchained",
         description: "Shell only, nothing steering the model: no skills, full transcript, no reminders",
@@ -22,7 +16,7 @@ export const presetDocs = {
         name: "Pure Freehand",
         description: "Descriptive prompt with shell, subagents and wait; the model keeps its own context",
         detail:
-          "Freehand's descriptive prompt with shell, subagents and wait; the model keeps its own context. toolProfile=bash: Bash for file and shell work, with OMP-native task, wait, yield and checkpoint/rewind kept when OMP enabled them. promptMode=descriptive: a short runtime description. skillMode=catalog. memoryMode=lean. contextAccess=file: the transcript file only, no freehand_context tool. transcriptScope=safe. telemetry=meter with meterStyle=freehand, a meter line on tool results every Pulse interval turns. cues=on: the model is asked to trim stale tool results in the transcript file when alerted. compaction=freehand. reminders, ttsr and intentTracing off. bashOutput=raw. autoPrune native. editTiming=immediate. contextReminders=adaptive: cost-gated cleanup reminders that fire only when trimming stale output pays for itself.",
+          "Freehand's descriptive prompt with shell, subagents and wait; the model keeps its own context. toolProfile=bash: Bash for file and shell work, with OMP-native task, wait, yield and checkpoint/rewind kept when OMP enabled them; MCP servers' and other plugins' tools stay available, and only OMP built-ins are trimmed. promptMode=descriptive: a short runtime description. skillMode=catalog. memoryMode=lean. contextAccess=file: the transcript file only, no freehand_context tool. transcriptScope=safe. telemetry=meter with meterStyle=freehand, a meter line on tool results every Pulse interval turns. cues=on: the model is asked to trim stale tool results in the transcript file when alerted. compaction=freehand. reminders, ttsr and intentTracing off. bashOutput=raw. autoPrune native. editTiming=immediate. contextReminders=adaptive: cost-gated cleanup reminders that fire only when trimming stale output pays for itself.",
         practical:
           "It feels like working in a terminal with a careful collaborator. The model reads, searches and edits through Bash, and the short prompt leaves more of the window for your work. Every tool result carries a quiet meter line with the turn number and the context size, so the window stays in view. When it nears the limit, OMP compacts just before it would overflow. Old tool results can be trimmed in the transcript file, while your messages and the model's own text stay exactly as written.",
       },
@@ -30,7 +24,7 @@ export const presetDocs = {
         name: "Freehand + Basic Tools",
         description: "Freehand plus OMP's read, grep and write",
         detail:
-          "Freehand plus OMP's read, grep and write. toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=lean: OMP memory tools removed. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues=on, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders).",
+          "Freehand plus OMP's read, grep and write. toolProfile=hybrid: OMP's built-in tools trimmed to bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context; MCP servers' and other plugins' tools stay available. contextAccess=both: the freehand_context tool and the transcript file. memoryMode=lean: OMP memory tools removed. Otherwise as Pure Freehand: promptMode=descriptive, skillMode=catalog, meter telemetry with meterStyle=freehand, cues=on, transcriptScope=safe, compaction=freehand, reminders, ttsr and intentTracing off, bashOutput=raw, autoPrune native, editTiming=immediate, contextReminders=adaptive (cost-gated cleanup reminders).",
         practical:
           "The model gets a small, familiar toolbox. Read, grep and write sit beside Bash, so simple file work rarely needs improvised shell commands. It can trim its own context with freehand_context and also edit the transcript file, so there are two ways to make changes. OMP memory tools stay off, which keeps the tool list lean, while the meter and near-limit compaction work as in Pure Freehand.",
       },
@@ -70,7 +64,7 @@ export const presetDocs = {
         name: "Lite / Small Model",
         description: "Small or cheap models: minimal prompt, core tools, no skills",
         detail:
-          "Small or cheap models: minimal prompt, core tools, no skills. toolProfile=hybrid: only bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context. promptMode=minimal: one stock tactics paragraph replaced. skillMode=off: no skill list in the prompt. memoryMode=lean: OMP memory tools removed. autoTelemetry=false (manual telemetry). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native: OMP compaction handles context. reminders=native and ttsr=native stay on. editTiming=immediate: context edits apply at the next request, so relief reaches a small window at once. progressUpdates=off. contextReminders=periodic with contextReminderInterval=8: a cleanup reminder every 8 completed tool rounds, sooner than the default 16 because a small window fills in fewer rounds and a small model may not notice pressure on its own.",
+          "Small or cheap models: minimal prompt, core tools, no skills. toolProfile=hybrid: OMP's built-in tools trimmed to bash, read, grep, write, task, wait, yield, out, context_notes, new_context, checkpoint and rewind, plus freehand_context; MCP servers' and other plugins' tools stay available. promptMode=minimal: one stock tactics paragraph replaced. skillMode=off: no skill list in the prompt. memoryMode=lean: OMP memory tools removed. autoTelemetry=false (manual telemetry). cues=off. contextAccess=tool: freehand_context only, no transcript file. compaction=native: OMP compaction handles context. reminders=native and ttsr=native stay on. editTiming=immediate: context edits apply at the next request, so relief reaches a small window at once. progressUpdates=off. contextReminders=periodic with contextReminderInterval=8: a cleanup reminder every 8 completed tool rounds, sooner than the default 16 because a small window fills in fewer rounds and a small model may not notice pressure on its own.",
         practical:
           "The smallest working surface for a small or local model: few tool schemas, no skill list, a near-minimal prompt and no memory tools. Nobody nags it about progress, and no pulses are added unless you ask, but every 8 tool rounds it is reminded to consider trimming stale output and its edits then apply at once. That prompt earns its place in a small window, which can fill before a cost-gated reminder would fire; OMP compaction still takes over when the window fills.",
       },
@@ -124,7 +118,7 @@ export const presetDocs = {
   },
   targetConfigs: {
     label: "Model and role config storage",
-    help: "Exact OMP model and role configurations stored by Freehand. Model configs take precedence over role configs; unassigned targets inherit OMP rules.",
+    help: "Exact OMP model and role configurations stored by Freehand. Model configs take precedence over role configs; a target without one falls back to Models and Agents rules, and runs stock OMP when no rule assigns a preset.",
   },
   customPresets: {
     label: "Custom presets",
@@ -132,7 +126,7 @@ export const presetDocs = {
   },
   agents: {
     label: "Agents",
-    help: "Which agents Freehand runs in, comma-separated: main (your session), all (every subagent except advisor unless explicitly named), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own built-in or customPresets name, e.g. main=freehand,task=freehand-core,scout=stock; a subagent without its own preset uses all=…, then the global Preset. /freehand agents overrides this until OMP restarts.",
+    help: "Which agents Freehand runs in, comma-separated: main (your session), all (every subagent except advisor unless explicitly named), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own built-in or customPresets name, e.g. main=freehand,task=freehand-core,scout=stock; a subagent without its own preset uses all=…. An entry without a preset (such as the default main) selects none: that agent runs stock OMP unless an exact model or role config or a Models rule assigns one. /freehand agents overrides this until OMP restarts.",
   },
   models: {
     label: "Models",

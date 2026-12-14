@@ -181,7 +181,7 @@ test("routing input keeps omitted text and clears only the rule explicitly set t
 test("settings RPC fallback exposes unified Presets, Models, and Roles routes", async (t) => {
   const h = await host(t, {
     ui: true,
-    config: { preset: "native", customPresets: "spare=guided" },
+    config: { agents: "main=native", customPresets: "spare=guided" },
     host: {
       routingInventory: async () => ({ models: ["test/model"], roles: ["smol"], roleModels: { smol: "test/model" } }),
     },
@@ -221,7 +221,7 @@ test("settings RPC fallback exposes unified Presets, Models, and Roles routes", 
 test("preset rename rejects reserved, duplicate, and malformed names without saving", async (t) => {
   const h = await host(t, {
     ui: true,
-    config: { preset: "native", customPresets: "fh=freehand;spare=guided" },
+    config: { agents: "main=native", customPresets: "fh=freehand;spare=guided" },
   });
   h.queue.push(pickStart("spare · yours"), "Rename", "freehand", "fh", "Bad Name!");
   await h.run("presets");
@@ -236,7 +236,7 @@ test("preset rename rejects reserved, duplicate, and malformed names without sav
 test("4-tab workspace loads a preset into Config, guards Esc, then saves only the selected model", async (t) => {
   const editor = customEditor();
   const targetConfigs = JSON.stringify({ model: { "test/other": "balanced" }, role: {} });
-  const config = { preset: "native", customPresets: "portable=guided+compaction:last-resort", targetConfigs };
+  const config = { agents: "main=native", customPresets: "portable=guided+compaction:last-resort", targetConfigs };
   const h = await host(t, { ui: true, config, custom: editor.custom });
   const run = h.run("");
   await editorOpened(editor, run);
@@ -278,7 +278,7 @@ test("workspace C saves a preset snapshot without assigning the target", async (
   const editor = customEditor();
   const h = await host(t, {
     ui: true,
-    config: { preset: "native", customPresets: "spare=guided" },
+    config: { agents: "main=native", customPresets: "spare=guided" },
     custom: editor.custom,
   });
   h.queue.push("portable-model");
@@ -301,7 +301,7 @@ test("workspace C saves a preset snapshot without assigning the target", async (
 });
 
 test("workspace freehand-command forwards to the user command handler", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "native" } });
+  const h = await host(t, { ui: true, config: { agents: "main=native" } });
   h.ctx.ui.custom = async () => ({ kind: "freehand-command", command: "meter details" });
   await h.run("settings");
   const details = j(h.notifications.at(-1).x);

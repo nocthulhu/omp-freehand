@@ -16,7 +16,7 @@ omp plugin list
 omp plugin doctor
 ```
 
-Pin a release with `github:nocthulhu/omp-freehand#v1.0.0`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
+Pin a release with `github:nocthulhu/omp-freehand#v1.0.1`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
 
 ### OMP Marketplace
 
@@ -43,13 +43,13 @@ omp plugin doctor
 
 ### First run
 
-Restart OMP and run `/freehand status`. Without an assigned preset or a matching rule, Freehand leaves OMP unchanged. Try `/freehand preset balanced` for this session only.
+Restart OMP and run `/freehand status`. Nothing is assigned by default: with no session preset, exact model or role config, or matching Models or Agents rule, Freehand leaves OMP untouched as stock OMP. Try `/freehand preset balanced` for this session only.
 
 Settings are native OMP plugin settings. Inspect and change them with:
 
 ```sh
 omp plugin config list omp-freehand --json
-omp plugin config set omp-freehand preset balanced
+omp plugin config set omp-freehand agents "main=balanced"
 ```
 
 or in Freehand's own screens (below). `omp plugin doctor` reports whether settings are being read through the native loader or the native CLI fallback; CLI fallback runs at startup and reload only, never per turn. Check `/freehand doctor` inside a session if settings seem not to apply.
@@ -60,18 +60,18 @@ If OMP will not start, open a terminal in the affected project and use the bundl
 
 ```sh
 node "<Freehand folder>/scripts/freehand.mjs" status
-node "<Freehand folder>/scripts/freehand.mjs" disable   # also: enable, preset <name>
+node "<Freehand folder>/scripts/freehand.mjs" disable   # also: enable
 ```
 
 Restart OMP afterwards. Disabling stops the managed plugin from loading on the next launch; it does not delete saved settings or sessions. `status` reports what OMP has saved or resolved for that directory, not what a running session is using.
 
 Without Node, `omp plugin disable omp-freehand` / `omp plugin enable omp-freehand` do the same job. If the plugin manager itself is unreachable, start `omp --no-extensions` for a one-off recovery session (omit any `-e` path for Freehand; this bypasses all auto-discovered extensions for that launch).
 
-`preset native` and `preset stock` make conservative saved defaults, but a saved default is not a kill switch: session overrides, exact model and role configs, and routing rules can still win.
+Presets apply only where something assigns one. With no session preset, exact model or role config, or matching Models or Agents rule, a target stays on stock OMP, so removing assignments returns that target to stock OMP; a saved feature value never selects a preset on its own.
 
 ## Presets
 
-Thirteen built-ins, ordered from pure Freehand to stock OMP. `inherit` (the default) and `off` sit outside the spectrum: `inherit` means no global preset is forced, and `off` turns Freehand off for the target.
+Thirteen built-ins, ordered from pure Freehand to stock OMP. `off` sits outside the spectrum and turns Freehand off for the target; `stock` leaves OMP untouched. No preset is a saved global default: one applies only where a session preset, exact model or role config, a Models rule or an Agents rule assigns it, and a target that nothing assigns runs stock OMP.
 
 | Preset | Use it when |
 |---|---|
@@ -97,7 +97,7 @@ Every setting in a preset follows one rule based on the preset's place on the Fr
 
 | Setting | Rule |
 |---|---|
-| Tool access | `bash` on Unchained and Pure Freehand; `hybrid` on Freehand + Basic Tools and for small models; `native` everywhere else. |
+| Tool access | `bash` on Unchained and Pure Freehand; `hybrid` on Freehand + Basic Tools and for small models; `native` everywhere else. `bash` and `hybrid` trim only OMP's built-in tools; MCP servers' and other plugins' tools stay available. |
 | Prompt style | `descriptive` on the four Freehand rungs; `raw` on Raw; `freehand` for long unattended and headless runs; `minimal` for small models, subagents and Balanced; `normal` from Guided on. |
 | Skill list | `off` on Unchained and for small models; `catalog` before Guided; `full` from Guided on. |
 | Memory tools | `lean` on the pure Freehand rungs and for small models and subagents; `native` from Freehand + OMP Tools on. |
@@ -115,7 +115,7 @@ Every setting in a preset follows one rule based on the preset's place on the Fr
 | Adaptive reminder repeat | Every 12 tool rounds on the Freehand rungs and Guided, 16 on Balanced and headless runs, 24 on Raw, 32 on Native, while cleanup still pays. `0` (no repeat) elsewhere. |
 | All other settings | Schema defaults in every preset: project context kept, context edits enabled, essential discovery, pulse interval 8, pressure threshold 60, status bar on. |
 
-A preset sets tool access, prompt style, skills, memory and telemetry. Other fields use your global settings unless the preset specifies a value. You can override them for a model, role or session.
+A preset sets tool access, prompt style, skills, memory and telemetry. Fields a preset leaves open come from your saved feature settings, and you can override any of them for a model, role or session. `bash` and `hybrid` tool access trim only OMP's built-in tools: tools from MCP servers and other plugins stay available.
 
 ## Settings workspace and precedence
 
@@ -126,9 +126,9 @@ Precedence, highest first:
 1. A session override (`/freehand preset <name>`, `/freehand agents`, `/freehand models`).
 2. An exact model config, then an exact role config. They never merge; a config with zero overrides still shadows routing until removed.
 3. Routing rules: the first matching `models` rule, then the agent's entry in `agents`. Unlisted agents stay stock.
-4. The global `preset` and explicit global feature overrides.
+4. Saved feature settings, for the fields the chosen preset leaves open. They never select a preset.
 
-With `preset=inherit`, no exact config, no matching rule and no explicit global override, an unassigned session runs stock OMP untouched. For fields a preset does not define, saved global feature values apply. Switching models re-resolves at the next prompt: a session that becomes `stock` gets its native tools, prompt and settings back, and one that leaves `stock` starts Freehand fresh.
+With no session override, no exact config and no matching rule, a session runs stock OMP untouched, whatever feature settings are saved. An exact model or role config replaces the saved feature fields rather than filling them in, and a global `toolProfile=off` still applies as a safety floor. Switching models re-resolves at the next prompt: a session that becomes `stock` gets its native tools, prompt and settings back, and one that leaves `stock` starts Freehand fresh.
 
 Custom presets are named combinations: `name=base+setting:value`, separated by `;` (for example `lean=freehand+compaction:native+editTiming:cache-aware`). A custom preset extends one built-in base (not `stock` or `off`) with concrete setting overrides; it cannot contain routing, tool discovery or permission grants. Manage them in **2 Presets** (`r` rename, `d`/`x` delete when unreferenced) or with `omp plugin config set omp-freehand customPresets "…"`.
 
@@ -178,18 +178,17 @@ Compaction stays OMP's; Freehand only picks the trigger. `native` leaves OMP's s
 
 ## Settings reference
 
-Defaults below are the schema defaults; most settings also accept `inherit`, which follows the selected preset and then the saved global value. Every setting is explained in the editor, in `/freehand settings advanced`, and in `omp plugin config list omp-freehand`.
+Defaults below are the schema defaults; most settings also accept `inherit`, which follows the selected preset and then the schema default (stock OMP behavior when nothing is assigned). Every setting is explained in the editor, in `/freehand settings advanced`, and in `omp plugin config list omp-freehand`.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `preset` | `inherit` | Global fallback preset. Built-ins only; `inherit` leaves unassigned sessions on stock OMP. |
 | `agents` | `main` | Where Freehand applies and each agent's preset, e.g. `main=freehand,task=worker,scout=stock`. |
 | `models` | empty | Per-model rules, e.g. `@smol=stock,*opus*=freehand`. Beats the agent's preset. |
 | `customPresets` | empty | Named `base+setting:value` combinations, `;`-separated. |
 | `targetConfigs` | empty | Exact model and role configs, managed in **1 Targets**. |
 | `promptMode` | `inherit` | `normal` / `minimal` / `freehand` / `raw` / `descriptive`. An explicit native template takes precedence. |
 | `promptProjectContext` | `true` | Keep project/user context (AGENTS, rules, workstation, memories) in the descriptive prompt. |
-| `toolProfile` | `inherit` | `native` / `hybrid` (core tool list) / `bash` / `off`. Global `off` takes precedence over presets and routing rules. |
+| `toolProfile` | `inherit` | `native` / `hybrid` (core OMP tools) / `bash` (bash plus OMP-native task tools) / `off`. `hybrid` and `bash` keep MCP servers' and other plugins' tools; only OMP built-ins are trimmed. Global `off` takes precedence over presets and routing rules. |
 | `skillMode` | `inherit` | `catalog` / `full` / `off`. |
 | `memoryMode` | `inherit` | `native` / `lean`; applies where memory tools are exposed. |
 | `telemetry` | `inherit` | `manual` / `auto` / `adaptive` / `ui` / `meter`. |
@@ -220,7 +219,7 @@ Defaults below are the schema defaults; most settings also accept `inherit`, whi
 
 Not needed at runtime:
 
-- `node scripts/freehand.mjs status|disable|enable|preset <name>`: recovery and saved-default changes (above).
+- `node scripts/freehand.mjs status|disable|enable`: recovery and managed-plugin changes (above).
 - `npm run bench:local`: synthetic local CPU numbers only; no token savings claimed.
 - `npm run bench:omp -- …` (`scripts/benchmark-omp.mjs`): external comparison runner. It prints a plan and spawns nothing by default; only an explicit `--execute` with `--model` makes model calls, in disposable profiles, with before/after hashes of your user config files, which it never writes.
 - `npm run check:result -- -- <command> [args...]` (`scripts/check-omp-result.mjs`): the completion-check validator as a standalone CLI; one JSON receipt, exit 0 pass / 1 fail / 124 timeout / 126 unsupported / 127 not found / 2 usage. The command runs directly, with no shell.

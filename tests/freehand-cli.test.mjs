@@ -3,16 +3,9 @@ import test from "node:test";
 import { runFreehand, runOmpWith } from "../scripts/freehand.mjs";
 import { entryPointMatches } from "../scripts/lib.mjs";
 
-function host({
-  installed = true,
-  enabled = true,
-  preset,
-  projectPreset,
-  projectDisabled = false,
-  brokenSettings = false,
-} = {}) {
+function host({ installed = true, enabled = true, agents, projectDisabled = false, brokenSettings = false } = {}) {
   let calls = 0;
-  const settings = preset === undefined ? {} : { preset };
+  const settings = agents === undefined ? {} : { agents };
   const run = async ([first, ...args]) => {
     calls++;
     const scope = first === "--profile" ? args.shift() : "default";
@@ -22,7 +15,7 @@ function host({
     const [action, verb, name, key, value] = args;
     if (action === "list")
       return JSON.stringify({
-        npm: installed ? [{ name: "omp-freehand", version: "1.0.0", enabled: enabled && !projectDisabled }] : [],
+        npm: installed ? [{ name: "omp-freehand", version: "1.0.1", enabled: enabled && !projectDisabled }] : [],
       });
     if (action === "config") {
       assert.equal(name, "omp-freehand");
@@ -33,8 +26,8 @@ function host({
       assert.equal(verb, "list");
       if (brokenSettings) throw Error("cannot read settings");
       return JSON.stringify({
-        settings: projectPreset ? { ...settings, preset: projectPreset } : settings,
-        schema: { preset: { default: "inherit" }, agents: { default: "main" } },
+        settings,
+        schema: { agents: { default: "main" }, models: { default: "" }, customPresets: { default: "" } },
       });
     }
     assert.equal(verb, "omp-freehand");
@@ -61,8 +54,9 @@ test("invalid inputs never run native OMP or write settings", async () => {
   const unexpected = () => assert.fail("invalid argument reached OMP");
   const output = { log: () => {}, error: () => {} };
   for (const args of [
-    ["preset", "not-a-preset"],
+    ["preset", "native"],
     ["preset"],
+    ["status", "extra"],
     ["disable", "other-plugin"],
     ["--profile", "../work", "disable"],
     ["--profile=-x", "disable"],
@@ -79,8 +73,8 @@ test("status describes an unconfigured install with defaults, not a live session
   const status = JSON.parse(result.text);
   assert.equal(status.profile, "work");
   assert.equal(status.enabled, true);
-  assert.equal(status.settings.preset, "inherit");
   assert.equal(status.settings.agents, "main");
+  assert.equal("preset" in status.settings, false, "no saved global preset is reported");
   assert.equal(status.liveSession, "not inspected");
 });
 
@@ -96,25 +90,20 @@ test("status can distinguish not installed from settings unreadable", async () =
   assert.match(broken.text, /cannot read settings/);
 });
 
-test("save, disable and re-enable work outside a session without losing the preset", async () => {
-  const h = host();
-  assert.equal((await h.invoke("preset", "native")).code, 0);
+test("disable and re-enable work outside a session without losing saved routing", async () => {
+  const h = host({ agents: "main=native" });
   const disabled = await h.invoke("disable");
   assert.equal(disabled.code, 0);
   assert.match(disabled.text, /restart OMP/i);
   let status = JSON.parse((await h.invoke("status")).text);
-  assert.deepEqual([status.enabled, status.settings.preset], [false, "native"]);
+  assert.deepEqual([status.enabled, status.settings.agents], [false, "main=native"]);
   assert.equal((await h.invoke("enable")).code, 0);
   status = JSON.parse((await h.invoke("status")).text);
-  assert.deepEqual([status.enabled, status.settings.preset], [true, "native"]);
+  assert.deepEqual([status.enabled, status.settings.agents], [true, "main=native"]);
 });
 
 test("the CLI reports project masking rather than claiming the write took effect here", async () => {
-  const h = host({ projectPreset: "stock", projectDisabled: true });
-  const preset = await h.invoke("preset", "freehand");
-  assert.equal(preset.code, 1);
-  assert.match(preset.error, /saved default preset freehand.*resolves stock/i);
-  const enable = await h.invoke("enable");
+  const enable = await host({ projectDisabled: true }).invoke("enable");
   assert.equal(enable.code, 1);
   assert.match(enable.error, /check project overrides/i);
 });

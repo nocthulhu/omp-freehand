@@ -9,7 +9,6 @@ import {
   agentScopeWithLiveOverride,
   modelRulesWithLiveOverride,
   forcedSessionPreset,
-  stockFallbackForUnassignedGlobal,
   customPresetsFromPreferences,
 } from "../settings.ts";
 import type { ResolvedReminderSettings, AgentScope, NativePreferences, ModelRule, PresetTarget } from "../settings.ts";
@@ -73,16 +72,7 @@ export function createRouting(R: RoutingDeps) {
     const roles = rules.some((rule) => rule.pattern.startsWith("@"))
       ? options.host?.presetRoles?.(ctx, rules)
       : undefined;
-    const resolved = sessionPreset(
-      effectiveAgentScope(prefs, custom),
-      rules,
-      ctx?.agent,
-      modelKey(ctx),
-      prefs?.preset,
-      roles,
-    );
-    // Option A: an unassigned session with no saved feature settings runs pure stock OMP.
-    return stockFallbackForUnassignedGlobal(resolved, prefs ?? {});
+    return sessionPreset(effectiveAgentScope(prefs, custom), rules, ctx?.agent, modelKey(ctx), roles);
   }
   function setActivePreset(s: State, target: PresetTarget) {
     s.preset = target.preset;
@@ -101,8 +91,8 @@ export function createRouting(R: RoutingDeps) {
   function presetPreferences(s: State): NativePreferences {
     const prefs = s.nativeSettings?.preferences ?? {};
     return resolvedPresetPreferences(prefs, {
-      preset: s.preset ?? "inherit",
-      source: s.presetSource ?? "global",
+      preset: s.preset ?? "stock",
+      source: s.presetSource ?? "default",
       rule: s.presetRule,
     });
   }

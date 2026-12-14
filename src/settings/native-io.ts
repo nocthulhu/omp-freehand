@@ -127,13 +127,13 @@ async function readThroughNativeCli(cwd: string): Promise<unknown> {
   const raw = await pending.promise;
   const parsed = parseJsonBom<{
     settings?: unknown;
-    schema?: { preset?: { type?: unknown }; telemetry?: { type?: unknown } } | null;
+    schema?: { promptMode?: { type?: unknown }; telemetry?: { type?: unknown } } | null;
   } | null>(raw);
   if (
     !parsed ||
     typeof parsed.settings !== "object" ||
     Array.isArray(parsed.settings) ||
-    parsed.schema?.preset?.type !== "enum" ||
+    parsed.schema?.promptMode?.type !== "enum" ||
     parsed.schema?.telemetry?.type !== "enum"
   )
     throw new Error("Native CLI response schema mismatch");

@@ -109,7 +109,6 @@ test("role selectors match assigned native roles in configured rule order", () =
     rules,
     { kind: "main" },
     "provider/model",
-    "raw",
     ["smol"],
   );
   assert.deepEqual(target, { preset: "quiet", source: "model", rule: "@smol" });
@@ -120,14 +119,14 @@ test("advisor remains outside all unless explicitly named", () => {
   assert.equal(agentInScope(parseAgentScope("all"), advisor), false);
   const scope = parseAgentScope("all,advisor=freehand-core");
   assert.equal(agentInScope(scope, advisor), true);
-  assert.deepEqual(sessionPreset(scope, [], advisor, "provider/model", "raw"), {
+  assert.deepEqual(sessionPreset(scope, [], advisor, "provider/model"), {
     preset: "freehand-core",
     source: "agent",
     rule: "advisor",
   });
   const fallback = parseAgentScope("all=freehand,advisor");
   assert.equal(agentInScope(fallback, advisor), true);
-  assert.deepEqual(sessionPreset(fallback, [], advisor, "provider/model", "raw"), {
+  assert.deepEqual(sessionPreset(fallback, [], advisor, "provider/model"), {
     preset: "freehand",
     source: "agent",
     rule: "all",
@@ -154,9 +153,8 @@ test("native validation parses definitions before routed references regardless o
   assert.match(nativeTextError("agents", "main=quiet"), /Unknown preset/);
 });
 
-test("specific presets beat defined global fields while unspecified fields and off kill switch survive", () => {
+test("specific presets beat saved feature fields while unspecified fields and off kill switch survive", () => {
   const prefs = {
-    preset: "raw",
     promptMode: "raw",
     toolProfile: "off",
     compaction: "last-resort",
@@ -164,11 +162,11 @@ test("specific presets beat defined global fields while unspecified fields and o
     telemetry: "ui",
     customPresets: "lean=freehand+compaction:native",
   };
-  const specific = resolvedPresetPreferences(prefs, { preset: "lean", source: "model" });
+  const specific = resolvedPresetPreferences(prefs, { preset: "lean", source: "model", rule: "@smol" });
   assert.equal(specific.preset, "freehand");
   assert.equal(specific.promptMode, undefined);
   assert.equal(specific.compaction, "native");
-  assert.equal(specific.editTiming, "cache-aware", "freehand leaves edit timing unset, so the global field fills it");
+  assert.equal(specific.editTiming, "cache-aware", "freehand leaves edit timing unset, so the saved field fills it");
   assert.equal(specific.telemetry, undefined);
   assert.equal(specific.toolProfile, "off");
   const selected = resolvePreferences(specific);
@@ -179,27 +177,54 @@ test("specific presets beat defined global fields while unspecified fields and o
 
   const balanced = resolvedPresetPreferences(
     {
-      preset: "raw",
       promptMode: "raw",
       toolProfile: "off",
       telemetry: "ui",
       editTiming: "cache-aware",
       compactionReserve: 83,
     },
-    { preset: "balanced", source: "agent" },
+    { preset: "balanced", source: "agent", rule: "main" },
   );
   assert.equal(balanced.promptMode, undefined);
   assert.equal(balanced.telemetry, undefined);
-  assert.equal(balanced.editTiming, undefined, "the global field does not leak into the preset definition");
+  assert.equal(balanced.editTiming, undefined, "the saved field does not leak into the preset definition");
   assert.equal(resolvePreferences(balanced).editTiming, "cache-aware", "Balanced provides cache-aware timing");
-  assert.equal(balanced.compactionReserve, 83, "Balanced leaves this global setting unspecified");
+  assert.equal(balanced.compactionReserve, 83, "Balanced leaves this saved setting unspecified");
   assert.equal(balanced.toolProfile, "off");
-  const global = resolvedPresetPreferences(
-    { preset: "balanced", promptMode: "raw", editTiming: "cache-aware" },
-    { preset: "balanced", source: "global" },
+});
+
+test("an unassigned target runs stock OMP even when feature fields are saved", () => {
+  const saved = { promptMode: "raw", editTiming: "cache-aware", toolProfile: "off" };
+  const unassigned = sessionPreset(parseAgentScope("main"), [], { kind: "main" }, "provider/model");
+  assert.deepEqual(unassigned, { preset: "stock", source: "default" });
+  const resolved = resolvedPresetPreferences(saved, unassigned);
+  assert.equal(resolved.preset, "stock", "nothing assigns a preset, so the target preset is stock");
+  assert.equal(resolved.promptMode, "raw", "saved fields still apply; they never assign a preset");
+  assert.equal(resolved.toolProfile, "off");
+  assert.equal(resolvePreferences(resolved).profile, "off", "the explicit off kill switch survives stock too");
+  assert.equal(
+    resolvePreferences({ ...saved, toolProfile: "native" }).profile,
+    "context",
+    "stock stays Freehand-neutral",
   );
-  assert.deepEqual(global, { preset: "balanced", promptMode: "raw", editTiming: "cache-aware" });
-  assert.equal(resolvePreferences(global).promptMode, "raw");
+
+  // A matching Models rule is the only thing that lifts an unassigned target off stock.
+  const routed = resolvedPresetPreferences(
+    { ...saved, customPresets: "quiet=freehand" },
+    sessionPreset(
+      parseAgentScope("main"),
+      parseModelRules("@smol=quiet", parseCustom("quiet=freehand")),
+      { kind: "main" },
+      "provider/model",
+      ["smol"],
+    ),
+  );
+  assert.equal(routed.preset, "freehand");
+});
+
+test("an agent outside the configured scope runs stock rather than its rule preset", () => {
+  const target = sessionPreset(parseAgentScope("main=freehand"), [], { kind: "sub", name: "worker" }, "provider/model");
+  assert.deepEqual(target, { preset: "stock", source: "scope" });
 });
 
 test("routing warnings are advisory and require category inventory evidence", () => {

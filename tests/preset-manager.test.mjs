@@ -363,16 +363,16 @@ test("classifyModelInventory trims, dedupes and separates canonical provider/id 
 });
 
 test("settingsConflictKeys returns ok when untouched native settings match the latest snapshot", () => {
-  const before = nativeSnapshot({ preset: "freehand", agents: "main", models: "", customPresets: "" });
-  const latest = nativeSnapshot({ preset: "freehand", agents: "main", models: "", customPresets: "" });
-  assert.deepEqual(settingsConflictKeys(before, latest, ["preset"]), { ok: true });
+  const before = nativeSnapshot({ agents: "main", models: "", customPresets: "" });
+  const latest = nativeSnapshot({ agents: "main", models: "", customPresets: "" });
+  assert.deepEqual(settingsConflictKeys(before, latest, ["agents"]), { ok: true });
   assert.deepEqual(settingsConflictKeys(before, latest, []), { ok: true });
 });
 
 test("settingsConflictKeys fails closed when native settings are unavailable", () => {
-  const before = nativeSnapshot({ preset: "freehand" });
-  const latest = { status: "unavailable", preferences: { preset: "freehand" }, ignored: [] };
-  const result = settingsConflictKeys(before, latest, ["preset"]);
+  const before = nativeSnapshot({ agents: "main=freehand" });
+  const latest = { status: "unavailable", preferences: { agents: "main=freehand" }, ignored: [] };
+  const result = settingsConflictKeys(before, latest, ["agents"]);
   assert.equal(result.ok, false);
   if (result.ok) return;
   assert.equal(result.reason, "Native plugin settings became unavailable while the editor was open.");
@@ -381,7 +381,7 @@ test("settingsConflictKeys fails closed when native settings are unavailable", (
 
 test("settingsConflictKeys detects external changes and ignored keys for every editor-owned field", () => {
   // The editor-owned routing and config fields. There is no myConfig document any more.
-  const keys = ["customPresets", "targetConfigs", "preset", "agents", "models"];
+  const keys = ["customPresets", "targetConfigs", "agents", "models"];
   for (const key of keys) {
     const before = nativeSnapshot({ [key]: "before-value" });
     const changed = nativeSnapshot({ [key]: "after-value" });
@@ -403,19 +403,17 @@ test("settingsConflictKeys detects external changes and ignored keys for every e
 });
 
 test("settingsConflictKeys guards all routing and target-config fields bidirectionally", () => {
-  const keys = ["customPresets", "targetConfigs", "preset", "agents", "models"];
+  const keys = ["customPresets", "targetConfigs", "agents", "models"];
   const basePrefs = {
     customPresets: "fh=freehand",
     targetConfigs: JSON.stringify({ model: {}, role: {} }),
-    preset: "freehand",
-    agents: "main",
-    models: "*gpt*=freehand",
+    agents: "main=freehand",
+    models: "*gpt*=balanced",
   };
   const changedValues = {
     customPresets: "other=freehand-core",
     targetConfigs: JSON.stringify({ model: { "test/model": "balanced" }, role: {} }),
-    preset: "balanced",
-    agents: "main,task",
+    agents: "main=balanced",
     models: "*opus*=freehand",
   };
 
@@ -437,4 +435,10 @@ test("settingsConflictKeys guards all routing and target-config fields bidirecti
   const sameLatest = nativeSnapshot({ ...basePrefs });
   for (const touchedKey of keys)
     assert.deepEqual(settingsConflictKeys(sameBefore, sameLatest, [touchedKey]), { ok: true });
+
+  // The legacy global `preset` setting is gone: it neither routes nor guards.
+  assert.equal("preset" in SETTINGS_SCHEMA, false);
+  const legacyBefore = nativeSnapshot({ ...basePrefs, preset: "freehand" });
+  const legacyLatest = nativeSnapshot({ ...basePrefs, preset: "balanced" });
+  assert.deepEqual(settingsConflictKeys(legacyBefore, legacyLatest, ["agents"]), { ok: true });
 });

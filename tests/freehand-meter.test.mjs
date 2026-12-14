@@ -5,7 +5,11 @@ import { text, call, usage, host } from "./helpers/freehand-host.mjs";
 
 test("meter: one neutral line per turn via tool_result additionalContext; cues off removes policy", async (t) => {
   const h = await host(t, {
-    config: { preset: "freehand-core", memoryMode: "native", telemetryInterval: 3, cues: "off" },
+    config: {
+      customPresets: "quiet=freehand-core+memoryMode:native+cues:off",
+      agents: "main=quiet",
+      telemetryInterval: 3,
+    },
   });
   assert(h.selection.includes("freehand_context"));
   const p = await h.prep();
@@ -45,7 +49,7 @@ test("meter: one neutral line per turn via tool_result additionalContext; cues o
 
 test("meter: a final reply without tools delivers one meter at the next prompt", async (t) => {
   const h = await host(t, {
-    config: { preset: "freehand-core", memoryMode: "native", telemetryInterval: 1 },
+    config: { agents: "main=freehand-core", memoryMode: "native", telemetryInterval: 1 },
   });
   const first = await h.prep(["base"]);
   assert.equal(first.message, undefined);
@@ -65,7 +69,7 @@ test("meter: a final reply without tools delivers one meter at the next prompt",
 
 test("meter: a tool turn that already carried the meter is not repeated", async (t) => {
   const h = await host(t, {
-    config: { preset: "freehand-core", memoryMode: "native", telemetryInterval: 1 },
+    config: { agents: "main=freehand-core", memoryMode: "native", telemetryInterval: 1 },
   });
   await h.prep(["base"]);
   h.events.turn_start({ turnIndex: 0 }, h.ctx);
@@ -85,7 +89,7 @@ test("meter: a tool turn that already carried the meter is not repeated", async 
 
 test("meter: a prompt-delivered meter does not mask the next run first tool meter", async (t) => {
   const h = await host(t, {
-    config: { preset: "freehand-core", memoryMode: "native", telemetryInterval: 1 },
+    config: { agents: "main=freehand-core", memoryMode: "native", telemetryInterval: 1 },
   });
   await h.prep(["base"]);
   h.events.turn_start({ turnIndex: 0 }, h.ctx);

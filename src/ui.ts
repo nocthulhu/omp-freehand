@@ -27,6 +27,7 @@ import {
 } from "./settings.ts";
 import type {
   NativePreferences,
+  PresetPreferences,
   NativeSettingKey,
   NativeSettingValue,
   RulePreset,
@@ -54,7 +55,7 @@ export function notifyUI(ctx: any, message: string, level: "info" | "warning" | 
 export function statusLine(s: any, model: string | null) {
   if (s.profile === "off") return "FH: off";
   const grant = s.effortGrant?.modelKey === model ? ` ≤${s.effortGrant.ceiling}` : "";
-  const label = s.presetLabel ?? (s.preset && s.preset !== "inherit" ? s.preset : s.promptMode);
+  const label = s.presetLabel ?? s.preset ?? s.promptMode;
   return `FH: ${label}${grant}${s.editsPaused ? " · paused" : ""}`;
 }
 export function updateStatus(ctx: any, s: any, model: string | null) {
@@ -135,8 +136,8 @@ const ALL_SETTING_SECTION = {
 const SETTING_SECTIONS = [
   {
     name: "Presets & routing",
-    summary: "default preset, agents, models and custom presets",
-    keys: ["preset", "customPresets", "agents", "models"],
+    summary: "agents, models and custom presets",
+    keys: ["customPresets", "agents", "models"],
   },
   {
     name: "Tools & prompt",
@@ -288,10 +289,11 @@ export function nativeSettingsForm(
 }
 export type NativeSettingChange = { key: NativeSettingKey; value: NativeSettingValue };
 /** Review lines for saved parameters that would do nothing with these preferences. */
-export function inactiveSettingNotes(prefs: NativePreferences, changed: readonly NativeSettingKey[]): string[] {
-  const relevant = (Object.keys(SETTING_PARAMETERS) as NativeSettingKey[]).filter(
-    (key) => changed.includes(key) || changed.includes(SETTING_PARAMETERS[key]!.owner),
-  );
+export function inactiveSettingNotes(prefs: PresetPreferences, changed: readonly NativeSettingKey[]): string[] {
+  const relevant = (Object.keys(SETTING_PARAMETERS) as NativeSettingKey[]).filter((key) => {
+    const owner = SETTING_PARAMETERS[key]!.owner;
+    return changed.includes(key) || (owner !== "preset" && changed.includes(owner));
+  });
   return inactiveSettings(prefs, relevant).map(
     ({ key, needs }) =>
       `${(NATIVE_SETTING_DISPLAY[key] as NativeSettingDisplay).label} = ${presetValueLabel(key, prefs[key]!)} is saved, but applies only when ${needs}.`,
@@ -1007,7 +1009,9 @@ export function buildTargetReviewLines(
   const label = `${target.kind} ${target.id}`;
   const core =
     definition === undefined
-      ? ["Remove this exact configuration and return to inherited routing."]
+      ? [
+          "Remove this exact configuration. The target falls back to Models and Agents rules, and runs stock OMP when none assigns a preset.",
+        ]
       : definition === "stock"
         ? ["Use Full OMP (stock) for this target; Freehand stays out completely (no hooks or overrides)."]
         : [
@@ -1110,7 +1114,7 @@ export async function finishWorkspaceDraft(
   roleModels?: Readonly<Record<string, string>>,
 ): Promise<PresetManagerResult | undefined> {
   const before = action.before ?? getTargetConfig(prefs, action.target);
-  const defaults = action.defaults ?? targetDefaultDraft(prefs);
+  const defaults = action.defaults ?? targetDefaultDraft();
   return finishTargetDraft(ctx, prefs, action.target, action.result, before, defaults, roleModels);
 }
 
@@ -1216,7 +1220,7 @@ export async function manageTargetConfigs(
   const target: ConfigTarget = { kind: scope, id: row.id };
   const label = `${scope} ${target.id}`;
   const before = getTargetConfig(prefs, target);
-  const defaults = targetDefaultDraft(prefs);
+  const defaults = targetDefaultDraft();
   const roleModels = inventory.roleModels;
   const note = active?.source === "session" ? "Current session uses a temporary preset instead." : undefined;
   const fullNote = [note, ...targetShadowingNotes(prefs, target, roleModels)].filter(Boolean).join(" ");

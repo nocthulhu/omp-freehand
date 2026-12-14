@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { entryPointMatches } from "./lib.mjs";
 
@@ -8,7 +7,6 @@ const plugin = "omp-freehand";
 const exec = promisify(execFile);
 const restart = "Restart OMP to apply this change. This does not change running sessions or delete saved edits.";
 const bypass = "For a one-off launch without discovered extensions: omp --no-extensions (omit explicit -e paths).";
-const manifest = new URL("../package.json", import.meta.url);
 
 export async function runOmpWith(execFn, args, platform = process.platform) {
   const opts = { windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024 };
@@ -45,15 +43,11 @@ function parseArgs(argv) {
     } else command.push(arg);
   }
   if (command.length === 1 && ["-h", "--help"].includes(command[0])) command[0] = "help";
-  const [action = "status", value] = command;
-  const arity = action === "preset" ? 2 : 1;
-  if (
-    !["status", "preset", "disable", "enable", "help"].includes(action) ||
-    (command.length !== 0 && command.length !== arity)
-  ) {
-    throw new Error("Use status, preset <name>, disable, enable, or help.");
+  const [action = "status"] = command;
+  if (!["status", "disable", "enable", "help"].includes(action) || command.length > 1) {
+    throw new Error("Use status, disable, enable, or help.");
   }
-  return { profile, action, value };
+  return { profile, action };
 }
 
 // The native CLI merges the current project's overrides. Missing saved fields use its schema defaults.
@@ -69,7 +63,7 @@ export async function runFreehand(argv, run = runOmp, output = console) {
     output.error(error.message);
     return 2;
   }
-  const { profile, action, value } = parsed;
+  const { profile, action } = parsed;
   const prefix = profile === undefined ? [] : ["--profile", profile];
   const native = (...args) => run([...prefix, "plugin", ...args]);
   const list = async () => {
@@ -84,18 +78,11 @@ export async function runFreehand(argv, run = runOmp, output = console) {
     return data;
   };
   try {
-    if (action === "help" || action === "preset") {
-      const names = JSON.parse(await readFile(manifest, "utf8")).omp.settings.preset.values;
-      if (action === "help") {
-        output.log(
-          `Usage: node scripts/freehand.mjs [--profile NAME] status|preset <name>|disable|enable\n\nstatus: inspect the managed plugin and saved settings resolved in this directory (no live session).\npreset: save a default (${names.join(", ")}). Agent, model and project rules still apply.\ndisable / enable: change the managed plugin for the next launch.\n\n${bypass}`,
-        );
-        return 0;
-      }
-      if (!names.includes(value)) {
-        output.error(`Unknown built-in preset: ${value}. Choose ${names.join(", ")}.`);
-        return 2;
-      }
+    if (action === "help") {
+      output.log(
+        `Usage: node scripts/freehand.mjs [--profile NAME] status|disable|enable\n\nstatus: inspect the managed plugin and saved settings resolved in this directory (no live session).\ndisable / enable: change the managed plugin for the next launch.\n\n${bypass}`,
+      );
+      return 0;
     }
     if (action === "status") {
       const entry = await list();
@@ -112,7 +99,7 @@ export async function runFreehand(argv, run = runOmp, output = console) {
         try {
           const saved = await config();
           report.settings = Object.fromEntries(
-            ["preset", "agents", "models", "customPresets"].map((key) => [key, settingsValue(saved, key)]),
+            ["agents", "models", "customPresets"].map((key) => [key, settingsValue(saved, key)]),
           );
         } catch (error) {
           report.settingsError = nativeError(error);
@@ -121,24 +108,6 @@ export async function runFreehand(argv, run = runOmp, output = console) {
         }
       }
       output.log(JSON.stringify(report));
-      return 0;
-    }
-    if (action === "preset") {
-      await native("config", "set", plugin, "preset", value);
-      let effective;
-      try {
-        effective = settingsValue(await config(), "preset");
-      } catch (error) {
-        output.error(`Saved default preset ${value}, but could not verify it: ${nativeError(error)}\n${restart}`);
-        return 1;
-      }
-      if (effective !== value) {
-        output.error(
-          `Saved default preset ${value}, but this directory resolves ${effective ?? "an unknown preset"}. Check project overrides.\n${restart}`,
-        );
-        return 1;
-      }
-      output.log(`Saved default preset ${value}. Agent and model rules can still win. ${restart}`);
       return 0;
     }
     await native(action, plugin);

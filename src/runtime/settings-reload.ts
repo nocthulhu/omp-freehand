@@ -445,7 +445,8 @@ export function createSettingsReload(R: SettingsReloadDeps) {
         await commitManagerResult(ctx, s, snapshot, {
           kind: "save",
           title: "Reset all model & role configs",
-          review: "Remove all saved model and role configs and return to OMP inherit.",
+          review:
+            "Remove all saved model and role configs. Targets fall back to Models and Agents rules, and run stock OMP when none assigns a preset.",
           steps: [{ key: "targetConfigs", value: JSON.stringify({ model: {}, role: {} }) }],
           confirmed: true,
         });

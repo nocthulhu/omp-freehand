@@ -107,7 +107,7 @@ export async function host(t, opt = {}) {
     branchReads = 0,
     ledgerReads = 0,
     settingsReads = 0,
-    config = opt.config ?? { preset: "native" };
+    config = opt.config ?? { agents: "main=native" };
   const setConfig = (x) => (config = x);
   const branch = sample(),
     journal = () => branch;
@@ -173,6 +173,7 @@ export async function host(t, opt = {}) {
     getAllTools: () =>
       [...new Set([...native, ...Object.keys(tools), ...(opt.duplicate ? ["freehand_context"] : [])])].map((name) => ({
         name,
+        ...(opt.toolSources?.[name] ? { sourceInfo: { source: opt.toolSources[name] } } : {}),
       })),
     setActiveTools: async (names) => {
       sets++;
@@ -367,13 +368,7 @@ export function assertNativeForm(html, current) {
   const controls = formControls(html),
     labels = formLabels(html);
   assert.equal(labels.get("toolProfile"), "Tool access");
-  const presetControl = controls.get("preset");
-  const preset = formChoice(presetControl);
-  assert(["select", "choice"].includes(preset.kind));
-  assert.deepEqual([...preset.options].sort(), [...SETTINGS_SCHEMA.preset.values].sort());
-  assert.equal(preset.selected, String(current.preset ?? "inherit"));
-  const inherit = presetControl.options.find((option) => option.value === "inherit");
-  assert(inherit, "preset offers inherit");
+  assert.ok(!controls.has("preset"), "no global preset is offered");
   for (const [key, field] of Object.entries(SETTINGS_SCHEMA)) {
     if (key === "targetConfigs") {
       assert.ok(!controls.has(key), "target configs are kept out of the raw form");

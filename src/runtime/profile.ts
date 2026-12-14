@@ -13,6 +13,20 @@ import { OMP_NOTES_TOOLS } from "./edits.ts";
 
 export function createToolProfile(R: BaseRuntime) {
   const pi = R.pi;
+  function externalToolNames(): Set<string> {
+    const out = new Set<string>();
+    try {
+      const rows = pi.getAllTools();
+      if (!Array.isArray(rows)) return out;
+      for (const row of rows) {
+        const source = (row as { sourceInfo?: { source?: unknown } })?.sourceInfo?.source;
+        if (typeof row?.name === "string" && (source === "mcp" || source === "extension")) out.add(row.name);
+      }
+    } catch {
+      /* no provenance: trim as before */
+    }
+    return out;
+  }
   async function apply(s: State, profile: Profile, requestedCustom?: string[]) {
     // Keep the full pre-filter native selection across all restricted profiles.
     // Never discover/activate tools that were absent from this baseline.
@@ -28,8 +42,14 @@ export function createToolProfile(R: BaseRuntime) {
     // profile, so a tool profile never switches off an OMP compaction feature.
     const memory = (t: string) => MEMORY_TOOLS.has(t);
     const keepNotes = s.ompNotes === true && OMP_NOTES_TOOLS.every((t) => original.includes(t));
+    // Restricted profiles trim OMP's own built-in tools. MCP servers and other
+    // plugins are tools the user installed on purpose, so they stay whenever
+    // OMP had them selected. Unknown provenance counts as built-in.
+    const external = externalToolNames();
+    const keepExternal = (t: string) => t !== TOOL && external.has(t);
     if (profile === "context" && s.memoryMode === "lean") native = original.filter((t) => !memory(t));
-    if (profile === "hybrid") native = original.filter((t) => (memory(t) ? s.memoryMode === "native" : KEEP.has(t)));
+    if (profile === "hybrid")
+      native = original.filter((t) => (memory(t) ? s.memoryMode === "native" : KEEP.has(t) || keepExternal(t)));
     if (profile === "bash") {
       const checkpointPair = OMP_CHECKPOINT_TOOLS.every((t) => original.includes(t));
       native = original.filter(
@@ -38,6 +58,7 @@ export function createToolProfile(R: BaseRuntime) {
           OMP_COORDINATION_TOOLS.has(t) ||
           (checkpointPair && OMP_CHECKPOINT_TOOLS.some((name) => name === t)) ||
           (keepNotes && OMP_NOTES_TOOLS.includes(t)) ||
+          keepExternal(t) ||
           (memory(t) && s.memoryMode === "native"),
       );
     }

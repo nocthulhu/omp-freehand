@@ -195,7 +195,7 @@ test("edit timing also governs freehand_context edits: cache-aware holds a costl
   const dropped = (out) =>
     (out?.messages ?? []).find((m) => m.toolCallId === "a")?.content?.[0]?.text?.startsWith("[FH a;");
   for (const timing of ["immediate", "cache-aware"]) {
-    const h = await host(t, { config: { editTiming: timing } });
+    const h = await host(t, { config: { agents: "main=native", editTiming: timing } });
     h.branch.push(msg("u3", "user", "long follow-up " + "Z".repeat(60000)));
     h.observe();
     await h.prep();

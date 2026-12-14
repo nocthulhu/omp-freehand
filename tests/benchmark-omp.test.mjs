@@ -58,24 +58,18 @@ async function makeRoot(t) {
 
 async function makeFakeRepo(root) {
   const repo = path.join(root, "freehand-repo");
-  await fs.mkdir(repo, { recursive: true });
+  await fs.mkdir(path.join(repo, "src"), { recursive: true });
   await fs.writeFile(
     path.join(repo, "package.json"),
     JSON.stringify({
       name: "omp-freehand",
-      version: "1.0.0",
-      omp: {
-        name: "Freehand",
-        extensions: ["./src/index.ts"],
-        settings: {
-          preset: {
-            type: "enum",
-            default: "inherit",
-            values: ["inherit", "unchained", "freehand", "balanced", "native", "stock", "off"],
-          },
-        },
-      },
+      version: "1.0.1",
+      omp: { name: "Freehand", extensions: ["./src/index.ts"] },
     }),
+  );
+  await fs.writeFile(
+    path.join(repo, "src", "settings.ts"),
+    'export const ACTIVE_PRESET_BASES = ["unchained", "freehand", "balanced", "native"] as const;\n',
   );
   return repo;
 }
@@ -123,12 +117,12 @@ function fakeHost(scenario = {}) {
       let stdout = "";
       if (text.endsWith(" plugin list --json")) {
         stdout = JSON.stringify({
-          npm: variant === "freehand" ? [{ name: "omp-freehand", version: "1.0.0", enabled: true }] : [],
+          npm: variant === "freehand" ? [{ name: "omp-freehand", version: "1.0.1", enabled: true }] : [],
         });
       } else if (text.includes(" plugin config list ")) {
         stdout = JSON.stringify({
-          settings: { preset: scenario.configPreset ?? "balanced" },
-          schema: { preset: { default: "inherit" } },
+          settings: { agents: `main=${scenario.configPreset ?? "balanced"}` },
+          schema: { agents: { default: "main" } },
         });
       }
       return writeResult(spec, { stdout });
@@ -461,7 +455,7 @@ test("arg forwarding: exact OMP argv and native setup per variant", () => {
     freehand.setup.map((step) => step.args),
     [
       ["--profile", "omp-bench", "plugin", "link", "C:/repo"],
-      ["--profile", "omp-bench", "plugin", "config", "set", "omp-freehand", "preset", "balanced"],
+      ["--profile", "omp-bench", "plugin", "config", "set", "omp-freehand", "agents", "main=balanced"],
       ["--profile", "omp-bench", "plugin", "list", "--json"],
       ["--profile", "omp-bench", "plugin", "config", "list", "omp-freehand", "--json"],
     ],
@@ -845,7 +839,7 @@ test("activation: a Freehand profile that resolves another preset never runs OMP
   const report = await runBenchmark(await matrixConfig(root, repo), depsFor(root, host));
   const [freehand] = report.variants.freehand.runs;
   assert.equal(freehand.status, "activation-failed");
-  assert.match(freehand.error, /resolves Freehand preset "native", not balanced/);
+  assert.match(freehand.error, /routes Freehand agents "main=native", not main=balanced/);
   assert.equal(host.calls.filter((call) => call.args.includes("-p")).length, 1);
   assert.equal(report.variants.freehand.summary.harnessFailures, 1);
   assert.equal(exitCodeFor(report), 1);

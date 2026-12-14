@@ -6,37 +6,37 @@ import { writeNativeSetting } from "../src/settings.ts";
 import { formControls, formChoice, host, j } from "./helpers/freehand-host.mjs";
 
 test("settings editor accepts confirmation, writes one exact value, and reloads before status", async (t) => {
-  const h = await host(t, { ui: true, form: false, config: { preset: "native" } });
+  const h = await host(t, { ui: true, form: false, config: { agents: "main=native" } });
   assert.equal(h.settingsReads, 1);
-  assert.match(await h.run("status"), /prompt=normal/);
+  assert.match(await h.run("status"), /editTiming=immediate/);
   h.queue.push(
     (options) => options.find((option) => option.startsWith("All settings")),
-    (options) => options.find((option) => option.startsWith("Preset · ")),
-    (options) => options.find((option) => option.startsWith("balanced — ")),
+    (options) => options.find((option) => option.startsWith("Edit timing · ")),
+    (options) => options.find((option) => option.startsWith("cache-aware — ")),
   );
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
   assert.equal(h.dialogs[0].title, "Freehand · Edit saved features");
   assert.equal(h.dialogs[1].title, "Freehand · All settings");
-  assert(h.dialogs[1].options.includes("Preset · Native"));
-  assert.match(h.dialogs[2].title, /^Freehand · Preset — The global Preset is built-in only/);
-  assert(h.dialogs[2].options.some((option) => option.startsWith("stock —")));
-  assert(h.dialogs[2].options.some((option) => option.startsWith("balanced —")));
+  assert(!h.dialogs[1].options.some((option) => option.startsWith("Preset · ")), "no global preset to edit");
+  assert(h.dialogs[1].options.some((option) => option.startsWith("Agents · ")));
+  assert.match(h.dialogs[2].title, /^Freehand · Edit timing — /);
+  assert(h.dialogs[2].options.some((option) => option.startsWith("immediate —")));
   assert.equal(h.dialogs[3].title, "Save Freehand plugin setting");
   assert.equal(h.dialogs.filter((dialog) => dialog.title.startsWith("Save Freehand plugin setting")).length, 1);
-  assert.deepEqual(h.writes, [{ name: "omp-freehand", cwd: h.dir, key: "preset", value: "balanced" }]);
-  assert.equal(h.config.preset, "balanced");
+  assert.deepEqual(h.writes, [{ name: "omp-freehand", cwd: h.dir, key: "editTiming", value: "cache-aware" }]);
+  assert.equal(h.config.editTiming, "cache-aware");
   assert.equal(h.settingsReads, 4);
-  assert.match(message, /Saved preset = balanced/);
+  assert.match(message, /Saved editTiming = cache-aware/);
   assert.match(message, /Saved\/native preferences applied/);
-  assert.match(await h.run("status"), /prompt=minimal/);
+  assert.match(await h.run("status"), /editTiming=cache-aware/);
   const snapshot = j(await h.run("settings status"));
-  assert.equal(snapshot.settings.preferences.preset, "balanced");
-  assert.equal(snapshot.live.prompt, "minimal");
+  assert.equal(snapshot.settings.preferences.editTiming, "cache-aware");
+  assert.equal(snapshot.live.prompt, "normal");
 });
 
 test("settings editor decline writes nothing and keeps live and cached settings", async (t) => {
-  const h = await host(t, { ui: true, form: false, config: { preset: "native" } });
+  const h = await host(t, { ui: true, form: false, config: { agents: "main=native" } });
   h.queue.push(
     (options) => options.find((option) => option.startsWith("All settings")),
     (options) => options.find((option) => option.startsWith("Prompt style · ")),
@@ -45,7 +45,7 @@ test("settings editor decline writes nothing and keeps live and cached settings"
   h.confirmQueue.push(false);
   await h.run("settings advanced");
   assert.equal(h.writes.length, 0);
-  assert.deepEqual(h.config, { preset: "native" });
+  assert.deepEqual(h.config, { agents: "main=native" });
   assert.equal(h.settingsReads, 2);
   assert.equal(h.dialogs[3].title, "Save Freehand plugin setting");
   assert.equal(h.dialogs.filter((dialog) => dialog.title.startsWith("Save Freehand plugin setting")).length, 1);
@@ -58,7 +58,7 @@ test("settings writer failure warns and never applies or reloads", async (t) => 
   const h = await host(t, {
     ui: true,
     form: false,
-    config: { preset: "native" },
+    config: { agents: "main=native" },
     writeSetting: async (name, cwd, key, value) => {
       attempts.push({ name, cwd, key, value });
       throw new Error("disk full");
@@ -66,34 +66,34 @@ test("settings writer failure warns and never applies or reloads", async (t) => 
   });
   h.queue.push(
     (options) => options.find((option) => option.startsWith("All settings")),
-    (options) => options.find((option) => option.startsWith("Preset · ")),
-    (options) => options.find((option) => option.startsWith("balanced — ")),
+    (options) => options.find((option) => option.startsWith("Edit timing · ")),
+    (options) => options.find((option) => option.startsWith("cache-aware — ")),
   );
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
-  assert.deepEqual(attempts, [{ name: "omp-freehand", cwd: h.dir, key: "preset", value: "balanced" }]);
+  assert.deepEqual(attempts, [{ name: "omp-freehand", cwd: h.dir, key: "editTiming", value: "cache-aware" }]);
   assert.equal(h.writes.length, 0);
-  assert.equal(h.config.preset, "native");
+  assert.equal(h.config.agents, "main=native");
   assert.equal(h.settingsReads, 3);
   assert.equal(h.dialogs.filter((dialog) => dialog.title.startsWith("Save Freehand plugin setting")).length, 1);
-  assert.match(message, /could not save preset/i);
+  assert.match(message, /could not save editTiming/i);
   assert.match(message, /disk full/);
   assert.match(await h.run("status"), /prompt=normal/);
-  assert.equal(j(await h.run("settings status")).settings.preferences.preset, "native");
+  assert.equal(j(await h.run("settings status")).settings.preferences.agents, "main=native");
 });
 
 test("guided setup previews a goal and trials it only after confirmation, with saved settings untouched", async (t) => {
-  const config = { preset: "freehand", promptMode: "freehand", toolProfile: "hybrid" };
+  const config = { agents: "main=freehand", promptMode: "freehand", toolProfile: "hybrid" };
   const h = await host(t, { ui: true, config });
   const explanation = await h.run("explain");
-  assert.match(explanation, /global/i);
+  assert.match(explanation, /agent rule "main=freehand"/i);
   assert.match(explanation, /hybrid/i);
   assert.match(explanation, /prompt/i);
   const pickShell = (options) => options.find((option) => /freehand/i.test(option) && /shell|bash/i.test(option));
   h.queue.push(pickShell);
   h.confirmQueue.push(false);
   await h.run("guide");
-  assert.match(await h.run("status"), /presetSource=global; prompt=freehand/);
+  assert.match(await h.run("status"), /presetSource=agent \(main\); prompt=descriptive/);
   h.queue.push((options) => options.find((option) => option.startsWith("Try a preset for this session")), pickShell);
   h.confirmQueue.push(true);
   await h.run("settings");
@@ -102,11 +102,11 @@ test("guided setup previews a goal and trials it only after confirmation, with s
   assert.deepEqual(h.writes, []);
   assert.deepEqual(h.config, config);
   await h.run("preset auto");
-  assert.match(await h.run("status"), /presetSource=global; prompt=freehand/);
+  assert.match(await h.run("status"), /presetSource=agent \(main\); prompt=descriptive/);
 });
 
 test("headless explanation reports stock without opening UI or changing tools", async (t) => {
-  const h = await host(t, { config: { preset: "stock" } });
+  const h = await host(t, { config: { agents: "main=stock" } });
   const original = h.selection.slice();
   assert.match(await h.run("explain"), /stock/i);
   await h.run("guide");
@@ -116,9 +116,12 @@ test("headless explanation reports stock without opening UI or changing tools", 
 });
 
 test("headless settings falls back to read-only diagnostics", async (t) => {
-  const h = await host(t, { config: { promptMode: "raw", telemetryInterval: 3 } });
+  const h = await host(t, {
+    config: { customPresets: "hd=native+promptMode:raw", agents: "main=hd", telemetryInterval: 3 },
+  });
   const snapshot = j(await h.run("settings"));
-  assert.equal(snapshot.settings.preferences.promptMode, "raw");
+  assert.equal(snapshot.settings.preferences.agents, "main=hd");
+  assert.equal(snapshot.settings.preferences.telemetryInterval, 3);
   assert.equal(snapshot.live.prompt, "raw");
   assert.equal(snapshot.live.interval, 3);
   assert.match(snapshot.note, /\/freehand opens the settings workspace.*\/freehand explain shows the active settings/);
@@ -131,7 +134,7 @@ test("numeric settings accept integer boundaries through native input", async (t
   const h = await host(t, {
     ui: true,
     form: false,
-    config: { telemetryInterval: 8, pressureThreshold: 60 },
+    config: { agents: "main=native", telemetryInterval: 8, pressureThreshold: 60 },
   });
   const picks = [
     ["telemetryInterval", "1"],
@@ -168,7 +171,7 @@ test("numeric settings reject non-integer and out-of-range input without writing
   const h = await host(t, {
     ui: true,
     form: false,
-    config: { telemetryInterval: 8, pressureThreshold: 60 },
+    config: { agents: "main=native", telemetryInterval: 8, pressureThreshold: 60 },
   });
   const rejected = [
     ["telemetryInterval", "0"],
@@ -193,7 +196,7 @@ test("numeric settings reject non-integer and out-of-range input without writing
     await h.run("settings advanced");
   }
   assert.equal(h.writes.length, 0);
-  assert.deepEqual(h.config, { telemetryInterval: 8, pressureThreshold: 60 });
+  assert.deepEqual(h.config, { agents: "main=native", telemetryInterval: 8, pressureThreshold: 60 });
   const live = j(await h.run("settings status")).live;
   assert.equal(live.interval, 8);
   assert.equal(live.pressureThreshold, 60);
@@ -204,15 +207,15 @@ test("writeNativeSetting rejects invalid enum and unknown key before the injecte
   const writer = async () => {
     calls++;
   };
-  await assert.rejects(async () => writeNativeSetting(process.cwd(), "preset", "bogus", writer));
+  await assert.rejects(async () => writeNativeSetting(process.cwd(), "preset", "balanced", writer));
   await assert.rejects(async () => writeNativeSetting(process.cwd(), "unknownSetting", 1, writer));
   await assert.rejects(async () => writeNativeSetting(process.cwd(), "telemetryInterval", 2.5, writer));
   assert.equal(calls, 0);
   let args;
-  await writeNativeSetting(process.cwd(), "preset", "balanced", async (...values) => {
+  await writeNativeSetting(process.cwd(), "telemetry", "ui", async (...values) => {
     args = values;
   });
-  assert.deepEqual(args, ["omp-freehand", process.cwd(), "preset", "balanced"]);
+  assert.deepEqual(args, ["omp-freehand", process.cwd(), "telemetry", "ui"]);
 });
 
 test("settings apply reports a value OMP did not keep instead of claiming it saved", async (t) => {
@@ -220,23 +223,23 @@ test("settings apply reports a value OMP did not keep instead of claiming it sav
   const h = await host(t, {
     ui: true,
     form: false,
-    config: { preset: "native" },
+    config: { agents: "main=native" },
     writeSetting: async (name, cwd, key, value) => {
       writes.push({ name, cwd, key, value });
     },
   });
   h.queue.push(
     (options) => options.find((option) => option.startsWith("All settings")),
-    (options) => options.find((option) => option.startsWith("Preset · ")),
-    (options) => options.find((option) => option.startsWith("balanced — ")),
+    (options) => options.find((option) => option.startsWith("Edit timing · ")),
+    (options) => options.find((option) => option.startsWith("cache-aware — ")),
   );
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
-  assert.deepEqual(writes, [{ name: "omp-freehand", cwd: h.dir, key: "preset", value: "balanced" }]);
-  assert.doesNotMatch(message, /Saved preset/);
-  assert.match(message, /Not kept: preset\. OMP read back different values right after writing them/);
+  assert.deepEqual(writes, [{ name: "omp-freehand", cwd: h.dir, key: "editTiming", value: "cache-aware" }]);
+  assert.doesNotMatch(message, /Saved editTiming/);
+  assert.match(message, /Not kept: editTiming\. OMP read back different values right after writing them/);
   assert.equal(h.settingsReads, 4);
-  assert.match(await h.run("status"), /prompt=normal/);
+  assert.match(await h.run("status"), /editTiming=immediate/);
 });
 
 test("tool access offers the global off switch and shows its saved value", async (t) => {
@@ -253,21 +256,25 @@ test("tool access offers the global off switch and shows its saved value", async
 });
 
 test("advanced editor refuses to overwrite a touched field changed externally while it was open", async (t) => {
-  const h = await host(t, { ui: true, form: false, config: { preset: "native" } });
+  const h = await host(t, { ui: true, form: false, config: { agents: "main=native" } });
   h.queue.push(
     (options) => options.find((option) => option.startsWith("All settings")),
     (options) => {
-      h.setConfig({ preset: "stock" });
-      return options.find((option) => option.startsWith("Preset · "));
+      h.setConfig({ agents: "main=stock" });
+      return options.find((option) => option.startsWith("Agents · "));
     },
-    (options) => options.find((option) => option.startsWith("balanced — ")),
+    "main=balanced",
   );
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
+  assert.deepEqual(
+    h.dialogs[2].title,
+    "Freehand · Agents — Which agents Freehand runs in, comma-separated: main (your session), all (every subagent except advisor unless explicitly named), or subagent names such as task, scout, reviewer. Agents not listed run stock OMP. Add =preset to give an agent its own built-in or customPresets name, e.g. main=freehand,task=freehand-core,scout=stock; a subagent without its own preset uses all=…. An entry without a preset (such as the default main) selects none: that agent runs stock OMP unless an exact model or role config or a Models rule assigns one. /freehand agents overrides this until OMP restarts.",
+  );
   assert.equal(h.writes.length, 0);
-  assert.equal(h.config.preset, "stock");
+  assert.equal(h.config.agents, "main=stock");
   assert.equal(h.settingsReads, 3);
-  assert.match(message, /changed externally \(preset\)/);
+  assert.match(message, /changed externally \(agents\)/);
   assert.equal(h.dialogs.filter((dialog) => dialog.title.startsWith("Save Freehand plugin setting")).length, 1);
 });
 
@@ -275,30 +282,30 @@ test("advanced editor keeps an external change to an untouched field while savin
   const h = await host(t, {
     ui: true,
     form: false,
-    config: { preset: "native", telemetryInterval: 8 },
+    config: { agents: "main=native", telemetryInterval: 8 },
   });
   h.queue.push(
     (options) => options.find((option) => option.startsWith("All settings")),
     (options) => {
-      h.setConfig({ preset: "native", telemetryInterval: 3 });
-      return options.find((option) => option.startsWith("Preset · "));
+      h.setConfig({ agents: "main=native", telemetryInterval: 3 });
+      return options.find((option) => option.startsWith("Agents · "));
     },
-    (options) => options.find((option) => option.startsWith("balanced — ")),
+    "main=balanced",
   );
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
   assert.deepEqual(
     h.writes.map((write) => [write.key, write.value]),
-    [["preset", "balanced"]],
+    [["agents", "main=balanced"]],
   );
-  assert.equal(h.config.preset, "balanced");
+  assert.equal(h.config.agents, "main=balanced");
   assert.equal(h.config.telemetryInterval, 3);
-  assert.match(message, /Saved preset = balanced/);
+  assert.match(message, /Saved agents = main=balanced/);
   assert.equal(j(await h.run("settings status")).live.interval, 3);
 });
 
 test("advanced editor can explicitly replace a customPresets document that was already ignored", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "native", customPresets: "not valid ===" } });
+  const h = await host(t, { ui: true, config: { agents: "main=native", customPresets: "not valid ===" } });
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
   h.formQueue.push({ data: { customPresets: "mine=balanced" } });
   h.confirmQueue.push(true);
@@ -309,10 +316,10 @@ test("advanced editor can explicitly replace a customPresets document that was a
 });
 
 test("advanced editor cannot replace an ignored document whose invalid text changed while it was open", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "native", customPresets: "not valid ===" } });
+  const h = await host(t, { ui: true, config: { agents: "main=native", customPresets: "not valid ===" } });
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
   h.formQueue.push(() => {
-    h.setConfig({ preset: "native", customPresets: "changed differently ===" });
+    h.setConfig({ agents: "main=native", customPresets: "changed differently ===" });
     return { data: { customPresets: "mine=balanced" } };
   });
   h.confirmQueue.push(true);
@@ -325,7 +332,7 @@ test("advanced editor cannot replace an ignored document whose invalid text chan
 test("advanced editor saves an unrelated field without replacing an already ignored document", async (t) => {
   const h = await host(t, {
     ui: true,
-    config: { preset: "native", customPresets: "not valid ===", telemetryInterval: 8 },
+    config: { agents: "main=native", customPresets: "not valid ===", telemetryInterval: 8 },
   });
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
   h.formQueue.push({ data: { telemetryInterval: 3 } });
@@ -344,15 +351,15 @@ test("advanced editor is blocked when a routing document newly becomes ignored w
   const h = await host(t, {
     ui: true,
     form: false,
-    config: { preset: "native", customPresets: "mine=balanced" },
+    config: { agents: "main=native", customPresets: "mine=balanced" },
   });
   h.queue.push(
     (options) => options.find((option) => option.startsWith("All settings")),
     (options) => {
-      h.setConfig({ preset: "native", customPresets: "broken ===" });
-      return options.find((option) => option.startsWith("Preset · "));
+      h.setConfig({ agents: "main=native", customPresets: "broken ===" });
+      return options.find((option) => option.startsWith("Custom presets · "));
     },
-    (options) => options.find((option) => option.startsWith("balanced — ")),
+    "mine2=balanced",
   );
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
@@ -365,7 +372,7 @@ test("advanced editor is blocked when a routing document newly becomes ignored w
 test("advanced editor cannot remove a custom preset pinned by this session", async (t) => {
   const h = await host(t, {
     ui: true,
-    config: { preset: "freehand", customPresets: "temp_preset=balanced" },
+    config: { agents: "main=freehand", customPresets: "temp_preset=balanced" },
   });
   await h.run("preset temp_preset");
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
@@ -396,7 +403,7 @@ test("advanced form stops at a later writer failure and reloads only the saved k
   const attempts = [];
   const h = await host(t, {
     ui: true,
-    config: { preset: "inherit", telemetryInterval: 8 },
+    config: { telemetryInterval: 8 },
     writeSetting: async (name, cwd, key, value) => {
       attempts.push({ name, cwd, key, value });
       if (key === "telemetry") throw new Error("disk full");
@@ -404,34 +411,34 @@ test("advanced form stops at a later writer failure and reloads only the saved k
     },
   });
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
-  h.formQueue.push({ data: { preset: "balanced", telemetry: "ui", telemetryInterval: 3 } });
+  h.formQueue.push({ data: { agents: "main=balanced", telemetry: "ui", telemetryInterval: 3 } });
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
   assert.deepEqual(
     attempts.map(({ key, value }) => [key, value]),
     [
-      ["preset", "balanced"],
+      ["agents", "main=balanced"],
       ["telemetry", "ui"],
     ],
   );
-  assert.equal(h.config.preset, "balanced");
+  assert.equal(h.config.agents, "main=balanced");
   assert.equal(h.config.telemetry, undefined);
   assert.equal(h.config.telemetryInterval, 8);
   assert.equal(h.settingsReads, 4);
   assert.match(
     message,
-    /^Saved preset = balanced\. Freehand could not save telemetry: (?:Error: )?disk full\. No remaining settings were attempted\./,
+    /^Saved agents = main=balanced\. Freehand could not save telemetry: (?:Error: )?disk full\. No remaining settings were attempted\./,
   );
   assert.match(await h.run("status"), /prompt=minimal/);
 });
 
 test("advanced form with unchanged values confirms nothing and writes nothing", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "inherit", telemetryInterval: 8 } });
+  const h = await host(t, { ui: true, config: { telemetryInterval: 8 } });
   h.queue.push((options) => options.find((option) => option.startsWith("All settings")));
-  h.formQueue.push({ data: { preset: "inherit", telemetryInterval: 8 } });
+  h.formQueue.push({ data: { agents: "main", telemetryInterval: 8 } });
   await h.run("settings advanced");
   assert.equal(h.writes.length, 0);
-  assert.deepEqual(h.config, { preset: "inherit", telemetryInterval: 8 });
+  assert.deepEqual(h.config, { telemetryInterval: 8 });
   assert.equal(h.dialogs.filter((dialog) => dialog.title.startsWith("Save Freehand plugin setting")).length, 0);
   assert.equal(h.settingsReads, 2);
 });
@@ -440,36 +447,23 @@ test("a custom UI that declines falls back to the native settings dialog", async
   const h = await host(t, {
     ui: true,
     form: false,
-    config: { preset: "native" },
+    config: { agents: "main=native" },
     custom: async () => undefined,
   });
   assert.equal(typeof h.ctx.ui.custom, "function");
   h.queue.push(
     (options) => options.find((option) => option.startsWith("All settings")),
-    (options) => options.find((option) => option.startsWith("Preset · ")),
-    (options) => options.find((option) => option.startsWith("balanced — ")),
+    (options) => options.find((option) => option.startsWith("Edit timing · ")),
+    (options) => options.find((option) => option.startsWith("cache-aware — ")),
   );
   h.confirmQueue.push(true);
   const message = await h.run("settings advanced");
   assert.ok(h.dialogs.some((dialog) => dialog.title === "Freehand · Edit saved features"));
   assert.deepEqual(
     h.writes.map((write) => [write.key, write.value]),
-    [["preset", "balanced"]],
+    [["editTiming", "cache-aware"]],
   );
-  assert.equal(h.config.preset, "balanced");
-  assert.match(message, /Saved preset = balanced/);
-  assert.match(await h.run("status"), /prompt=minimal/);
-});
-
-test("repair does not recreate an invalid preset library deleted during review", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "native", customPresets: "not valid ===" } });
-  h.queue.push((options) => options.find((o) => o.startsWith("All settings")));
-  h.formQueue.push(() => {
-    h.setConfig({ preset: "native" });
-    return { data: { customPresets: "mine=balanced" } };
-  });
-  h.confirmQueue.push(true);
-  assert.match(await h.run("settings advanced"), /changed externally .*customPresets/);
-  assert.deepEqual(h.writes, []);
-  assert.equal(h.config.customPresets, undefined);
+  assert.equal(h.config.editTiming, "cache-aware");
+  assert.match(message, /Saved editTiming = cache-aware/);
+  assert.match(await h.run("status"), /editTiming=cache-aware/);
 });

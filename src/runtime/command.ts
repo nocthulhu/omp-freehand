@@ -203,7 +203,7 @@ export function createFreehandCommand(R: CommandDeps) {
         ? "Return to the preset chosen by the Agents and Models rules."
         : definition
           ? `Base preset: ${definition.base}.\n${formatNativeSettingsReview(
-              { preset: definition.base },
+              {},
               Object.entries(definition.overrides).map(([key, value]) => ({
                 key: key as NativeSettingChange["key"],
                 value: value as NativeSettingChange["value"],
@@ -387,7 +387,7 @@ export function createFreehandCommand(R: CommandDeps) {
     if (cmd === "status")
       return notifyUI(
         ctx,
-        `Freehand ${VERSION}: ${s.profile}; preset=${s.preset ?? "inherit"}; agents=${formatAgentScope(R.effectiveAgentScope(s.nativeSettings?.preferences))}; models=${R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource ?? "global"}${s.presetRule ? ` (${s.presetRule})` : ""}; prompt=${s.promptMode}; promptRouting=${R.promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders ?? "native"}; ttsr=${s.ttsr ?? "native"}; tracing=${s.intentTracing ?? "native"}; bashOutput=${s.bashOutput ?? "native"}; autoPrune=${s.autoPrune ?? "native"}; meterStyle=${s.meterStyle ?? "percent"}; editTiming=${s.editTiming ?? "immediate"}; compaction=${s.compactionMode ?? "native"}; memory=${s.memoryMode}; telemetry=${R.telemetryMode(s)}; effort=${R.effortStatus(s, ctx).ceiling ?? "off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused ? "paused" : "active"}; assistant=${assistantAllowed(s, ctx) ? "on" : "off"}; transcript=${s.transcript ? "open" : "none"}; file=${rt(s).pathKind ?? (s.contextAccess === "tool" ? "off" : "pending")}; tools=${pi.getActiveTools().join(", ")}`,
+        `Freehand ${VERSION}: ${s.profile}; preset=${s.preset ?? "stock"}; agents=${formatAgentScope(R.effectiveAgentScope(s.nativeSettings?.preferences))}; models=${R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource ?? "default"}${s.presetRule ? ` (${s.presetRule})` : ""}; prompt=${s.promptMode}; promptRouting=${R.promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders ?? "native"}; ttsr=${s.ttsr ?? "native"}; tracing=${s.intentTracing ?? "native"}; bashOutput=${s.bashOutput ?? "native"}; autoPrune=${s.autoPrune ?? "native"}; meterStyle=${s.meterStyle ?? "percent"}; editTiming=${s.editTiming ?? "immediate"}; compaction=${s.compactionMode ?? "native"}; memory=${s.memoryMode}; telemetry=${R.telemetryMode(s)}; effort=${R.effortStatus(s, ctx).ceiling ?? "off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused ? "paused" : "active"}; assistant=${assistantAllowed(s, ctx) ? "on" : "off"}; transcript=${s.transcript ? "open" : "none"}; file=${rt(s).pathKind ?? (s.contextAccess === "tool" ? "off" : "pending")}; tools=${pi.getActiveTools().join(", ")}`,
         "info",
       );
     if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
@@ -397,8 +397,8 @@ export function createFreehandCommand(R: CommandDeps) {
         JSON.stringify(
           {
             version: VERSION,
-            preset: s.preset ?? "inherit",
-            presetSource: s.presetSource ?? "global",
+            preset: s.preset ?? "stock",
+            presetSource: s.presetSource ?? "default",
             presetRule: s.presetRule ?? null,
             reminderSettings: R.reminderSettingsFor(s),
             routingWarnings: await R.diagnoseRules(ctx, {
@@ -481,8 +481,8 @@ export function createFreehandCommand(R: CommandDeps) {
           {
             settings: s.nativeSettings ?? null,
             live: {
-              preset: s.preset ?? "inherit",
-              presetSource: s.presetSource ?? "global",
+              preset: s.preset ?? "stock",
+              presetSource: s.presetSource ?? "default",
               presetRule: s.presetRule ?? null,
               agents: formatAgentScope(R.effectiveAgentScope(s.nativeSettings?.preferences)),
               models: R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences)),
@@ -1405,8 +1405,8 @@ export function createFreehandCommand(R: CommandDeps) {
     if (cmd === "meter details") return R.meterDetailsCommand(s, ctx);
     if (cmd === "completion" || cmd.startsWith("completion ")) return R.completionCommand(ctx, rawArgs);
     const activeTarget: PresetTarget = {
-      preset: s.preset ?? "inherit",
-      source: s.presetSource ?? "global",
+      preset: s.preset ?? "stock",
+      source: s.presetSource ?? "default",
       rule: s.presetRule,
     };
     const cc: CmdCtx = { s, ctx, cmd, rawArgs, activeTarget };

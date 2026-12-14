@@ -845,22 +845,27 @@ test("preset spectrum is the contract order and removed preset names no longer r
   assert.equal(PRESETS["freehand-omp"].editTiming, "cache-aware");
   assert.equal(resolvePreferences({ preset: "freehand-omp" }).editTiming, "cache-aware");
   for (const removed of ["hybrid", "economy"]) {
-    assert.deepEqual(validateNativePreferences({ preset: removed }).ignored, ["preset"], removed);
+    // `preset` is no longer a saved setting: the validator drops it silently.
+    const legacy = validateNativePreferences({ preset: removed });
+    assert.deepEqual(legacy.ignored, [], `${removed}: the preset key is not a saved setting`);
+    assert.equal("preset" in legacy.preferences, false, removed);
     assert.ok("error" in parseCustomPresets(`mine=${removed}`), removed);
     assert.ok("error" in parseAgentScope(`main,task=${removed}`), removed);
     assert.ok("error" in parseModelRules(`*opus*=${removed}`), removed);
     assert.equal(resolvePreferences({ preset: removed }).profile, "context", removed);
-    assert.deepEqual(sessionPreset(parseAgentScope("main"), [], { kind: "main" }, null, removed), {
-      preset: "inherit",
-      source: "global",
+    assert.deepEqual(sessionPreset(parseAgentScope("main"), [], { kind: "main" }, null), {
+      preset: "stock",
+      source: "default",
     });
   }
+  assert.equal("preset" in SETTINGS_SCHEMA, false, "the global preset setting is removed");
 });
 
 test("settings form renders documented fields and omits the removed model-binding UI", () => {
   const html = nativeSettingsForm(defaults());
   assert.deepEqual(selectValues(html, "promptMode"), SETTINGS_SCHEMA.promptMode.values);
-  assert(selectValues(html, "preset").includes("unchained"));
+  assert.doesNotMatch(html, /<select[^>]*name="preset"/, "the removed global preset select is gone");
+  assert.equal("preset" in SETTINGS_SCHEMA, false);
   assert.deepEqual(selectValues(html, "skillMode"), SETTINGS_SCHEMA.skillMode.values);
   assert.deepEqual(selectValues(html, "cues"), ["inherit", "on", "off"]);
   assert.deepEqual(selectValues(html, "contextAccess"), ["inherit", "tool", "file", "both"]);

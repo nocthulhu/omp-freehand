@@ -1,6 +1,6 @@
 // User-defined named presets: parsing, serialization, and reference rewriting.
 import { ACTIVE_PRESET_BASES, RULE_PRESETS, SETTINGS_SCHEMA } from "./schema.ts";
-import type { NativePreferences, NativeSettingKey, NativeSettingValue, PresetBase, RulePreset } from "./schema.ts";
+import type { NativePreferences, NativeSettingKey, NativeSettingValue, RulePreset } from "./schema.ts";
 import { defineOwnPreset, formatAgentScope, parseAgentScope } from "./agent-scope.ts";
 import { parseModelRules } from "./model-rules.ts";
 import { nativeSettingValueValid } from "./validate.ts";
@@ -103,20 +103,10 @@ export function parseConfigSpec(text: unknown): CustomPresetDefinition | undefin
 export function formatConfigSpec(definition: CustomPresetDefinition): string {
   return formatCustomPresets(new Map([["config", definition]])).slice("config=".length);
 }
-// The starting draft for a new exact config: the global preset when it is an active built-in,
-// otherwise native. Global explicit fields are not copied in, because an exact config is a
-// complete definition.
-export function targetDefaultDraft(prefs: NativePreferences): CustomPresetDefinition {
-  const preset = typeof prefs.preset === "string" ? prefs.preset : undefined;
-  const base =
-    preset !== undefined && (ACTIVE_PRESET_BASES as readonly unknown[]).includes(preset)
-      ? (preset as PresetBase)
-      : "native";
-  return { base, overrides: {} };
-}
-// True when a global feature field is saved explicitly; it applies unless an exact config replaces it.
-export function hasExplicitGlobalSettings(prefs: NativePreferences): boolean {
-  return PRESET_OVERRIDE_KEYS.some((key) => prefs[key] !== undefined && prefs[key] !== "inherit");
+// The starting draft for a new exact config: Native with no overrides. Saved feature fields are
+// not copied in, because an exact config is a complete definition.
+export function targetDefaultDraft(): CustomPresetDefinition {
+  return { base: "native", overrides: {} };
 }
 /** Serialize presets back to the customPresets setting text, overrides in settings order. */
 export function formatCustomPresets(presets: CustomPresetMap): string {
@@ -129,7 +119,7 @@ export function formatCustomPresets(presets: CustomPresetMap): string {
     })
     .join(";");
 }
-/** Where saved settings select a preset by name: default preset, agent rules and model rules. */
+/** Where saved settings select a preset by name: agent rules, model rules and active session pins. */
 export function presetReferences(
   prefs: NativePreferences,
   name: string,
@@ -137,7 +127,6 @@ export function presetReferences(
 ): string[] {
   const out: string[] = [];
   const custom = customPresetsFromPreferences(prefs);
-  if (prefs.preset === name) out.push("Default preset");
   const scope = parseAgentScope(typeof prefs.agents === "string" && prefs.agents ? prefs.agents : "main", custom);
   if (!("error" in scope))
     for (const [agent, preset] of Object.entries(scope.presets))
@@ -167,10 +156,9 @@ export function renamedPresetReferences(
   prefs: NativePreferences,
   from: string,
   to: string,
-): Partial<Record<"preset" | "agents" | "models", string>> {
-  const out: Partial<Record<"preset" | "agents" | "models", string>> = {};
+): Partial<Record<"agents" | "models", string>> {
+  const out: Partial<Record<"agents" | "models", string>> = {};
   const custom = customPresetsFromPreferences(prefs);
-  if (prefs.preset === from) out.preset = to;
   if (typeof prefs.agents === "string" && prefs.agents) {
     const scope = parseAgentScope(prefs.agents, custom);
     if (!("error" in scope) && Object.values(scope.presets).includes(from)) {

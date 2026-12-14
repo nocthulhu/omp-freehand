@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { sha256Hex } from "./lib.mjs";
 
 export const SCHEMA = "omp-freehand-benchmark/v1";
@@ -312,6 +312,8 @@ export function parseCli(argv) {
   return raw;
 }
 
+// The active built-in presets come from the repository under test, imported the same way the
+// tests import it, so the list can never drift from the plugin being measured.
 async function readFreehandManifest(repoRoot) {
   let json;
   try {
@@ -319,13 +321,21 @@ async function readFreehandManifest(repoRoot) {
   } catch (error) {
     throw new UsageError(`--freehand-repo ${repoRoot} has no readable package.json (${error.code ?? "parse error"})`);
   }
-  const values = json?.omp?.settings?.preset?.values;
-  if (json?.name !== "omp-freehand" || json?.omp?.name !== "Freehand" || !Array.isArray(values)) {
+  if (json?.name !== "omp-freehand" || json?.omp?.name !== "Freehand") {
     throw new UsageError(
       `--freehand-repo ${repoRoot} is not the Freehand plugin (expected name omp-freehand and omp.name Freehand)`,
     );
   }
-  return { version: String(json.version ?? ""), presetValues: values.map(String) };
+  let presets;
+  try {
+    presets = (await import(pathToFileURL(path.join(repoRoot, "src", "settings.ts")).href)).ACTIVE_PRESET_BASES;
+  } catch (error) {
+    throw new UsageError(
+      `cannot load the preset list from ${repoRoot}/src/settings.ts; run with node --experimental-strip-types (${error?.message ?? error})`,
+    );
+  }
+  if (!Array.isArray(presets)) throw new UsageError(`${repoRoot}/src/settings.ts exports no ACTIVE_PRESET_BASES`);
+  return { version: String(json.version ?? ""), presetValues: presets.map(String) };
 }
 function resolveDeps(deps = {}) {
   return {
@@ -346,7 +356,7 @@ export async function resolveConfig(raw, deps = {}) {
   const manifest = await readFreehandManifest(repoRoot);
   if (raw.freehandPreset === undefined)
     throw new UsageError(
-      "--freehand-preset is required: name the active Freehand preset to save in the disposable profile",
+      "--freehand-preset is required: name the active Freehand preset to route the main agent to in the disposable profile",
     );
   const activePresets = manifest.presetValues.filter((name) => !FORBIDDEN_PRESETS.includes(name));
   if (!activePresets.includes(raw.freehandPreset)) {
@@ -520,7 +530,7 @@ export function buildSetupSteps({ variant, repoRoot, freehandPreset }) {
     { name: "freehand-link", args: ["--profile", PROFILE, "plugin", "link", repoRoot] },
     {
       name: "freehand-preset",
-      args: ["--profile", PROFILE, "plugin", "config", "set", PLUGIN, "preset", freehandPreset],
+      args: ["--profile", PROFILE, "plugin", "config", "set", PLUGIN, "agents", `main=${freehandPreset}`],
     },
     { name: "freehand-plugin-list", args: ["--profile", PROFILE, "plugin", "list", "--json"] },
     { name: "freehand-config-list", args: ["--profile", PROFILE, "plugin", "config", "list", PLUGIN, "--json"] },
@@ -1463,7 +1473,8 @@ function displayArgv(argv, promptSha256) {
   return [...argv.slice(0, -1), `<prompt sha256:${String(promptSha256).slice(0, 12)}>`];
 }
 
-// Freehand counts as active only when the profile reports the exact requested preset.
+// Freehand counts as active only when the profile routes the main agent to the exact requested
+// preset; nothing else assigns a preset to an unassigned session.
 function evaluateSetup(variant, outputs, preset) {
   if (variant === "stock") {
     const list = parseJsonObjectLoose(outputs["stock-plugin-list"]);
@@ -1476,9 +1487,13 @@ function evaluateSetup(variant, outputs, preset) {
   const entry = Array.isArray(list?.npm) ? list.npm.find((item) => item?.name === PLUGIN) : undefined;
   if (entry?.enabled !== true) return { ok: false, reason: "Freehand plugin is not enabled in the disposable profile" };
   const config = parseJsonObjectLoose(outputs["freehand-config-list"]);
-  const effective = config?.settings?.preset ?? null;
-  if (effective !== preset)
-    return { ok: false, reason: `profile resolves Freehand preset ${JSON.stringify(effective)}, not ${preset}` };
+  const agents = config?.settings?.agents ?? null;
+  const effective = typeof agents === "string" && agents.startsWith("main=") ? agents.slice("main=".length) : null;
+  if (agents !== `main=${preset}`)
+    return {
+      ok: false,
+      reason: `profile routes Freehand agents ${JSON.stringify(agents)}, not main=${preset}`,
+    };
   return {
     ok: true,
     activation: {
@@ -2290,7 +2305,7 @@ Options:
   --max-cost <usd>       Per-run OMP --max-cost in USD. Above 0, at most ${CEILINGS.maxCostUsdPerRun}.
   --repeats <n>          Repeats per fixture and variant, 1-${CEILINGS.maxRepeats}. Default ${DEFAULT_REPEATS}.
   --fixtures <list>      short, long, or short,long (default). Every run gets a fresh copy.
-  --freehand-preset <p>  Active Freehand preset saved in the disposable profile. Required. Not stock, off or inherit.
+  --freehand-preset <p>  Active Freehand preset routed to the main agent (agents main=<p>) in the disposable profile. Required. Not stock, off or inherit.
   --freehand-repo <dir>  Freehand plugin folder. Default: this repository.
   --omp <path>           OMP executable (default: omp on PATH). Windows .cmd/.bat shims are refused.
   --models-config <file> Matrix only: benchmark models.yml copied into each disposable profile. Probe always writes its own loopback-only models.yml.

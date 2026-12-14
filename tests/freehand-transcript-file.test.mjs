@@ -20,7 +20,7 @@ import {
 } from "./helpers/freehand-host.mjs";
 
 test("transcript file: shorten and group omission are adopted, journaled and projected", async (t) => {
-  const h = await host(t, { config: { preset: "freehand" } });
+  const h = await host(t, { config: { agents: "main=freehand" } });
   await h.prep();
   const status = JSON.parse(await h.run("transcript"));
   assert(status.path && fs.existsSync(status.path));
@@ -42,7 +42,7 @@ test("transcript file: shorten and group omission are adopted, journaled and pro
 });
 
 test("transcript file: invalid edit is rejected whole and reported by the meter", async (t) => {
-  const h = await host(t, { config: { preset: "freehand" } });
+  const h = await host(t, { config: { agents: "main=freehand" } });
   await h.prep();
   const { path: p } = JSON.parse(await h.run("transcript"));
   const doc = JSON.parse(fs.readFileSync(p, "utf8"));
@@ -84,7 +84,7 @@ test("transcript location: a native adapter root is named as local:// and persis
     },
   });
   const h = await host(t, {
-    config: { preset: "freehand-core", memoryMode: "native" },
+    config: { agents: "main=freehand-core", memoryMode: "native" },
     nativeAdapter: adapter,
   });
   const stock = "You are omp's trusted coding assistant.\n\n\u2042 Runtime\nruntime\n\n\u2042 Tool Policy\npolicy";
@@ -100,7 +100,7 @@ test("transcript location: a native adapter root is named as local:// and persis
 });
 
 test("transcript file: a rejection-like provider error reverts the adoption exactly", async (t) => {
-  const h = await host(t, { config: { preset: "freehand" } });
+  const h = await host(t, { config: { agents: "main=freehand" } });
   await h.prep();
   const { path: p } = JSON.parse(await h.run("transcript"));
   const doc = JSON.parse(fs.readFileSync(p, "utf8"));
@@ -146,7 +146,7 @@ test("transcript file: unrelated provider failures never revert an adoption", as
     "fetch failed: ECONNRESET",
     "The operation was aborted",
   ]) {
-    const h = await host(t, { config: { preset: "freehand" } });
+    const h = await host(t, { config: { agents: "main=freehand" } });
     await h.prep();
     const { path: p } = JSON.parse(await h.run("transcript"));
     const doc = JSON.parse(fs.readFileSync(p, "utf8"));
@@ -177,7 +177,7 @@ test("transcript file: unrelated provider failures never revert an adoption", as
 });
 
 test("transcript file: cache-aware timing defers a warm-cache break, leaves the file untouched, and applies after a model change", async (t) => {
-  const h = await host(t, { config: { preset: "freehand", editTiming: "cache-aware" } });
+  const h = await host(t, { config: { agents: "main=freehand", editTiming: "cache-aware" } });
   for (let i = 0; i < 12; i++)
     h.branch.push({
       id: `big${i}`,
@@ -208,7 +208,7 @@ test("transcript file: cache-aware timing defers a warm-cache break, leaves the 
 });
 
 test("transcript file: cache-aware timing applies a warm-cache edit inside the last 8k tokens", async (t) => {
-  const h = await host(t, { config: { preset: "freehand", editTiming: "cache-aware" } });
+  const h = await host(t, { config: { agents: "main=freehand", editTiming: "cache-aware" } });
   await h.prep();
   const { path: p } = JSON.parse(await h.run("transcript"));
   const doc = JSON.parse(fs.readFileSync(p, "utf8"));
@@ -223,7 +223,7 @@ test("transcript file: cache-aware timing applies a warm-cache edit inside the l
 });
 
 test("transcript file: immediate timing applies the same warm-cache edit", async (t) => {
-  const h = await host(t, { config: { preset: "freehand" } });
+  const h = await host(t, { config: { agents: "main=freehand" } });
   for (let i = 0; i < 12; i++)
     h.branch.push({
       id: `big${i}`,
@@ -244,7 +244,7 @@ test("transcript file: immediate timing applies the same warm-cache edit", async
 });
 
 test("transcript editor appends one atomic transaction, settles on evidence, and meter details stays user-only", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "freehand" } });
+  const h = await host(t, { ui: true, config: { agents: "main=freehand" } });
   await h.prep();
   const status = j(await h.run("transcript"));
   const batchBefore = h.branch.filter((e) => e.customType === BATCH_ENTRY).length;
@@ -332,7 +332,7 @@ test("transcript editor cancel, missing UI and validation leave no transaction",
 });
 
 test("transcript range validates exact group ids and stages one transaction", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "freehand" } });
+  const h = await host(t, { ui: true, config: { agents: "main=freehand" } });
   h.branch[1].message.content = h.branch[1].message.content.filter((block) => block.type !== "thinking");
   h.branch.push(msg("u3", "user", "later request"));
   await h.prep();
@@ -352,7 +352,7 @@ test("transcript range validates exact group ids and stages one transaction", as
 });
 
 test("transcript range no-arg form lists groups, accepts exact ids and needs a summary", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "freehand" } });
+  const h = await host(t, { ui: true, config: { agents: "main=freehand" } });
   h.branch[1].message.content = h.branch[1].message.content.filter((block) => block.type !== "thinking");
   h.branch.push(msg("u3", "user", "later request"));
   await h.prep();
@@ -375,7 +375,7 @@ test("transcript range no-arg form lists groups, accepts exact ids and needs a s
 });
 
 test("transcript rollback previews status and inverse and requires confirmation", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "freehand" } });
+  const h = await host(t, { ui: true, config: { agents: "main=freehand" } });
   await h.prep();
   h.ctx.ui.editor = async (_title, text) => {
     const doc = j(text);

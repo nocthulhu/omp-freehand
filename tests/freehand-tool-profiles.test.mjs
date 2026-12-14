@@ -8,7 +8,7 @@ test("preset off stays off, toolProfile=off is a floor, and presets never create
   assert.equal(resolvePreferences({ preset: "off", toolProfile: "native" }).profile, "off");
   assert.equal(resolvePreferences({ preset: "raw", toolProfile: "off" }).profile, "off");
   assert.equal(resolvePreferences({ preset: "autonomous" }).effortGrant, undefined);
-  const h = await host(t, { config: { preset: "raw", toolProfile: "off" } });
+  const h = await host(t, { config: { agents: "main=raw", toolProfile: "off" } });
   assert(!h.selection.includes("freehand_context"));
   assert.match(await h.run("status"), /preset=raw;/);
 });
@@ -21,7 +21,7 @@ test("duplicate tool fails closed with selection unchanged", async (t) => {
 });
 
 test("a stock model rule keeps this model off; switching models re-evaluates at the next prompt", async (t) => {
-  const h = await host(t, { config: { preset: "raw", models: "*model*=stock" } });
+  const h = await host(t, { config: { agents: "main=raw", models: "*model*=stock" } });
   assert(!h.selection.includes("freehand_context"));
   assert.equal(await h.prep(), undefined);
   h.ctx.model = { ...model, id: "other" };
@@ -72,7 +72,7 @@ test("session preset no new permission, native baseline preserved", async (t) =>
 
 test("freehand preset bound by a model rule gives shell-first file access; other models stay stock", async (t) => {
   const h = await host(t, {
-    config: { preset: "stock", models: "test/model=freehand" },
+    config: { agents: "main=stock", models: "test/model=freehand" },
   });
   assert.deepEqual(h.selection, ["bash", "task"]);
   const prompt = await h.prep();
@@ -86,7 +86,7 @@ test("freehand preset bound by a model rule gives shell-first file access; other
 test("notes-backed OMP compaction keeps its baseline tools without affecting native delegation", async (t) => {
   let notes = true;
   const h = await host(t, {
-    config: { preset: "freehand", compaction: "native" },
+    config: { agents: "main=freehand", compaction: "native" },
     nativeAdapter: () => ({
       async ompFlag() {
         return notes;
@@ -117,7 +117,7 @@ test("notes-backed OMP compaction keeps its baseline tools without affecting nat
 });
 
 test("memory visibility round-trips without losing the baseline in native tool access", async (t) => {
-  const h = await host(t, { config: { preset: "native", memoryMode: "lean" } });
+  const h = await host(t, { config: { customPresets: "lean=native+memoryMode:lean", agents: "main=lean" } });
   assert.ok(!h.selection.includes("recall"));
   await h.run("memory native");
   assert.ok(h.selection.includes("recall"));
@@ -126,7 +126,7 @@ test("memory visibility round-trips without losing the baseline in native tool a
 
 test("the shell-first preset preserves host session tools without retaining Bash-replaceable file tools", async (t) => {
   const h = await host(t, {
-    config: { preset: "freehand" },
+    config: { agents: "main=freehand" },
     nativeTools: ["bash", "task", "wait", "yield", "checkpoint", "rewind", "read", "write", "grep", "edit"],
   });
   assert.deepEqual(h.selection, ["bash", "task", "wait", "yield", "checkpoint", "rewind"]);
@@ -142,7 +142,7 @@ test("the shell-first preset preserves host session tools without retaining Bash
     /coordination \(task, wait, yield\); investigation checkpoints \(checkpoint, rewind\)/,
   );
   const noTask = await host(t, {
-    config: { preset: "freehand" },
+    config: { agents: "main=freehand" },
     nativeTools: ["bash", "wait", "read", "write"],
   });
   assert.deepEqual(noTask.selection, ["bash", "wait"]);

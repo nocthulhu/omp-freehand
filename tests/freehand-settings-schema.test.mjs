@@ -15,7 +15,7 @@ import { host, j } from "./helpers/freehand-host.mjs";
 
 test("every setting and choice is documented, and the manifest carries the full text", () => {
   const m = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url)));
-  assert.equal(m.version, "1.0.0");
+  assert.equal(m.version, "1.0.1");
   for (const [key, field] of Object.entries(SETTINGS_SCHEMA)) {
     const doc = SETTING_DOCS[key];
     assert.ok(doc?.label && doc.help.length >= 40, `${key} needs a label and a real explanation`);
@@ -67,19 +67,23 @@ test("preferences reject malformed and ignore grants", () => {
     dynamicGrant: ["bash"],
     unknown: 123,
   });
-  assert.deepEqual(r.preferences, { preset: "balanced" });
+  assert.deepEqual(r.preferences, {}, "a legacy saved preset is dropped silently");
   assert.deepEqual(r.ignored.sort(), ["contextEditing", "statusIndicator", "telemetryInterval"]);
 });
 
-test("preset off stays off and native preferences never carry an effort grant", () => {
+test("preset off stays off and native preferences never carry an effort grant or a legacy preset", () => {
   assert.equal(resolvePreferences({ preset: "off", toolProfile: "native" }).profile, "off");
   assert.equal(resolvePreferences({ preset: "raw", toolProfile: "off" }).profile, "off");
   const r = validateNativePreferences({
     preset: "balanced",
+    agents: "main=balanced",
     effortGrant: { modelKey: "test/model", ceiling: "max" },
   });
   assert.equal(r.preferences.effortGrant, undefined);
-  assert.equal(r.preferences.preset, "balanced");
+  assert.equal("preset" in r.preferences, false);
+  assert.deepEqual(r.ignored, [], "a legacy saved preset never marks the snapshot invalid");
+  assert.equal(r.status, "native");
+  assert.equal(r.preferences.agents, "main=balanced");
 });
 
 test("native read fails closed when the reader throws or is absent", async () => {
@@ -110,7 +114,7 @@ test("native discovery environment override and numeric defaults", () => {
 test("native settings apply, no writes or grants, manual reload only", async (t) => {
   const h = await host(t, {
     config: {
-      preset: "balanced",
+      agents: "main=balanced",
       telemetryInterval: 3,
       discovery: "discoverable",
       effortGrant: { modelKey: "test/model", ceiling: "max" },
@@ -122,7 +126,7 @@ test("native settings apply, no writes or grants, manual reload only", async (t)
   await h.prep();
   await h.prep();
   assert.equal(h.settingsReads, 1);
-  h.setConfig({ preset: "raw", telemetry: "manual" });
+  h.setConfig({ agents: "main=raw", telemetry: "manual" });
   await h.run("settings reload");
   assert.match(await h.run("status"), /prompt=raw/);
   assert.equal(h.settingsReads, 2);
@@ -140,14 +144,14 @@ test("unavailable native settings leave inherit stock and reload preserves a ses
 });
 
 test("native settings status is read-only and avoids unverified deep-link methods", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "balanced" } });
+  const h = await host(t, { ui: true, config: { agents: "main=balanced" } });
   let called = 0;
   h.ctx.ui.openPluginSettings = async () => {
     called++;
     throw Error("unverified API");
   };
   const st = j(await h.run("settings status"));
-  assert.equal(st.settings.preferences.preset, "balanced");
+  assert.equal(st.settings.preferences.agents, "main=balanced");
   assert.equal(st.live.prompt, "minimal");
   assert.match(await h.run("status"), /prompt=minimal/);
   assert.equal(called, 0);

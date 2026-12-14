@@ -3,7 +3,13 @@ import test from "node:test";
 import { host } from "./helpers/freehand-host.mjs";
 import { stockPrompt } from "./fixtures/prompt-descriptive.ts";
 
-const promptText = async (t, config) => {
+// The preset is routed to the main agent; extra fields become its custom overrides,
+// since a routed preset wins for the fields it defines.
+const promptText = async (t, { preset, ...overrides }) => {
+  const extra = Object.entries(overrides).map(([key, value]) => `+${key}:${value}`);
+  const config = extra.length
+    ? { customPresets: `probe=${preset}${extra.join("")}`, agents: "main=probe" }
+    : { agents: `main=${preset}` };
   const h = await host(t, { config });
   const prompt = await h.prep([stockPrompt]);
   return { h, text: prompt.systemPrompt.join("\n") };

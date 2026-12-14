@@ -14,7 +14,13 @@ import {
   targetShadowingNotes,
   validConfigTarget,
 } from "../settings.ts";
-import type { NativePreferences, SettingsSnapshot, ConfigTarget, TargetConfig } from "../settings.ts";
+import type {
+  NativePreferences,
+  PresetPreferences,
+  SettingsSnapshot,
+  ConfigTarget,
+  TargetConfig,
+} from "../settings.ts";
 import { SETTING_DOCS } from "../setting-docs.ts";
 import { visibleTextWidth } from "../config-editor.ts";
 import { FREEHAND_SESSION_ACTIONS, inactiveSettingNotes, presetDiff, presetValueLabel } from "../ui.ts";
@@ -92,7 +98,9 @@ export function swTargetDetailLines(
 ): string[] {
   const lines: string[] = [];
   if (config === undefined) {
-    lines.push("Status: inherits routing. No exact config is saved for this target.");
+    lines.push(
+      "Status: no exact config. Models and Agents rules apply; when none assigns a preset, this target runs stock OMP untouched.",
+    );
   } else if (config === "stock") {
     lines.push("Status: exact config saved — Full OMP (stock).");
     lines.push("Freehand stays out completely for this target: no hooks, prompt edits, or tool overrides.");
@@ -115,7 +123,7 @@ export function swTargetDetailLines(
   if (shadow.length) lines.push("", ...shadow);
   lines.push(
     "",
-    "Precedence: Model > Role > Inherit. A model config beats a role config; they never merge.",
+    "Precedence: Model > Role > Models rules > Agents rules > stock OMP. A model config beats a role config; they never merge.",
     "Enter selects this target and opens 2 Presets. Choose a preset or edit the current config.",
   );
   return lines;
@@ -238,7 +246,7 @@ const swUserOnlyAdvancedLine =
   "4 Advanced · On demand: meter details, transcript editor/range/rollback, image staging. Completion check requires separate approval.";
 
 export function swPresetSummaryLines(base: string, overrides: NativePreferences): string[] {
-  const prefs: NativePreferences = { preset: base, ...overrides };
+  const prefs: PresetPreferences = { preset: base, ...overrides };
   const reminders = resolveReminderSettings(prefs);
   const paused = effectiveSettingValue(prefs, "contextEditing") === "paused";
   const progressPart =
@@ -281,7 +289,7 @@ export function swBuiltinDetailLines(base: SwBuiltin): string[] {
     return lines;
   }
   lines.push("", ...swPresetSummaryLines(base, {}), "", swUserOnlyAdvancedLine, "", "Effective feature values:");
-  const sample: NativePreferences = { preset: base };
+  const sample: PresetPreferences = { preset: base };
   for (const key of PRESET_OVERRIDE_KEYS) {
     if (swSummaryKeys[key]) continue;
     lines.push(`  • ${SETTING_DOCS[key].label}: ${presetValueLabel(key, effectiveSettingValue(sample, key))}`);
@@ -406,8 +414,8 @@ export function swDiagnosticLines(options: WorkspaceActionOptions): string[] {
       ? ["Routing diagnostics:", ...options.diagnostics.map((line) => `  • ${singleLineText(line, 220)}`)]
       : ["Routing diagnostics: no warnings."]),
     "",
-    "Precedence: Session override > Model config > Role config > Routing rules > Inherit.",
-    "Model always beats Role (they do not merge). Unassigned targets inherit routing; stock OMP stays untouched.",
+    "Precedence: Session override > Model config > Role config > Models rules > Agents rules > stock OMP.",
+    "Model always beats Role (they do not merge). A target nothing assigns runs stock OMP untouched.",
   ];
 }
 
@@ -517,7 +525,7 @@ export function swBuildAdvancedRows(options: WorkspaceActionOptions, configCount
       swSessionBadge(options, "auto"),
       "This session · Preset: auto",
       [
-        "Return this session to automatic routing: exact model and role configs, then routing rules, then the global default.",
+        "Return this session to automatic routing: exact model and role configs, then Models and Agents rules; stock OMP when none assigns a preset.",
         "Clears any /freehand preset session pin for this session only.",
         "",
         swSessionScope,
@@ -620,7 +628,7 @@ export function swBuildAdvancedRows(options: WorkspaceActionOptions, configCount
       "[destructive]",
       "Advanced · Reset all model & role configs",
       [
-        `Removes all ${plural(configCount, "exact config")} for models and roles, so every target inherits routing again.`,
+        `Removes all ${plural(configCount, "exact config")} for models and roles, so every target falls back to Models and Agents rules, or stock OMP when none assigns a preset.`,
         "Saved presets, saved settings, and the current session are not changed.",
         ...(readOnly ? ["", `Unavailable now: ${readOnly}`] : []),
       ],

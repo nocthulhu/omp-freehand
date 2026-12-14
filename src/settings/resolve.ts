@@ -1,6 +1,6 @@
 // Resolving saved preferences into the mode, reminder, and UI settings the runtime uses.
 import { SETTINGS_SCHEMA } from "./schema.ts";
-import type { NativePreferences, NativeSettingKey, NativeSettingValue, RulePreset } from "./schema.ts";
+import type { NativeSettingKey, NativeSettingValue, PresetPreferences, RulePreset } from "./schema.ts";
 import { presetBundle } from "./presets.ts";
 export type CueMode = "on" | "off";
 export type ContextAccess = "tool" | "file" | "both";
@@ -40,7 +40,7 @@ export type ResolvedModeSettings = {
   bashOutput: BashOutputMode;
   autoPrune: AutoPruneMode;
 };
-export function resolveModeSettings(p: NativePreferences): ResolvedModeSettings {
+export function resolveModeSettings(p: PresetPreferences): ResolvedModeSettings {
   const b = presetBundle(p.preset) ?? {};
   const cues: CueMode =
     p.cues === "on" || p.cues === "off" ? p.cues : b.cues === "on" || b.cues === "off" ? b.cues : "on";
@@ -142,7 +142,7 @@ export function resolveModeSettings(p: NativePreferences): ResolvedModeSettings 
 // values win, then the built-in preset bundle, then Off (enums) or the
 // schema default (numbers, bounded by the schema). Full OMP (stock) and
 // Off presets stay silent even when a value is saved.
-export function resolveReminderSettings(p: NativePreferences): ResolvedReminderSettings {
+export function resolveReminderSettings(p: PresetPreferences): ResolvedReminderSettings {
   const preset = presetBundle(p.preset) as Partial<ResolvedReminderSettings> | null;
   const silent = p.preset === "stock" || p.preset === "off";
   const progressUpdates: ProgressUpdatesMode =
@@ -205,7 +205,7 @@ export const DEFAULT_UI = {
   autoPrune: "native" as AutoPruneMode,
 } as const;
 /** The value a set of saved preferences runs with for one setting, using the session's own resolvers. */
-export function effectiveSettingValue(prefs: NativePreferences, key: NativeSettingKey): NativeSettingValue {
+export function effectiveSettingValue(prefs: PresetPreferences, key: NativeSettingKey): NativeSettingValue {
   if (
     key === "progressUpdates" ||
     key === "progressSilentTurns" ||
@@ -217,7 +217,7 @@ export function effectiveSettingValue(prefs: NativePreferences, key: NativeSetti
   )
     return resolveReminderSettings(prefs)[key];
   const explicit = prefs[key];
-  if (explicit !== undefined && explicit !== "inherit" && !(key === "preset")) return explicit;
+  if (explicit !== undefined && explicit !== "inherit") return explicit;
   const mode = resolvePreferences(prefs);
   const ui = effectiveUi(prefs);
   switch (key) {
@@ -276,7 +276,10 @@ export function presetBaseValue(base: RulePreset, key: NativeSettingKey): Native
 // Settings that are a parameter of another choice: they do something only while that
 // choice is in effect. Every other setting acts on its own in every combination.
 export const SETTING_PARAMETERS: Partial<
-  Record<NativeSettingKey, { owner: NativeSettingKey; when: (prefs: NativePreferences) => boolean; needs: string }>
+  Record<
+    NativeSettingKey,
+    { owner: NativeSettingKey | "preset"; when: (prefs: PresetPreferences) => boolean; needs: string }
+  >
 > = {
   telemetryInterval: {
     owner: "telemetry",
@@ -336,7 +339,7 @@ export const SETTING_PARAMETERS: Partial<
 };
 /** Explicitly saved parameters that do nothing with these preferences, and what would make them apply. */
 export function inactiveSettings(
-  prefs: NativePreferences,
+  prefs: PresetPreferences,
   keys: Iterable<NativeSettingKey> = Object.keys(prefs) as NativeSettingKey[],
 ): { key: NativeSettingKey; needs: string }[] {
   const out: { key: NativeSettingKey; needs: string }[] = [];
@@ -356,7 +359,7 @@ export type UiPreferences = {
   adaptiveTelemetry: boolean;
   pressureThreshold: number;
 } & ResolvedModeSettings;
-export function effectiveUi(p: NativePreferences): UiPreferences {
+export function effectiveUi(p: PresetPreferences): UiPreferences {
   const preset = presetBundle(p.preset) as { telemetry?: string } | null;
   const telemetry = typeof p.telemetry === "string" && p.telemetry !== "inherit" ? p.telemetry : preset?.telemetry;
   return {
@@ -371,7 +374,7 @@ export function effectiveUi(p: NativePreferences): UiPreferences {
   };
 }
 export function loadMode(
-  p: NativePreferences,
+  p: PresetPreferences,
   env = process.env.OMP_FREEHAND_DISCOVERABLE,
 ): "essential" | "discoverable" {
   return env === "1"
@@ -394,7 +397,7 @@ type ResolvedPreferences = ResolvedModeSettings & {
 // values form the base, explicit non-inherit values win, and anything unset
 // keeps the defaults below. Native settings never create an effort grant or
 // a custom tool list; those stay session-only commands.
-export function resolvePreferences(p: NativePreferences): ResolvedPreferences {
+export function resolvePreferences(p: PresetPreferences): ResolvedPreferences {
   const preset = presetBundle(p.preset);
   const out: ResolvedPreferences = {
     profile: "context",

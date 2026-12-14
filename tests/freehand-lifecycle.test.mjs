@@ -11,7 +11,9 @@ import { safeText } from "../src/format.ts";
 import { text, usage, model, sample, z, host, j, transactionRollbacks } from "./helpers/freehand-host.mjs";
 
 test("headless startup: native selection, no dialogs/widgets, no precompact hook", async (t) => {
-  const h = await host(t, { config: { promptMode: "minimal", skillMode: "catalog" } });
+  const h = await host(t, {
+    config: { customPresets: "mini=native+promptMode:minimal+skillMode:catalog+telemetry:manual", agents: "main=mini" },
+  });
   assert(h.selection.includes("freehand_context"));
   assert(h.selection.includes("task"));
   assert.equal(h.events.session_before_compact, undefined);
@@ -19,7 +21,7 @@ test("headless startup: native selection, no dialogs/widgets, no precompact hook
   await h.run("");
   assert.equal(h.dialogs.length, 0);
   assert.equal(h.widgets.length, 0);
-  assert.match(h.notifications.at(-1).x, /^Freehand 1\.0\.0:/);
+  assert.match(h.notifications.at(-1).x, /^Freehand 1\.0\.1:/);
 });
 
 test("subagent cannot initialize or invoke Freehand", async (t) => {
@@ -31,7 +33,10 @@ test("subagent cannot initialize or invoke Freehand", async (t) => {
 });
 
 test("UI status deduplicates, clears on shutdown, no duplicate resource scans", async (t) => {
-  const h = await host(t, { ui: true, config: { promptMode: "minimal", skillMode: "catalog" } });
+  const h = await host(t, {
+    ui: true,
+    config: { customPresets: "mini=native+promptMode:minimal+skillMode:catalog+telemetry:manual", agents: "main=mini" },
+  });
   assert.equal(h.status.length, 1);
   await h.turn();
   await h.turn();
@@ -112,7 +117,7 @@ test("resume reports an unproven transaction for review and never rolls it back 
 });
 
 test("completion check is off by default, confirmed by exact argv, delegated on stop, and cleared", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "balanced" } });
+  const h = await host(t, { ui: true, config: { agents: "main=balanced" } });
   assert.equal(j(await h.run("completion")).enabled, false);
   const calls = [];
   h.pi.exec = async (command, args, options) => {
@@ -146,7 +151,7 @@ test("completion check is off by default, confirmed by exact argv, delegated on 
 });
 
 test("session_stop without a host exec API reports completion check unsupported", async (t) => {
-  const h = await host(t, { ui: true, config: { preset: "balanced" } });
+  const h = await host(t, { ui: true, config: { agents: "main=balanced" } });
   assert.equal(h.pi.exec, undefined, "host stub exposes no exec API");
   h.confirmQueue.push(true);
   assert.match(await h.run('completion set ["node","-v"]'), /enabled for this session only/);

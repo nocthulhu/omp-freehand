@@ -30,7 +30,6 @@ export {
   customPresetNameError,
   customPresetsFromPreferences,
   formatCustomPresets,
-  hasExplicitGlobalSettings,
   parseCustomPresets,
   presetReferences,
   removedCustomPresetNames,
@@ -62,7 +61,6 @@ export {
   settingsConflictKeys,
   sharedRoleWarnings,
   staleLiveRuleReferences,
-  stockFallbackForUnassignedGlobal,
 } from "./settings/routing.ts";
 export {
   nativeOmpCommand,
@@ -76,6 +74,7 @@ export type {
   NativeSettingKey,
   NativeSettingValue,
   NativeSettingWriter,
+  PresetPreferences,
   RulePreset,
   SettingsSnapshot,
 } from "./settings/schema.ts";

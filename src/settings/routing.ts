@@ -1,33 +1,27 @@
 // Choosing the preset a session runs, and warning about routing that cannot take effect.
 import { SETTINGS_SCHEMA, hasOwn } from "./schema.ts";
-import type { NativePreferences, NativeSettingKey, RulePreset, SettingsSnapshot } from "./schema.ts";
+import type { NativePreferences, NativeSettingKey, PresetPreferences, RulePreset, SettingsSnapshot } from "./schema.ts";
 import { isRulePreset, knownPreset, presetBundle } from "./presets.ts";
 import { agentInScope, formatAgentScope, parseAgentScope } from "./agent-scope.ts";
 import type { AgentScope } from "./agent-scope.ts";
 import { matchModelRule, modelPatternMatches, normalizeRole, parseModelRules } from "./model-rules.ts";
 import type { ModelRule } from "./model-rules.ts";
-import {
-  PRESET_OVERRIDE_KEYS,
-  customPresetsFromPreferences,
-  hasExplicitGlobalSettings,
-  parseCustomPresets,
-} from "./custom-presets.ts";
+import { PRESET_OVERRIDE_KEYS, customPresetsFromPreferences, parseCustomPresets } from "./custom-presets.ts";
 import type { CustomPresetDefinition, CustomPresetMap } from "./custom-presets.ts";
 import { configForTarget, configuredTargetIds, validConfigTarget } from "./targets.ts";
 export type PresetTarget = {
   preset: string;
-  source: "session" | "scope" | "model" | "agent" | "global" | "model-config" | "role-config";
+  source: "session" | "scope" | "model" | "agent" | "default" | "model-config" | "role-config";
   rule?: string;
 };
 // The preset a session runs: stock outside the agent scope; otherwise the first
 // matching model rule, then the agent's own preset (a subagent falls back to
-// all=), then the global preset. "inherit" leaves the saved native settings in effect.
+// all=). A target nothing assigns runs stock OMP, whatever feature fields are saved.
 export function sessionPreset(
   scope: AgentScope,
   rules: readonly ModelRule[],
   agent: { kind?: string; name?: string } | null | undefined,
   model: string | null | undefined,
-  global: unknown,
   roles?: readonly string[],
 ): PresetTarget {
   if (!agentInScope(scope, agent)) return { preset: "stock", source: "scope" };
@@ -37,20 +31,11 @@ export function sessionPreset(
   if (hasOwn(scope.presets, name)) return { preset: scope.presets[name], source: "agent", rule: name };
   if (agent?.kind === "sub" && hasOwn(scope.presets, "all"))
     return { preset: scope.presets.all, source: "agent", rule: "all" };
-  return {
-    preset: typeof global === "string" && isRulePreset(global) ? global : "inherit",
-    source: "global",
-  };
+  return { preset: "stock", source: "default" };
 }
 // A session-pinned preset name, when it still names a known preset.
 export function forcedSessionPreset(forced: string | undefined, custom: CustomPresetMap): PresetTarget | undefined {
   return forced && knownPreset(forced, custom) ? { preset: forced, source: "session" } : undefined;
-}
-// An unassigned session with no saved feature settings runs pure stock OMP.
-export function stockFallbackForUnassignedGlobal(target: PresetTarget, prefs: NativePreferences): PresetTarget {
-  if (target.source === "global" && target.preset === "inherit" && !hasExplicitGlobalSettings(prefs))
-    return { preset: "stock", source: "global" };
-  return target;
 }
 // The effective agent scope: a live process override wins, parsed saved
 // settings are the fallback, then the permissive main-only default.
@@ -145,12 +130,11 @@ function presetPreferenceKeys(base: RulePreset, overrides: NativePreferences): S
   for (const key of Object.keys(overrides)) if (hasOwn(SETTINGS_SCHEMA, key)) specified.add(key as NativeSettingKey);
   return specified;
 }
-// Specific routing choices take precedence over global fields they define;
-// global target selection keeps the global-fields-over-preset order.
-// An exact model or role config is a complete definition: it replaces the global
-// feature fields rather than merging with them.
-export function resolvedPresetPreferences(prefs: NativePreferences, target: PresetTarget): NativePreferences {
-  const out: NativePreferences = { ...prefs };
+// Specific routing choices take precedence over saved feature fields they define;
+// saved fields fill the rest. An exact model or role config is a complete
+// definition: it replaces the saved feature fields rather than merging with them.
+export function resolvedPresetPreferences(prefs: NativePreferences, target: PresetTarget): PresetPreferences {
+  const out: PresetPreferences = { ...prefs };
   if (target.source === "model-config" || target.source === "role-config") {
     const scoped = configForTarget(prefs, target);
     if (scoped === "stock") {
@@ -164,10 +148,6 @@ export function resolvedPresetPreferences(prefs: NativePreferences, target: Pres
       if (prefs.toolProfile === "off") out.toolProfile = "off";
       return out;
     }
-  }
-  if (target.source === "global") {
-    if (target.preset !== "inherit" && isRulePreset(target.preset)) out.preset = target.preset;
-    return out;
   }
   const definition = presetDefinition(target.preset, prefs);
   if (!definition) {
@@ -275,7 +255,7 @@ export function routingWarnings(prefs: NativePreferences, inventory?: RoutingInv
 }
 export function guardedSettingKeys(touched: readonly NativeSettingKey[]) {
   const guarded = new Set(touched);
-  const routing: NativeSettingKey[] = ["customPresets", "targetConfigs", "preset", "agents", "models"];
+  const routing: NativeSettingKey[] = ["customPresets", "targetConfigs", "agents", "models"];
   if (routing.some((key) => guarded.has(key))) for (const key of routing) guarded.add(key);
   return guarded;
 }

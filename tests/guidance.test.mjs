@@ -40,28 +40,30 @@ test("stock from a model rule names that rule as the reason", () => {
   assert.doesNotMatch(text, /Why \(scope\)/);
 });
 
-test("stock chosen as the saved global preset is reported as explicit", () => {
+test("stock with nothing assigning it is reported as the default", () => {
   const text = explainConfiguration({
-    target: { preset: "stock", source: "global" },
-    preferences: { preset: "stock" },
+    target: { preset: "stock", source: "default" },
+    preferences: {},
   });
-  assert.match(text, /Why \(explicit\): the saved global preset is stock\./);
+  assert.match(text, /Why \(default\): nothing assigns a preset to this target/);
+  assert.match(text, /Saved feature settings alone never activate Freehand\./);
+  assert.doesNotMatch(text, /Why \(explicit\)|the saved global preset/);
 });
 
 test("a preset target with no active state is reported as inactive, without a stock reason", () => {
   const text = explainConfiguration({
-    target: { preset: "freehand", source: "global" },
-    preferences: { preset: "freehand" },
+    target: { preset: "freehand", source: "session" },
+    preferences: {},
   });
   assert.match(text, /no active Freehand state in this session/);
-  assert.match(text, /Target: Pure Freehand from the saved global preset\./);
+  assert.match(text, /Target: Pure Freehand from this session's \/freehand preset\./);
   assert.doesNotMatch(text, /Why \(/);
 });
 
-test("global saved fields that beat the global preset are named as the cause of each difference", () => {
+test("saved values that match the active ones explain each difference from the preset", () => {
   const text = explainConfiguration({
-    target: { preset: "freehand", source: "global" },
-    preferences: { preset: "freehand", promptMode: "freehand", toolProfile: "hybrid" },
+    target: { preset: "freehand", source: "session" },
+    preferences: { promptMode: "freehand", toolProfile: "hybrid" },
     active: {
       profile: "hybrid",
       promptMode: "freehand",
@@ -73,11 +75,8 @@ test("global saved fields that beat the global preset are named as the cause of 
       promptRouting: "per-turn replacement (promptMode=freehand)",
     },
   });
-  assert.match(text, /^- Tool access: Hybrid instead of Bash\. Saved toolProfile=hybrid is a global setting/m);
-  assert.match(
-    text,
-    /^- Prompt style: Freehand instead of Descriptive\. Saved promptMode=freehand is a global setting/m,
-  );
+  assert.match(text, /^- Tool access: Hybrid instead of Bash\. Matches saved toolProfile=hybrid\.$/m);
+  assert.match(text, /^- Prompt style: Freehand instead of Descriptive\. Matches saved promptMode=freehand\.$/m);
   assert.equal(text.match(/ instead of /g).length, 2);
   assert.doesNotMatch(text, /Not explained by saved settings/);
   assert.match(text, /freehand_context is not offered while Context access is Transcript file/);
@@ -85,8 +84,8 @@ test("global saved fields that beat the global preset are named as the cause of 
 
 test("differences no saved setting explains are not attributed to saved settings", () => {
   const text = explainConfiguration({
-    target: { preset: "freehand", source: "global" },
-    preferences: { preset: "freehand" },
+    target: { preset: "freehand", source: "session" },
+    preferences: {},
     active: {
       profile: "bash",
       promptMode: "normal",
@@ -107,7 +106,7 @@ test("differences no saved setting explains are not attributed to saved settings
 test("mixed global and rule: a rule preset overrides the saved fields it defines and reports them as not in effect", () => {
   const text = explainConfiguration({
     target: { preset: "freehand", source: "model", rule: "*opus*" },
-    preferences: { preset: "freehand", promptMode: "freehand", toolProfile: "hybrid" },
+    preferences: { promptMode: "freehand", toolProfile: "hybrid" },
     active: freehandBash,
   });
   assert.match(text, /^Preset: Pure Freehand, from model rule "\*opus\*=freehand"\.$/m);
@@ -166,10 +165,10 @@ test("a custom preset is compared against its base plus its own overrides", () =
   assert.match(text, /Compared with the lean \(custom\) preset: no differences\./);
 });
 
-test("a saved telemetry value beats a global balanced preset, which runs auto telemetry", () => {
+test("a saved telemetry value explains the manual telemetry difference from a session balanced preset", () => {
   const text = explainConfiguration({
-    target: { preset: "balanced", source: "global" },
-    preferences: { preset: "balanced", telemetry: "manual" },
+    target: { preset: "balanced", source: "session" },
+    preferences: { telemetry: "manual" },
     active: {
       profile: "context",
       promptMode: "minimal",
@@ -181,17 +180,14 @@ test("a saved telemetry value beats a global balanced preset, which runs auto te
       promptRouting: "per-turn replacement (promptMode=minimal)",
     },
   });
-  assert.match(
-    text,
-    /^- Telemetry: Manual instead of Auto\. Saved telemetry=manual is a global setting and beats the Balanced preset\.$/m,
-  );
+  assert.match(text, /^- Telemetry: Manual instead of Auto\. Matches saved telemetry=manual\.$/m);
   assert.equal(text.match(/ instead of /g).length, 1);
 });
 
 test("paused edits are reported, get the pause check, and do not also get the cache-aware check", () => {
   const text = explainConfiguration({
-    target: { preset: "native", source: "global" },
-    preferences: { preset: "native", contextEditing: "paused", contextAccess: "both", editTiming: "cache-aware" },
+    target: { preset: "native", source: "session" },
+    preferences: { contextEditing: "paused", contextAccess: "both", editTiming: "cache-aware" },
     active: {
       profile: "context",
       promptMode: "normal",
@@ -211,8 +207,8 @@ test("paused edits are reported, get the pause check, and do not also get the ca
 
 test("paused in this session while saved contextEditing is not paused says so", () => {
   const text = explainConfiguration({
-    target: { preset: "native", source: "global" },
-    preferences: { preset: "native" },
+    target: { preset: "native", source: "session" },
+    preferences: {},
     active: { ...nativeContext, telemetry: "ui", editsPaused: true },
   });
   assert.match(text, /Paused in this session; saved contextEditing is not paused\./);
@@ -221,8 +217,8 @@ test("paused in this session while saved contextEditing is not paused says so", 
 
 test("bash-only with transcript access and cache-aware timing gets both checks", () => {
   const text = explainConfiguration({
-    target: { preset: "freehand", source: "global" },
-    preferences: { preset: "freehand", editTiming: "cache-aware" },
+    target: { preset: "freehand", source: "session" },
+    preferences: { editTiming: "cache-aware" },
     active: { ...freehandBash, editTiming: "cache-aware" },
   });
   assert.match(
@@ -235,19 +231,8 @@ test("bash-only with transcript access and cache-aware timing gets both checks",
   assert.equal(text.split("\n").filter((line) => line.startsWith("- Check")).length, 2);
 });
 
-test("an inherit preset reports saved settings and makes no preset comparison", () => {
-  const text = explainConfiguration({
-    target: { preset: "inherit", source: "global" },
-    preferences: { promptMode: "minimal" },
-    active: { ...nativeContext, promptMode: "minimal", promptRouting: "per-turn replacement (promptMode=minimal)" },
-  });
-  assert.match(text, /^Preset: none \(preset=inherit\)\. Saved settings and OMP defaults apply\.$/m);
-  assert.doesNotMatch(text, /Compared with/);
-});
-
 test("explaining a configuration does not change the saved preferences it reads", () => {
   const preferences = {
-    preset: "freehand",
     promptMode: "freehand",
     toolProfile: "hybrid",
     customPresets: "lean=freehand+compaction:native",
@@ -261,13 +246,13 @@ test("explaining a configuration does not change the saved preferences it reads"
   assert.deepEqual(preferences, before);
 });
 
-test("Option A inherit leaves an unassigned target to OMP untouched", () => {
+test("an unassigned target with saved settings stays stock and leaves OMP untouched", () => {
   const text = explainConfiguration({
-    target: { preset: "inherit", source: "global" },
-    preferences: { preset: "inherit", promptMode: "minimal" },
+    target: { preset: "stock", source: "default" },
+    preferences: { promptMode: "minimal" },
   });
-  assert.match(text, /no active Freehand state in this session, so Freehand leaves OMP alone here/);
-  assert.match(text, /Target: none \(preset=inherit\)\. An unassigned target inherits OMP's own rules untouched\./);
+  assert.match(text, /this session runs stock OMP/);
+  assert.match(text, /Saved feature settings alone never activate Freehand\./);
   assert.doesNotMatch(text, /Active now:|Compared with/);
 });
 
@@ -298,8 +283,8 @@ test("a role-config target explains its preset source and Full OMP choice", () =
 
 test("explain shows the progress cadence and adaptive context reminders for a freehand preset", () => {
   const text = explainConfiguration({
-    target: { preset: "freehand", source: "global" },
-    preferences: { preset: "freehand" },
+    target: { preset: "freehand", source: "session" },
+    preferences: {},
     active: freehandBash,
   });
   assert.match(
@@ -334,7 +319,7 @@ test("explain shows adaptive context reminders for guided, balanced, freehand, f
             editsPaused: false,
             promptRouting: "per-turn replacement (promptMode=minimal)",
           };
-    const text = explainConfiguration({ target: { preset, source: "global" }, preferences: { preset }, active: base });
+    const text = explainConfiguration({ target: { preset, source: "session" }, preferences: {}, active: base });
     assert.match(
       text,
       preset === "headless"
@@ -348,8 +333,8 @@ test("explain shows adaptive context reminders for guided, balanced, freehand, f
 test("explain shows progress off and adaptive context reminders for native and raw presets", () => {
   for (const preset of ["native", "raw"]) {
     const text = explainConfiguration({
-      target: { preset, source: "global" },
-      preferences: { preset },
+      target: { preset, source: "session" },
+      preferences: {},
       active: nativeContext,
     });
     assert.match(text, /^- Reminders \(progress\): Progress updates Off\b/m);
@@ -357,12 +342,11 @@ test("explain shows progress off and adaptive context reminders for native and r
   }
 });
 
-test("saved global reminder fields beat the global preset in explain, with their cadence", () => {
+test("saved reminder fields fill the preset's unset reminder fields in explain, with their cadence", () => {
   const text = explainConfiguration({
-    target: { preset: "guided", source: "global" },
+    target: { preset: "worker", source: "session" },
     preferences: {
-      preset: "guided",
-      progressUpdates: "off",
+      progressUpdates: "on",
       progressSilentTurns: 7,
       contextReminders: "periodic",
       contextReminderInterval: 9,
@@ -378,15 +362,14 @@ test("saved global reminder fields beat the global preset in explain, with their
       promptRouting: "per-turn replacement (promptMode=normal)",
     },
   });
-  assert.match(text, /^- Reminders \(progress\): Progress updates Off/m);
-  assert.match(text, /^- Reminders \(context\): Context reminders Periodic\b.*\b9 tool rounds\b/m);
+  assert.match(text, /^- Reminders \(progress\): Progress updates On: after 7 silent responses/m);
+  assert.match(text, /^- Reminders \(context\): Context reminders Periodic: every 9 tool rounds\.$/m);
 });
 
 test("explicit cadence shows when saved progress updates are on under an off preset", () => {
   const text = explainConfiguration({
-    target: { preset: "native", source: "global" },
+    target: { preset: "native", source: "session" },
     preferences: {
-      preset: "native",
       progressUpdates: "on",
       progressSilentTurns: 7,
       progressSilentSeconds: 90,
@@ -400,7 +383,7 @@ test("explicit cadence shows when saved progress updates are on under an off pre
 test("a rule preset reminder policy beats saved global fields it defines", () => {
   const text = explainConfiguration({
     target: { preset: "freehand", source: "model", rule: "*opus*" },
-    preferences: { preset: "native", progressUpdates: "off", contextReminders: "periodic", contextReminderInterval: 9 },
+    preferences: { progressUpdates: "off", contextReminders: "periodic", contextReminderInterval: 9 },
     active: freehandBash,
   });
   assert.match(text, /^- Reminders \(progress\): Progress updates On\b.*\b5 silent responses\b/m);
@@ -409,8 +392,8 @@ test("a rule preset reminder policy beats saved global fields it defines", () =>
 
 test("paused edits suppress adaptive context reminders in explain", () => {
   const text = explainConfiguration({
-    target: { preset: "guided", source: "global" },
-    preferences: { preset: "guided" },
+    target: { preset: "guided", source: "session" },
+    preferences: {},
     active: {
       profile: "context",
       promptMode: "normal",
@@ -441,8 +424,8 @@ test("stock explain says Freehand reminders are off there and separate from OMP 
 
 test("an inactive preset target explains its intended reminder policy without an active section", () => {
   const text = explainConfiguration({
-    target: { preset: "balanced", source: "global" },
-    preferences: { preset: "balanced" },
+    target: { preset: "balanced", source: "session" },
+    preferences: {},
   });
   assert.match(text, /^Reminders: Progress updates On\b.*\b5 silent responses\b/m);
   assert.match(text, /Context reminders Adaptive:/);
@@ -450,7 +433,7 @@ test("an inactive preset target explains its intended reminder policy without an
   assert.doesNotMatch(text, /Active now:/);
 });
 
-test("global reminder overrides differ from the preset in the comparison; cadence shows only while its mode is on", () => {
+test("preset reminder fields win over saved ones; a saved cadence fills a field the preset leaves unset", () => {
   const active = {
     profile: "context",
     promptMode: "minimal",
@@ -462,9 +445,8 @@ test("global reminder overrides differ from the preset in the comparison; cadenc
     promptRouting: "per-turn replacement (promptMode=minimal)",
   };
   const overridden = explainConfiguration({
-    target: { preset: "balanced", source: "global" },
+    target: { preset: "balanced", source: "session" },
     preferences: {
-      preset: "balanced",
       progressUpdates: "off",
       progressSilentTurns: 7,
       contextReminders: "periodic",
@@ -473,23 +455,25 @@ test("global reminder overrides differ from the preset in the comparison; cadenc
     active,
   });
   assert.doesNotMatch(overridden, /no differences/);
-  assert.match(overridden, /^- Progress updates: Off instead of On\./m);
-  assert.match(overridden, /^- Context reminders: Periodic instead of Adaptive\./m);
-  assert.match(overridden, /^- Context reminder interval: 4 instead of 16\./m);
-  assert.doesNotMatch(overridden, /^- Silent responses:/m);
+  assert.match(
+    overridden,
+    /^- Silent responses: 7 instead of 5\. Saved progressSilentTurns=7 fills a field the Balanced preset leaves unset\.$/m,
+  );
+  assert.doesNotMatch(overridden, /^- Progress updates:/m);
+  assert.doesNotMatch(overridden, /^- Context reminders:/m);
   const contextOff = explainConfiguration({
-    target: { preset: "balanced", source: "global" },
-    preferences: { preset: "balanced", contextReminders: "off", contextReminderInterval: 4 },
+    target: { preset: "balanced", source: "session" },
+    preferences: { contextReminders: "off", contextReminderInterval: 4 },
     active,
   });
-  assert.match(contextOff, /^- Context reminders: Off instead of Adaptive\./m);
+  assert.match(contextOff, /Compared with the Balanced preset: no differences\./);
   assert.doesNotMatch(contextOff, /^- Context reminder interval:/m);
 });
 
 test("adaptive context reminders show their repeat interval in the policy text", () => {
   const text = explainConfiguration({
-    target: { preset: "freehand", source: "global" },
-    preferences: { preset: "freehand", contextReminderRepeat: 3 },
+    target: { preset: "worker", source: "session" },
+    preferences: { contextReminders: "adaptive", contextReminderRepeat: 3 },
     active: freehandBash,
   });
   assert.match(
@@ -497,8 +481,8 @@ test("adaptive context reminders show their repeat interval in the policy text",
     /^- Reminders \(context\): Context reminders Adaptive:.*\bRepeats every 3 tool rounds while cleanup is still available\./m,
   );
   const off = explainConfiguration({
-    target: { preset: "freehand", source: "global" },
-    preferences: { preset: "freehand", contextReminders: "off", contextReminderRepeat: 3 },
+    target: { preset: "worker", source: "session" },
+    preferences: { contextReminders: "off", contextReminderRepeat: 3 },
     active: freehandBash,
   });
   assert.doesNotMatch(off, /Repeats every/);
@@ -516,19 +500,19 @@ test("a saved adaptive repeat differs from the preset only while adaptive remind
     promptRouting: "per-turn replacement (promptMode=minimal)",
   };
   const adaptive = explainConfiguration({
-    target: { preset: "balanced", source: "global" },
-    preferences: { preset: "balanced", contextReminderRepeat: 4 },
+    target: { preset: "worker", source: "session" },
+    preferences: { contextReminders: "adaptive", contextReminderRepeat: 4 },
     active,
   });
   assert.match(
     adaptive,
-    /^- Adaptive reminder repeat: 4 instead of 16\. Saved contextReminderRepeat=4 is a global setting and beats the Balanced preset\.$/m,
+    /^- Adaptive reminder repeat: 4 instead of 0\. Saved contextReminderRepeat=4 fills a field the Subagent Worker preset leaves unset\.$/m,
   );
   const periodic = explainConfiguration({
-    target: { preset: "balanced", source: "global" },
-    preferences: { preset: "balanced", contextReminders: "periodic", contextReminderRepeat: 4 },
+    target: { preset: "worker", source: "session" },
+    preferences: { contextReminders: "periodic", contextReminderRepeat: 4 },
     active,
   });
-  assert.match(periodic, /^- Context reminders: Periodic instead of Adaptive\./m);
+  assert.match(periodic, /^- Context reminders: Periodic instead of Off\./m);
   assert.doesNotMatch(periodic, /^- Adaptive reminder repeat:/m);
 });

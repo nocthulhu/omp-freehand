@@ -153,7 +153,7 @@ export function createSettingsWorkspaceComponent(
   const mountEditor = (preset: SwPreset | undefined): ConfigEditorComponent => {
     const target = selectedTarget;
     const before = getTargetConfig(prefs, target);
-    const defaults = targetDefaultDraft(prefs) as PresetDraft;
+    const defaults = targetDefaultDraft() as PresetDraft;
     const editorOptions: ConfigEditorOptions = {
       title: `${swKindWords[target.kind]} · ${singleLineText(target.id, 80)}`,
       effectiveSource,

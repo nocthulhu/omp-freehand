@@ -13,6 +13,7 @@ import type {
   CustomPresetDefinition,
   CustomPresetMap,
   NativePreferences,
+  PresetPreferences,
   PresetTarget,
   ResolvedReminderSettings,
   RulePreset,
@@ -97,10 +98,7 @@ export function explainConfiguration(input: GuidanceInput): string {
     ].join("\n");
   }
   if (!active) {
-    const targetLine =
-      target.preset === "inherit"
-        ? "Target: none (preset=inherit). An unassigned target inherits OMP's own rules untouched."
-        : `Target: ${explainPresetLabel(target.preset, explainCustomPresets(preferences))} from ${explainSourceText(target)}.`;
+    const targetLine = `Target: ${explainPresetLabel(target.preset, explainCustomPresets(preferences))} from ${explainSourceText(target)}.`;
     return [
       "Freehand explain: no active Freehand state in this session, so Freehand leaves OMP alone here.",
       targetLine,
@@ -128,8 +126,8 @@ function explainWhyStock(target: PresetTarget, prefs: NativePreferences): string
       return `Why (config): ${explainSourceText(target)} selects Full OMP.`;
     case "session":
       return "Why (explicit): this session was set to stock with /freehand preset.";
-    case "global":
-      return "Why (explicit): the saved global preset is stock.";
+    case "default":
+      return "Why (default): nothing assigns a preset to this target (no session preset, exact model or role config, Models rule or Agents preset), so it runs stock OMP. Saved feature settings alone never activate Freehand.";
   }
 }
 
@@ -171,8 +169,8 @@ function explainSourceText(target: PresetTarget): string {
       return `model config (${target.rule})`;
     case "role-config":
       return `role config (${target.rule})`;
-    case "global":
-      return "the saved global preset";
+    case "default":
+      return "the default (nothing assigns a preset)";
     case "session":
       return "this session's /freehand preset";
     case "scope":
@@ -187,19 +185,11 @@ function explainSourceText(target: PresetTarget): string {
 }
 
 function explainPresetLine(target: PresetTarget, custom: CustomPresetMap): string {
-  if (target.preset === "inherit")
-    return [
-      "Preset: none (preset=inherit). Saved settings and OMP defaults apply.",
-      "Nothing assigns a preset here, so OMP's own rules apply except for the saved settings above.",
-    ].join("\n");
   const label = explainPresetLabel(target.preset, custom);
-  if (target.source === "global")
-    return `Preset: ${label}, the saved global preset. No model rule, agent rule, or session preset applies.`;
   return `Preset: ${label}, from ${explainSourceText(target)}.`;
 }
 
 function explainPresetLabel(name: string, custom: CustomPresetMap): string {
-  if (name === "inherit") return "none (preset=inherit)";
   if (explainIsBuiltIn(name)) return explainName("preset", name);
   const definition = custom.get(name);
   if (!definition) return `${name} (not in the saved custom presets)`;
@@ -310,7 +300,7 @@ function explainComparison(
   prefs: NativePreferences,
   active: ExplainActive,
 ): { lines: string[]; unexplained: boolean } {
-  const settings: NativePreferences = { ...definition.overrides, preset: definition.base };
+  const settings: PresetPreferences = { ...definition.overrides, preset: definition.base };
   const intended = explainIntendedValues(settings);
   const effective: Record<ExplainKey, string> = {
     toolProfile: explainToolValue(active.profile),
@@ -324,7 +314,6 @@ function explainComparison(
     ? explainName("preset", target.preset)
     : `${target.preset} (custom)`;
   const working = target.source === "model-config" || target.source === "role-config";
-  const isGlobal = target.source === "global" && !working;
   const differences: string[] = [];
   const notInEffect: string[] = [];
   let unexplained = false;
@@ -339,9 +328,7 @@ function explainComparison(
       if (saved !== undefined && saved === actual) {
         const cause = !defined
           ? `Saved ${key}=${saved} fills a field the ${presetName} preset leaves unset.`
-          : isGlobal
-            ? `Saved ${key}=${saved} is a global setting and beats the ${presetName} preset.`
-            : `Matches saved ${key}=${saved}.`;
+          : `Matches saved ${key}=${saved}.`;
         differences.push(`- ${head} ${cause}`);
       } else {
         unexplained = true;
@@ -352,7 +339,7 @@ function explainComparison(
       }
     } else if (saved !== undefined && saved !== actual) {
       notInEffect.push(
-        !isGlobal && defined
+        defined
           ? `- Saved ${key}=${saved} is overridden here by the ${presetName} preset, which sets ${SETTING_DOCS[key].label} to ${explainName(key, wanted)}.`
           : `- Saved ${key}=${saved} is not in effect in this session.`,
       );
@@ -400,9 +387,10 @@ function explainReminderDifferences(
     const actual = effective[key];
     if (actual === wanted) continue;
     const saved = prefs[key];
+    const working = target.source === "model-config" || target.source === "role-config";
     const cause =
-      target.source === "global" && saved !== undefined && saved !== "inherit"
-        ? `Saved ${key}=${String(saved)} is a global setting and beats the ${presetName} preset.`
+      !working && saved !== undefined && saved !== "inherit" && saved === actual
+        ? `Saved ${key}=${String(saved)} fills a field the ${presetName} preset leaves unset.`
         : "Not explained by saved settings.";
     out.push(
       `- ${SETTING_DOCS[key].label}: ${explainName(key, String(actual))} instead of ${explainName(key, String(wanted))}. ${cause}`,

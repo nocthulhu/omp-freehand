@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Nothing assigned now means stock OMP. The global `preset` setting is gone; a target gets a preset only from a session preset, an exact model or role config, a Models rule or an Agents rule, and an old saved `preset` value is ignored silently and never blocks saving. A saved feature field fills in what a chosen preset leaves open, but never selects one on its own.
+- Hybrid and Bash tool profiles no longer hide MCP servers' and other plugins' tools; they trim only OMP's built-in tools.
+- Saving settings now reports any value OMP did not keep (read back differently right after writing) instead of claiming it was saved.
+
 ## 1.0.0
 
 - `freehand`, `freehand-core` and `freehand-omp` now explain how to act on context cleanup alerts. Set `cues=off` to opt out. `unchained` still omits this guidance.
@@ -16,7 +22,7 @@
 
 ## Earlier releases
 
-- Exact per-model and per-role configurations with explicit precedence (model beats role, they never merge, exact configs beat routing rules), and a four-tab settings workspace (Targets, Presets, Config, Advanced) with review-before-save, save-as-preset and inherit reset. An unassigned session with no applicable config, rule or global override runs stock OMP untouched.
+- Exact per-model and per-role configurations with explicit precedence (model beats role, they never merge, exact configs beat routing rules), and a four-tab settings workspace (Targets, Presets, Config, Advanced) with review-before-save, save-as-preset and inherit reset. An unassigned session with no applicable config or rule runs stock OMP untouched.
 - Presets selectable by session, agent, model pattern or role assignment, plus named custom presets built from a built-in base and setting overrides. Status and explain views report which preset won and where it came from.
 - A descriptive-prompt mode modelled on microsoft/FreeHand: short runtime prompt, shell-first tool access, an editable transcript file and a neutral context meter. Transcript edits are journaled, reversible overlays; invalid edits are rejected whole, and a provider request-shape rejection reverts the preceding edit.
 - On-demand meter details, transcript range summaries and a durable transcript transaction with review and rollback of same-owner transactions. All are session actions and write nothing to saved settings.

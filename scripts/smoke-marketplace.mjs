@@ -13,8 +13,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const PROFILE = "fhpacked";
-const CONFIG_KEY = "preset";
-const CONFIG_VALUE = "balanced";
+const CONFIG_KEY = "agents";
+const CONFIG_VALUE = "main=balanced";
 const DEFAULT_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
