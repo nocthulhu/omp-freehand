@@ -18,6 +18,7 @@ import type {
   SettingsSnapshot,
 } from "../settings.ts";
 import type { TranscriptBuildCache, TranscriptDoc } from "../transcript.ts";
+import type { UpdateCheckOptions, UpdateCheckResult } from "../update-check.ts";
 import type { createRouting } from "./routing.ts";
 import type { createMode } from "./mode.ts";
 import type { createUsageEdits } from "./edits.ts";
@@ -158,6 +159,7 @@ export type FreehandOptions = {
   writeSetting?: NativeSettingWriter;
   nativeAdapter?: () => NativeAdapter;
   host?: FreehandHost;
+  checkUpdate?: (options?: UpdateCheckOptions) => Promise<UpdateCheckResult>;
 };
 export type IsolatedSession = { snapshot: SettingsSnapshot | undefined; target: PresetTarget; rebuild: boolean };
 // State created up front; each runtime group adds its functions to it and
@@ -179,6 +181,7 @@ export type BaseRuntime = {
   registered: boolean;
   liveAgentScope: string | null;
   liveModelRules: string | null;
+  updateCheckTriggered: boolean;
   get: (ctx: AgentContext) => State | undefined;
   isMainAgent: (ctx: { agent?: { kind?: string } } | undefined | null) => boolean;
   rt: (s: State) => FileRuntime;
@@ -253,6 +256,7 @@ export function createRuntime(pi: ExtensionAPI, options: FreehandOptions): Runti
     registered: false,
     liveAgentScope: null,
     liveModelRules: null,
+    updateCheckTriggered: false,
     native: options.nativeAdapter?.() ?? createNativeAdapter(),
     completionCheck: createCompletionCheck(),
   };

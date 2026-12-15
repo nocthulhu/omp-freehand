@@ -365,6 +365,11 @@
         "default": true,
         "description": "The notice Freehand shows when a session starts. true: No routine notice; warnings still appear. false: Shows Freehand's mode and effort grant at session start."
       },
+      "updateCheck": {
+        "type": "boolean",
+        "default": true,
+        "description": "Checks GitHub Releases at most once every 24 hours when an interactive main session starts and notifies you with the matching OMP upgrade command when a newer Freehand version is published. Runs in the background, stays silent when up to date or offline, and never runs in stock sessions or subagents. true: Checks GitHub Releases in the background (cached for 24 hours) and shows the exact upgrade command when a newer version is available. false: Never contacts GitHub automatically. Manual /freehand update still works on demand."
+      },
       "promptCache": {
         "type": "boolean",
         "default": true,

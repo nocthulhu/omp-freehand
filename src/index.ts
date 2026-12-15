@@ -31,6 +31,7 @@ import { resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls/local-
 import type { ModelRule } from "./settings.ts";
 import freehand, { type FreehandHost } from "./core.ts";
 import { createNativeAdapter, type HostHandles } from "./native.ts";
+import { checkForUpdate } from "./update-check.ts";
 
 // Structural handles matched to the host's handles; the host's generic handle
 // types do not unify with the adapter's minimal structural view.
@@ -294,5 +295,6 @@ export default function plugin(pi: ExtensionAPI) {
   return freehand(pi, {
     host,
     nativeAdapter: () => createNativeAdapter({ loadHost: async () => handles }),
+    checkUpdate: (opts) => checkForUpdate(opts),
   });
 }

@@ -214,6 +214,7 @@ export const SETTINGS_SCHEMA = {
   },
   statusIndicator: { type: "boolean", default: true, description: schemaDescription("statusIndicator") },
   quietStartup: { type: "boolean", default: true, description: schemaDescription("quietStartup") },
+  updateCheck: { type: "boolean", default: true, description: schemaDescription("updateCheck") },
   promptCache: { type: "boolean", default: true, description: schemaDescription("promptCache") },
   pressureThreshold: {
     type: "number",

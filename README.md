@@ -179,6 +179,7 @@ Compaction stays OMP's; Freehand only picks the trigger. `native` leaves OMP's s
 | `/freehand tools custom` | Choose the tools for this session. Toggle rows, then apply or cancel. |
 | `/freehand effort max` | Explicit exact-model effort permission. Presets and routing never grant effort. |
 | `/freehand perf` / `/freehand doctor` / `/freehand status` | Local counters, native-settings diagnostics, applied preset and source. |
+| `/freehand update` | Check GitHub Releases now and print the matching OMP upgrade command if a newer version is available. |
 
 In an active Freehand session, run `/freehand tools custom` for a session-only on/off menu. Select a row to toggle it, then **Apply staged changes** or **Cancel**. The menu lists the tools OMP knows about, including MCP and extension tools. Tools disabled by OMP are visible but cannot be enabled here. OMP's wait/yield tools stay on when available; Freehand context and memory access follow their own settings. Select at least one tool to apply the custom profile. In headless mode use `/freehand tools custom read,bash` with exact names from `/freehand tools`.
 
@@ -221,6 +222,7 @@ Defaults below are the schema defaults; most settings also accept `inherit`, whi
 | `discovery` | `inherit` | `essential` / `discoverable` tool discovery for `freehand_context` (startup). |
 | `statusIndicator` | `true` | `FH:` status-bar entry showing the active preset. |
 | `quietStartup` | `true` | Suppress the routine startup notice. |
+| `updateCheck` | `true` | Check GitHub Releases in the background (cached 24h) on interactive main session start and print the matching OMP upgrade command when a newer release exists. Set `false` (or `OMP_FREEHAND_NO_UPDATE_CHECK=1`) to disable automatic checks; `/freehand update` always works on demand. |
 | `promptCache` | `true` | Cache Freehand's own prompt/skill rewriting within a session. Provider cache is unaffected. |
 
 ## Scripts

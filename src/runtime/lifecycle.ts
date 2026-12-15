@@ -12,7 +12,9 @@ import {
 import type { PresetTarget, SettingsSnapshot } from "../settings.ts";
 import { resetFreehandReminderState } from "../reminders.ts";
 import { reclaimableSummary } from "../resources.ts";
+import { uiAvailable } from "../compat.ts";
 import { clearUI, notifyUI, refreshStatus, resetUI } from "../ui.ts";
+import { formatUpdateNotification } from "../update-check.ts";
 import { TOOL, isRestricted, modelKey } from "../common.ts";
 import type { Profile, State } from "../common.ts";
 import { discardTranscript } from "../context.ts";
@@ -217,6 +219,26 @@ export function createLifecycle(R: LifecycleDeps) {
     refreshStatus(ctx, s, modelKey(ctx), isMainAgent(ctx));
     if (isMainAgent(ctx) && !s.uiPrefs?.quietStartup)
       notifyUI(ctx, `Freehand ${VERSION}: ${s.profile}; effort=${s.effortGrant?.ceiling ?? "off"}. /freehand`, "info");
+    if (
+      isMainAgent(ctx) &&
+      uiAvailable(ctx) &&
+      s.profile !== "off" &&
+      s.uiPrefs?.updateCheck !== false &&
+      options.checkUpdate &&
+      !R.updateCheckTriggered
+    ) {
+      R.updateCheckTriggered = true;
+      void options
+        .checkUpdate({ currentVersion: VERSION })
+        .then((result) => {
+          if (result.status === "update-available" && !result.suppressed) {
+            notifyUI(ctx, formatUpdateNotification(result), "info");
+          }
+        })
+        .catch(() => {
+          /* background update check is strictly best-effort */
+        });
+    }
   }
   pi.on("session_start", async (_event: unknown, ctx) => {
     await initializeSession(ctx);

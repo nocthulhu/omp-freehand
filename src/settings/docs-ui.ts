@@ -29,6 +29,23 @@ export const uiDocs = {
       },
     },
   },
+  updateCheck: {
+    label: "Update check",
+    help: "Checks GitHub Releases at most once every 24 hours when an interactive main session starts and notifies you with the matching OMP upgrade command when a newer Freehand version is published. Runs in the background, stays silent when up to date or offline, and never runs in stock sessions or subagents.",
+    choices: {
+      true: {
+        name: "On",
+        description: "Notify on new releases",
+        detail:
+          "Checks GitHub Releases in the background (cached for 24 hours) and shows the exact upgrade command when a newer version is available.",
+      },
+      false: {
+        name: "Off",
+        description: "No automatic checks",
+        detail: "Never contacts GitHub automatically. Manual /freehand update still works on demand.",
+      },
+    },
+  },
   promptCache: {
     label: "Prompt cache",
     help: "Reuses Freehand's own prompt and skill-list rewriting within a session when the prompt is unchanged. Local CPU work only; it does not affect the provider's prompt cache or what the model sees.",

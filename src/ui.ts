@@ -157,7 +157,15 @@ const SETTING_SECTIONS = [
   {
     name: "Telemetry & display",
     summary: "pulses, meter, status bar and startup notices",
-    keys: ["telemetry", "meterStyle", "telemetryInterval", "pressureThreshold", "statusIndicator", "quietStartup"],
+    keys: [
+      "telemetry",
+      "meterStyle",
+      "telemetryInterval",
+      "pressureThreshold",
+      "statusIndicator",
+      "quietStartup",
+      "updateCheck",
+    ],
   },
   {
     name: "Reminders",

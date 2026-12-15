@@ -124,7 +124,7 @@ export async function host(t, opt = {}) {
   // test files run in parallel processes.
   const sessionId = `root-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
   const ctx = {
-    agent: { kind: "main" },
+    agent: opt.agent ?? { kind: "main" },
     cwd: dir,
     model: { ...model },
     hasUI: !!opt.ui,
@@ -200,6 +200,7 @@ export async function host(t, opt = {}) {
     },
     writeSetting,
     ...(opt.nativeAdapter ? { nativeAdapter: opt.nativeAdapter } : {}),
+    ...(opt.checkUpdate ? { checkUpdate: opt.checkUpdate } : {}),
     host: opt.host,
   });
   if (!opt.defer) await events.session_start({}, ctx);

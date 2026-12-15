@@ -192,6 +192,7 @@ export const DEFAULT_UI = {
   telemetryInterval: 8,
   statusIndicator: true,
   quietStartup: true,
+  updateCheck: true,
   promptCache: true,
   uiTelemetry: false,
   adaptiveTelemetry: false,
@@ -269,6 +270,7 @@ export function effectiveSettingValue(prefs: PresetPreferences, key: NativeSetti
       return mode.meter ? 1 : ui.telemetryInterval;
     case "statusIndicator":
     case "quietStartup":
+    case "updateCheck":
     case "promptCache":
     case "pressureThreshold":
       return ui[key];
@@ -377,6 +379,7 @@ export type UiPreferences = {
   telemetryInterval: number;
   statusIndicator: boolean;
   quietStartup: boolean;
+  updateCheck: boolean;
   promptCache: boolean;
   uiTelemetry: boolean;
   adaptiveTelemetry: boolean;
@@ -389,6 +392,7 @@ export function effectiveUi(p: PresetPreferences): UiPreferences {
     telemetryInterval: typeof p.telemetryInterval === "number" ? p.telemetryInterval : 8,
     statusIndicator: p.statusIndicator !== false,
     quietStartup: p.quietStartup !== false,
+    updateCheck: p.updateCheck !== false,
     promptCache: p.promptCache !== false,
     uiTelemetry: telemetry === "ui",
     adaptiveTelemetry: telemetry === "adaptive",
