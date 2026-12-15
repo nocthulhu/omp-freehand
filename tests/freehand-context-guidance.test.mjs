@@ -64,3 +64,69 @@ test("unchained sends no context hygiene guidance and no tool instructions", asy
   assert.doesNotMatch(text, /stale tool (?:output|results) in one batch/);
   assert.doesNotMatch(text, /freehand_context/);
 });
+
+const commandModeAdapter = (toolsCommands) => () => ({
+  async sync() {
+    return { available: true, applied: [], cleared: [] };
+  },
+  async clear() {
+    return [];
+  },
+  async resolveTranscript() {
+    return { path: "unused", location: "temp", address: "unused", root: null };
+  },
+  async ompSetting(_ctx, key) {
+    return key === "toolsCommands" ? toolsCommands : null;
+  },
+});
+
+test("registered tool description is CLI-friendly and documents JSON inspect results", async (t) => {
+  const h = await host(t);
+  const description = h.tools.freehand_context.description;
+  assert.match(description, /freehand_context inspect --level compact/);
+  assert.match(description, /freehand_context drop --ids/);
+  assert.match(description, /results\[\]/);
+  assert.match(description, /shortId/);
+  assert.match(description, /pageSize/);
+  assert.match(description, /level="compact"/);
+  assert.match(description, /jq/);
+  assert.match(description, /action\b/, "still explains native tool action parameters");
+  assert.doesNotMatch(description, /freehand_context\(action=/, "no tool-call-only wrapper in CLI help text");
+});
+
+test("help documents inspect JSON, shortId prefixes, and jq filtering", async (t) => {
+  const h = await host(t);
+  const overview = JSON.parse(await h.execute({ action: "help" }));
+  assert.match(overview.note, /shortId/);
+  assert.match(overview.note, /pageSize/);
+  assert.match(overview.note, /level="compact"/);
+  assert.match(overview.note, /\.results\[\]/);
+  assert.match(overview.note, /jq/);
+  const inspect = JSON.parse(await h.execute({ action: "help", query: "inspect" }));
+  assert.equal(inspect.topic, "context");
+  assert.equal(inspect.action, "inspect");
+  assert.match(inspect.usage, /shortId/);
+  assert.match(inspect.usage, /pageSize/);
+  assert.match(inspect.usage, /level="compact"/);
+  assert.match(inspect.usage, /\.results\[\]/);
+  assert.match(inspect.usage, /jq/);
+  assert.match(inspect.usage, /freehand_context inspect --level compact/);
+  const drop = JSON.parse(await h.execute({ action: "help", query: "drop" }));
+  assert.equal(drop.action, "drop");
+  assert.match(drop.usage, /shortId/);
+  assert.match(drop.usage, /freehand_context drop --ids/);
+});
+
+test("command-mode guidance uses CLI syntax and mentions shortId and JSON results", async (t) => {
+  const h = await host(t, {
+    config: { discovery: "discoverable", agents: "main=freehand-core" },
+    nativeAdapter: commandModeAdapter(true),
+  });
+  const text = (await h.prep([stockPrompt])).systemPrompt.join("\n");
+  assert.match(text, /freehand_context inspect --level compact/);
+  assert.match(text, /\.results\[\]/);
+  assert.match(text, /shortId/);
+  assert.match(text, /freehand_context drop --ids/);
+  assert.match(text, /jq/);
+  assert.doesNotMatch(text, /freehand_context\(action=/);
+});

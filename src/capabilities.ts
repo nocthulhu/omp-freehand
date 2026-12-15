@@ -3,7 +3,8 @@ import { effortChoices, finite } from "./common.ts";
 // One compact entry point; exact action names and authorization unchanged.
 const HELP_TOPICS: Record<string, Record<string, string>> = {
   context: {
-    inspect: "List active result IDs (offset pages 25).",
+    inspect:
+      'List active result IDs as compact JSON: results[] rows carry id, optional shortId, tool, chars, optional mediaBytes, preview, plus reclaimable. Supports offset and pageSize (1–50; default 25, 15 with level="compact"). stdout is JSON even when display compacts it, so CLI filters use jq on .results[], not awk. Example: freehand_context inspect --level compact.',
     groups:
       "Group active editable results by user turn or tool-call batch; query=turn|batch, optional id selects exact group; offset pages.",
     history:
@@ -11,10 +12,12 @@ const HELP_TOPICS: Record<string, Record<string, string>> = {
     archive: "Find inactive recorded text results (optional literal query, offset).",
     cache: "Inspect cache position of id or ids; historical cache share, not a prediction.",
     output: "Find native spill references for exact result id; use native read for raw data.",
-    recall: "Read recorded original for exact id; query searches literal matching lines, offset pages.",
-    shorten: "Replace exact active text result with shorter summary; id and summary required.",
-    drop: "Hide old exact active text results by single id or batch ids (1–100 exact eligible tool-result IDs). A batch applies every applicable id in one reversible entry and reports skipped ids by reason (already edited, not eligible, too small, would not reduce); it fails only when none apply. Original retained.",
-    restore: "Clear saved overlay for id or 1–100 exact ids.",
+    recall:
+      "Read recorded original for id (full ID or unambiguous shortId prefix >=6 chars); query searches literal matching lines, offset pages. Example: freehand_context recall --id <id|shortId>.",
+    shorten:
+      'Replace active text result with shorter summary; id and summary required; id accepts a full ID or unambiguous shortId prefix (>=6 chars). Example: freehand_context shorten --id <id|shortId> --summary "<faithful summary>".',
+    drop: "Hide old active text results by single id or batch ids (1–100 IDs); accepts full IDs or unambiguous shortId prefixes (>=6 chars). A batch applies every applicable id in one reversible entry and reports skipped ids by reason (already edited, not eligible, too small, would not reduce); it fails only when none apply. Original retained. Example: freehand_context drop --ids <shortId1> <shortId2>.",
+    restore: "Clear saved overlay for id or 1–100 ids; accepts full IDs or unambiguous shortId prefixes (>=6 chars).",
     reset: "Clear all saved overlays on current branch.",
   },
   resources: {
@@ -33,7 +36,7 @@ const HELP_TOPICS: Record<string, Record<string, string>> = {
   },
   batch: {
     transcript_export:
-      "Export 1–25 exact eligible result IDs via id or ids, max 1 MiB; edit only results[].text (null=drop); keep file private.",
+      "Export 1–25 eligible result IDs via id or ids (full IDs or unambiguous shortId prefixes >=6 chars), max 1 MiB; edit only results[].text (null=drop); keep file private.",
     transcript_apply: "Validate and atomically commit prepared transcript edits; originals preserved.",
     transcript_discard: "Discard temporary export without applying.",
   },
@@ -48,7 +51,7 @@ export function operationHelp(queryRaw: unknown) {
   if (!q)
     return {
       topics,
-      note: "Optional operations; query a topic or action for details. Positive triggers: reclaimable hotspots, cold-cache model switch, or recall of recorded originals. Context hygiene is the model's job: clean stale output in one batch when a reminder or alerted pulse appears. Editing may disturb cache. Native history and permissions remain unchanged.",
+      note: 'Optional operations; query a topic or action for details. Positive triggers: reclaimable hotspots, cold-cache model switch, or recall of recorded originals. Context hygiene is the model\'s job: clean stale output in one batch when a reminder or alerted pulse appears. Editing may disturb cache. Native history and permissions remain unchanged. inspect returns compact JSON (results[] with id, optional shortId, tool, chars, optional mediaBytes, preview, plus reclaimable) even when display compacts it; CLI filters use jq on .results[], not awk. inspect supports offset and pageSize (1–50; default 25, 15 with level="compact"). drop/shorten/recall/restore/transcript_export accept full IDs or unambiguous shortId prefixes (>=6 chars). CLI examples: freehand_context inspect --level compact; freehand_context drop --ids <shortId1> <shortId2>.',
     };
   if (Object.prototype.hasOwnProperty.call(HELP_TOPICS, q)) return { topic: q, actions: HELP_TOPICS[q] };
   for (const [topic, actions] of Object.entries(HELP_TOPICS))
