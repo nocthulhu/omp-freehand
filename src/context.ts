@@ -98,6 +98,38 @@ export function previewOf(text: string, maxChars = 64): string {
   if (collapsed.length <= maxChars) return collapsed;
   return `${collapsed.slice(0, Math.max(0, maxChars - 1))}…`;
 }
+// Short unambiguous prefix for display and model actions on long provider IDs.
+// Exact IDs remain valid everywhere; short IDs are only emitted when shorter.
+export function shortIdOf(id: string, allIds: readonly string[], minLen = 12): string {
+  if (id.length <= minLen) return id;
+  for (let len = minLen; len < id.length; len++) {
+    const prefix = id.slice(0, len);
+    let unique = true;
+    for (const other of allIds) {
+      if (other !== id && other.startsWith(prefix)) {
+        unique = false;
+        break;
+      }
+    }
+    if (unique) return prefix;
+  }
+  return id;
+}
+// Exact match wins. Otherwise a prefix of at least minPrefixLen chars resolves
+// only when it identifies exactly one distinct candidate.
+export function resolveToolCallId(
+  input: string,
+  candidates: readonly string[],
+  minPrefixLen = 6,
+): { ok: true; id: string } | { ok: false; reason: "not-found" | "ambiguous"; matches?: string[] } {
+  const trimmed = input.trim();
+  if (candidates.includes(trimmed)) return { ok: true, id: trimmed };
+  if (trimmed.length < minPrefixLen) return { ok: false, reason: "not-found" };
+  const matches = [...new Set(candidates.filter((id) => id.startsWith(trimmed)))];
+  if (matches.length === 1) return { ok: true, id: matches[0]! };
+  if (matches.length > 1) return { ok: false, reason: "ambiguous", matches: matches.slice(0, 5) };
+  return { ok: false, reason: "not-found" };
+}
 function applyRecordedEdit(edits: Map<string, string>, e: any) {
   if (e.type !== "custom") return;
   // A transaction envelope contributes its forward (commit) or inverse (rollback) records.

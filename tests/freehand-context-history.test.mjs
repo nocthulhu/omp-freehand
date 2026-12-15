@@ -3,7 +3,15 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import { ENTRY, BATCH_ENTRY } from "../src/common.ts";
-import { scanContextBranch, readEdits, historySearch, textOf, eligible } from "../src/context.ts";
+import {
+  scanContextBranch,
+  readEdits,
+  historySearch,
+  textOf,
+  eligible,
+  shortIdOf,
+  resolveToolCallId,
+} from "../src/context.ts";
 import { text, result, msg, model, sample, host, j } from "./helpers/freehand-host.mjs";
 
 test("combined branch scan parity including inactive ambiguity and removals", () => {
@@ -289,7 +297,7 @@ test("snapcompact image tool results are inspectable, droppable, restorable, and
   const insp = j(await h.execute({ action: "inspect" }));
   const row = insp.results.find((r) => r.id === "img1");
   assert.ok(row, "inspect lists the image result");
-  assert.equal(row.editable, true);
+  assert.equal(Object.hasOwn(row, "editable"), false, "editable: true is omitted from lean inspect rows");
   assert.equal(row.nonTextBlocks, 1);
   assert.equal(row.mediaBytes, 4000);
   assert.equal(insp.results[0].id, "img1", "image result sorts above smaller text rows");
@@ -331,7 +339,7 @@ test("mediaEdits off keeps visual results inspectable but undroppable until /fre
   assert.equal(readEdits(off.branch).size, 0, "refused media drops append nothing");
   assert.match(await off.run("mediaEdits drop"), /Freehand media edits: drop/);
   const afterDrop = j(await off.execute({ action: "inspect" })).results.find((r) => r.id === "img1");
-  assert.equal(afterDrop.editable, true);
+  assert.equal(Object.hasOwn(afterDrop, "editable"), false, "editable: true is omitted from lean inspect rows");
   assert.equal(afterDrop.nonTextBlocks, 1);
   assert.equal(afterDrop.mediaBytes, 4000);
   assert.match(await off.execute({ action: "drop", id: "img1" }), /Saved for subsequent requests/);
@@ -350,5 +358,238 @@ test("mediaEdits off keeps visual results inspectable but undroppable until /fre
   assert.match(await viaCommand.execute({ action: "drop", id: "img2" }), /Choose an active droppable tool result/);
   assert.equal(readEdits(viaCommand.branch).size, 0);
   assert.match(await viaCommand.run("mediaEdits drop"), /Freehand media edits: drop/);
-  assert.equal(j(await viaCommand.execute({ action: "inspect" })).results.find((r) => r.id === "img2").editable, true);
+  const viaCommandRow = j(await viaCommand.execute({ action: "inspect" })).results.find((r) => r.id === "img2");
+  assert.equal(Object.hasOwn(viaCommandRow, "editable"), false, "editable: true is omitted from lean inspect rows");
+});
+
+const FC_SUFFIX = "0f1ce2184c0adb8c016b21650ec86887d28c25e12274a41472";
+const openaiId = (hex) => `call_${hex}|fc_${FC_SUFFIX}`;
+const pushLongResult = (h, id, body, tool = "read") =>
+  h.branch.push({ id: `long-entry-${h.branch.length}`, type: "message", message: result(id, tool, body) });
+
+test("shortIdOf and resolveToolCallId accept exact/unique prefixes and reject ambiguity or short prefixes", () => {
+  const a = openaiId("eab100c051684c979941c7dc0b90649d");
+  const b = openaiId("fbb100c051684c979941c7dc0b90649d");
+  assert.equal(a.length, 91);
+  assert.equal(shortIdOf("a", ["a", "b"]), "a");
+  assert.equal(shortIdOf("abcdef", ["abcdef", "abcdefg"]), "abcdef");
+  assert.equal(shortIdOf(a, [a, b]), a.slice(0, 12));
+  assert.equal(shortIdOf(a, [a, b]).length, 12);
+  assert.equal(shortIdOf(a, [a]), a.slice(0, 12));
+  assert.equal(shortIdOf(a, [a, b], 20), a.slice(0, 20));
+  const p1 = `call_0123456789aa|fc_${FC_SUFFIX}`;
+  const p2 = `call_0123456789bb|fc_${FC_SUFFIX}`;
+  assert.equal(p1.slice(0, 15), p2.slice(0, 15));
+  assert.equal(shortIdOf(p1, [p1, p2]), p1.slice(0, 16), "shortId extends past minLen until unique");
+  assert.equal(shortIdOf(p1, [p1, p2]).length, 16);
+  assert.equal(shortIdOf(p1, [p1, p1 + "x"]), p1, "id that prefixes another falls back to full id");
+
+  assert.deepEqual(resolveToolCallId(a, [a, b]), { ok: true, id: a });
+  assert.deepEqual(resolveToolCallId(`  ${a.slice(0, 12)}  `, [a, b]), { ok: true, id: a });
+  assert.deepEqual(resolveToolCallId("a", ["a", "abc"]), { ok: true, id: "a" }, "exact match beats prefix");
+  assert.deepEqual(resolveToolCallId(p1.slice(0, 16), [p1, p2]), { ok: true, id: p1 });
+  assert.deepEqual(resolveToolCallId(p1.slice(0, 12), [p1, p2]), {
+    ok: false,
+    reason: "ambiguous",
+    matches: [p1, p2],
+  });
+  const many = Array.from({ length: 7 }, (_, i) => `call_sharedprefix${i}`);
+  const amb = resolveToolCallId("call_shared", many);
+  assert.equal(amb.ok, false);
+  assert.equal(amb.reason, "ambiguous");
+  assert.equal(amb.matches.length, 5);
+  assert.deepEqual(resolveToolCallId("call_", [p1, p2]), { ok: false, reason: "not-found" });
+  assert.deepEqual(resolveToolCallId("abc", [p1, p2]), { ok: false, reason: "not-found" });
+  assert.deepEqual(resolveToolCallId("call_0123456", [p1, p2], 20), { ok: false, reason: "not-found" });
+  assert.deepEqual(resolveToolCallId("call_zzzzzz", [a, b]), { ok: false, reason: "not-found" });
+});
+
+test("long OpenAI-style tool result IDs work with short prefixes for edits, restore, and transcript export", async (t) => {
+  const h = await host(t);
+  const idA = openaiId("eab100c051684c979941c7dc0b90649d");
+  const idB = openaiId("fbb100c051684c979941c7dc0b90649d");
+  pushLongResult(h, idA, "Long result A " + "A".repeat(500));
+  pushLongResult(h, idB, "Long result B " + "B".repeat(500), "bash");
+  h.branch.push(msg("u-long", "user", "follow-up after long results"));
+  h.observe();
+
+  const insp = j(await h.execute({ action: "inspect" }));
+  const rowA = insp.results.find((r) => r.id === idA);
+  const rowB = insp.results.find((r) => r.id === idB);
+  assert.ok(rowA && rowB, "inspect lists long IDs");
+  assert.equal(rowA.shortId, idA.slice(0, 12));
+  assert.equal(rowB.shortId, idB.slice(0, 12));
+  assert.equal(
+    Object.hasOwn(
+      insp.results.find((r) => r.id === "a"),
+      "shortId",
+    ),
+    false,
+  );
+
+  const shortA = rowA.shortId;
+  assert.match(await h.execute({ action: "shorten", id: shortA, summary: "summary A" }), /Saved/);
+  assert.ok(readEdits(h.branch).get(idA).startsWith(`[FH ${idA}; recall]`));
+  const recalled = await h.execute({ action: "recall", id: idA.slice(0, 8) });
+  assert.match(recalled, /Long result A/);
+  assert.match(await h.execute({ action: "drop", id: idA.slice(0, 10) }), /Saved for subsequent requests/);
+  assert.equal(readEdits(h.branch).get(idA), `[FH ${idA}; recall]`);
+  assert.match(await h.execute({ action: "restore", id: idA.slice(0, 9) }), /^Cleared 1 edits on current branch/);
+  assert.equal(readEdits(h.branch).has(idA), false);
+
+  assert.match(await h.execute({ action: "shorten", id: rowB.shortId, summary: "summary B" }), /Saved/);
+  assert.match(await h.execute({ action: "restore", ids: [rowB.shortId] }), /^Cleared 1 edits on current branch/);
+  assert.equal(readEdits(h.branch).has(idB), false);
+
+  const exported = j(await h.execute({ action: "transcript_export", ids: [idB.slice(0, 12)] }));
+  assert.deepEqual(exported.ids, [idB]);
+  assert.equal(j(fs.readFileSync(exported.path)).results[0].id, idB);
+  assert.equal(j(await h.execute({ action: "transcript_discard" })).discarded, true);
+  const exportedSingle = j(await h.execute({ action: "transcript_export", id: idA.slice(0, 12) }));
+  assert.deepEqual(exportedSingle.ids, [idA]);
+  assert.equal(j(await h.execute({ action: "transcript_discard" })).discarded, true);
+});
+
+test("ambiguous prefixes are rejected for single edits and export, and skipped with a reason in batch drop", async (t) => {
+  const h = await host(t);
+  const id1 = openaiId("abc12345678900000000000000000000");
+  const id2 = openaiId("abc12345678911111111111111111111");
+  pushLongResult(h, id1, "Ambiguous result one " + "1".repeat(500));
+  pushLongResult(h, id2, "Ambiguous result two " + "2".repeat(500));
+  h.branch.push(msg("u-amb", "user", "follow-up"));
+  h.observe();
+
+  const ambiguous = "call_abc123456";
+  assert.ok(id1.startsWith(ambiguous) && id2.startsWith(ambiguous));
+  for (const action of ["drop", "shorten", "recall"])
+    assert.equal(
+      await h.execute({ action, id: ambiguous, ...(action === "shorten" ? { summary: "summary" } : {}) }),
+      "Ambiguous ID prefix; supply a longer prefix or full ID from inspect.",
+    );
+  assert.match(await h.execute({ action: "recall", id: "call_" }), /Result not found/);
+
+  assert.match(
+    await h.execute({ action: "drop", ids: [ambiguous] }),
+    /^Nothing dropped; skipped 1: 1 ambiguous prefix\.$/,
+  );
+  assert.equal(readEdits(h.branch).size, 0);
+
+  const mixed = await h.execute({ action: "drop", ids: [id1.slice(0, 18), ambiguous] });
+  assert.match(mixed, /^Dropped 1 result \(≈\d+ tokens\); skipped 1: 1 ambiguous prefix\.$/);
+  assert.deepEqual([...readEdits(h.branch).keys()], [id1]);
+
+  const dedup = await h.execute({ action: "drop", ids: [id2.slice(0, 18), id2.slice(0, 20)] });
+  assert.match(dedup, /^Dropped 1 result \(≈\d+ tokens\); skipped 1: 1 duplicate ID\.$/);
+  assert.equal(readEdits(h.branch).get(id2), `[FH ${id2}; recall]`);
+  const lastBatch = h.branch.filter((e) => e.customType === BATCH_ENTRY).at(-1);
+  assert.equal(lastBatch.data.edits.length, 1);
+  assert.equal(readEdits(h.branch).size, 2);
+
+  assert.equal(
+    await h.execute({ action: "restore", id: ambiguous }),
+    "Ambiguous ID prefix; supply a longer prefix or full ID from inspect.",
+  );
+  assert.match(await h.execute({ action: "restore", id: id1.slice(0, 18) }), /^Cleared 1 edits on current branch/);
+  assert.equal(readEdits(h.branch).has(id1), false);
+
+  const exportOut = await h.execute({ action: "transcript_export", ids: [ambiguous] });
+  assert.match(exportOut, /Transcript operation failed: Error: Ambiguous ID prefix/);
+});
+
+test("inspect emits compact JSON with pageSize/level=compact controls, shortIds, and omitted default fields", async (t) => {
+  const h = await host(t);
+  const idA = openaiId("eab100c051684c979941c7dc0b90649d");
+  const idB = openaiId("fbb100c051684c979941c7dc0b90649d");
+  pushLongResult(h, idA, "Inspect long A " + "A".repeat(500));
+  pushLongResult(h, idB, "Inspect long B " + "B".repeat(500), "bash");
+  h.branch.push(msg("u-inspect", "user", "follow-up"));
+  h.observe();
+
+  const raw = await h.execute({ action: "inspect" });
+  const lean = j(raw);
+  assert.equal(raw, JSON.stringify(lean), "inspect uses compact JSON without pretty indentation");
+  assert.equal(raw.includes("\n"), false);
+  const pretty = JSON.stringify(lean, null, 2);
+  assert.ok(pretty.length > raw.length * 1.1, "compact JSON is significantly smaller than pretty JSON");
+  assert.equal(lean.pageSize, 25);
+  assert.equal(lean.returned, 5);
+  assert.equal(lean.total, 5);
+  assert.equal(lean.nextOffset, null);
+  assert.equal(Object.hasOwn(lean, "assistantEdits"), false, "assistantEdits omitted when off and unsaved");
+  assert.ok(lean.reclaimable.top.length > 0, "inspect keeps reclaimable.top");
+  assert.equal(Object.hasOwn(lean.reclaimable.top[0], "id"), true);
+  assert.ok(lean.reclaimable.economics, "inspect keeps economics telemetry");
+  assert.equal(Object.hasOwn(lean.reclaimable.economics, "scope"), false, "economics prose scope omitted");
+  assert.equal(raw.includes("UTF-8/4 token estimates"), false);
+
+  const rowA = lean.results.find((r) => r.id === "a");
+  assert.equal(Object.hasOwn(rowA, "shortId"), false);
+  assert.equal(Object.hasOwn(rowA, "visibleChars"), false);
+  assert.equal(Object.hasOwn(rowA, "edited"), false);
+  assert.equal(Object.hasOwn(rowA, "savedEdit"), false);
+  assert.equal(Object.hasOwn(rowA, "editable"), false);
+  const longRow = lean.results.find((r) => r.id === idA);
+  assert.equal(longRow.shortId, idA.slice(0, 12));
+  assert.equal(longRow.shortId.length, 12);
+
+  const paged = j(await h.execute({ action: "inspect", pageSize: 2 }));
+  assert.equal(paged.pageSize, 2);
+  assert.equal(paged.returned, 2);
+  assert.equal(paged.results.length, 2);
+  assert.equal(paged.nextOffset, 2);
+  const pagedNext = j(await h.execute({ action: "inspect", pageSize: 2, offset: 2 }));
+  assert.equal(pagedNext.offset, 2);
+  assert.equal(pagedNext.returned, 2);
+  assert.equal(pagedNext.nextOffset, 4);
+  assert.equal(
+    j(await h.execute({ action: "inspect", pageSize: 0 })).pageSize,
+    25,
+    "strict-schema pageSize: 0 uses default page size",
+  );
+  assert.equal(j(await h.execute({ action: "inspect", pageSize: 1 })).returned, 1);
+  const clampedHigh = j(await h.execute({ action: "inspect", pageSize: 999 }));
+  assert.equal(clampedHigh.pageSize, 50);
+  assert.equal(clampedHigh.returned, 5);
+
+  const compact = j(await h.execute({ action: "inspect", level: "compact" }));
+  assert.equal(compact.pageSize, 15);
+  assert.equal(Object.hasOwn(compact.reclaimable, "top"), false);
+  assert.equal(Object.hasOwn(compact.reclaimable, "economics"), false);
+  assert.equal(compact.returned, 5);
+  const compactPaged = j(await h.execute({ action: "inspect", level: "compact", pageSize: 2 }));
+  assert.equal(compactPaged.pageSize, 2);
+  assert.equal(compactPaged.returned, 2);
+
+  await h.run("assistant on");
+  const assistantInspect = j(await h.execute({ action: "inspect" }));
+  assert.deepEqual(assistantInspect.assistantEdits, { enabled: true, saved: 0 });
+
+  assert.match(await h.execute({ action: "shorten", id: "a", summary: "brief" }), /Saved/);
+  const editedInspect = j(await h.execute({ action: "inspect" }));
+  const editedRow = editedInspect.results.find((r) => r.id === "a");
+  assert.equal(editedRow.edited, true);
+  assert.equal(editedRow.savedEdit, true);
+  assert.ok(editedRow.visibleChars < editedRow.chars);
+  assert.equal(Object.hasOwn(editedRow, "editable"), false);
+
+  const media = await host(t, { config: { agents: "main=native", mediaEdits: "off" } });
+  media.branch.push({
+    id: "img-inspect",
+    type: "message",
+    message: {
+      role: "toolResult",
+      toolCallId: "img-inspect",
+      toolName: "read",
+      content: [text("frame"), { type: "image", data: "A".repeat(400), mimeType: "image/png" }],
+    },
+  });
+  media.observe();
+  const mediaInspect = j(await media.execute({ action: "inspect" }));
+  const mediaRow = mediaInspect.results.find((r) => r.id === "img-inspect");
+  assert.equal(mediaRow.editable, false);
+  assert.equal(Object.hasOwn(mediaRow, "visibleChars"), false);
+  assert.equal(Object.hasOwn(mediaRow, "edited"), false);
+  assert.equal(Object.hasOwn(mediaRow, "savedEdit"), false);
+  assert.equal(mediaRow.nonTextBlocks, 1);
+  assert.ok(mediaRow.mediaBytes > 0);
 });

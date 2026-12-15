@@ -35,6 +35,8 @@ import {
   discardTranscript,
   exportTranscript,
   prepareTranscriptEdits,
+  shortIdOf,
+  resolveToolCallId,
 } from "../context.ts";
 import { textTokens } from "../context-economics.ts";
 import { formatTokenCount } from "../format.ts";
@@ -52,11 +54,19 @@ type ToolParams = {
   offset?: number;
   query?: string;
   level?: string;
+  pageSize?: number;
 };
 type ToolDeps = BaseRuntime &
   Pick<ReturnType<typeof createRouting>, "pulseOptions" | "reclaimableReport"> &
   Pick<ReturnType<typeof createUsageEdits>, "reply"> &
   Pick<ReturnType<typeof createGrants>, "nativeContextStatus" | "activateDynamic" | "effortStatus">;
+function withoutEconomicsScope<T extends { economics?: unknown }>(report: T) {
+  const economics = report?.economics;
+  if (!economics || typeof economics !== "object") return report;
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(economics)) if (key !== "scope") rest[key] = value;
+  return { ...report, economics: rest };
+}
 
 export function createContextTool(R: ToolDeps) {
   const pi = R.pi;
@@ -235,8 +245,25 @@ export function createContextTool(R: ToolDeps) {
         try {
           if (params.action === "transcript_export") {
             // query and offset are scoped to other actions. Ignore them here,
-            // even if the provider populates them; exact IDs remain mandatory.
-            return R.reply(JSON.stringify(exportTranscript(s, edits, params.id, params.ids), null, 2));
+            // even if the provider populates them; exact IDs and unique prefixes are accepted.
+            const selector = normalizeIdSelector(params.id, params.ids);
+            const candidates = [
+              ...new Set([...eligible(s).map((m) => m.toolCallId), ...s.active.map((m) => m.toolCallId)]),
+            ];
+            const resolveSelectorId = (raw: string) => {
+              const r = resolveToolCallId(raw, candidates);
+              if (!r.ok && r.reason === "ambiguous")
+                throw new Error("Ambiguous ID prefix; supply a longer prefix or full ID from inspect.");
+              return r.ok ? r.id : raw.trim();
+            };
+            let id = params.id;
+            let ids = params.ids;
+            if (selector.ok && selector.kind === "single") id = resolveSelectorId(selector.id);
+            else if (selector.ok && selector.kind === "many")
+              ids = (selector.ids as string[]).map((v) =>
+                typeof v === "string" && v.trim() ? resolveSelectorId(v) : v,
+              );
+            return R.reply(JSON.stringify(exportTranscript(s, edits, id, ids), null, 2));
           }
           if (params.action === "transcript_discard") return R.reply(JSON.stringify(discardTranscript(s)));
           const changes = prepareTranscriptEdits(s, edits);
@@ -316,31 +343,59 @@ export function createContextTool(R: ToolDeps) {
           })
           .sort((a, b) => b.visibleChars + (b.mediaBytes ?? 0) - (a.visibleChars + (a.mediaBytes ?? 0)));
         const estimatedTextCharsRemoved = rows.reduce((n, r) => n + r.chars - r.visibleChars, 0);
-        if (params.action === "inspect")
-          return R.reply(
-            JSON.stringify(
-              {
-                profile: s.profile,
-                contextEdits: { mode: s.editsPaused ? "paused" : "active", saved: savedEdits.size },
-                context: await ctx.getContextUsage?.(),
-                reclaimable: await R.reclaimableReport(ctx, s, edits),
-                estimatedTextCharsRemoved,
-                assistantEdits: {
-                  enabled: assistantAllowed(s, ctx),
-                  saved: [...savedEdits.keys()].filter((id) => ASSISTANT_ID.test(id)).length,
-                },
-                total: rows.length,
-                offset,
-                pageSize: 25,
-                returned: rows.slice(offset, offset + 25).length,
-                nextOffset: offset + 25 < rows.length ? offset + 25 : null,
-                results: rows.slice(offset, offset + 25),
-                note: "Use action=meter for full prompt, effort, usage, and resource telemetry.",
-              },
-              null,
-              2,
-            ),
-          );
+        if (params.action === "inspect") {
+          const compact = typeof params.level === "string" && params.level.trim().toLowerCase() === "compact";
+          const requestedPageSize =
+            Number.isFinite(params.pageSize) && params.pageSize! > 0 ? Math.floor(params.pageSize!) : null;
+          const pageSize =
+            requestedPageSize === null ? (compact ? 15 : 25) : Math.min(50, Math.max(1, requestedPageSize));
+          const activeIds = s.active.map((m) => m.toolCallId);
+          const inspectRows = rows.map((r) => {
+            const shortId = shortIdOf(r.id, activeIds);
+            return {
+              id: r.id,
+              ...(shortId !== r.id ? { shortId } : {}),
+              tool: r.tool,
+              chars: r.chars,
+              ...(r.visibleChars !== r.chars ? { visibleChars: r.visibleChars } : {}),
+              ...(r.edited ? { edited: true } : {}),
+              ...(r.savedEdit ? { savedEdit: true } : {}),
+              ...(r.editable ? {} : { editable: false }),
+              preview: r.preview,
+              ...(r.nonTextBlocks !== undefined ? { nonTextBlocks: r.nonTextBlocks, mediaBytes: r.mediaBytes } : {}),
+            };
+          });
+          const rawReport = await R.reclaimableReport(ctx, s, edits);
+          const reclaimable = compact
+            ? {
+                eligibleCount: rawReport.eligibleCount,
+                reclaimableChars: rawReport.reclaimableChars,
+                reclaimableTokens: rawReport.reclaimableTokens,
+                tailTokens: rawReport.tailTokens,
+              }
+            : withoutEconomicsScope(rawReport);
+          const savedAssistant = [...savedEdits.keys()].filter((id) => ASSISTANT_ID.test(id)).length;
+          const assistantEnabled = assistantAllowed(s, ctx);
+          const pageRows = inspectRows.slice(offset, offset + pageSize);
+          const payload = {
+            profile: s.profile,
+            contextEdits: { mode: s.editsPaused ? "paused" : "active", saved: savedEdits.size },
+            context: await ctx.getContextUsage?.(),
+            reclaimable,
+            estimatedTextCharsRemoved,
+            ...(assistantEnabled || savedAssistant > 0
+              ? { assistantEdits: { enabled: assistantEnabled, saved: savedAssistant } }
+              : {}),
+            total: rows.length,
+            offset,
+            pageSize,
+            returned: pageRows.length,
+            nextOffset: offset + pageSize < rows.length ? offset + pageSize : null,
+            results: pageRows,
+            note: "Use action=meter for full prompt, effort, usage, and resource telemetry.",
+          };
+          return R.reply(JSON.stringify(payload));
+        }
         return R.reply(
           JSON.stringify(
             {
@@ -378,7 +433,7 @@ export function createContextTool(R: ToolDeps) {
       return UNHANDLED;
     };
     const handleResetRestore = async (ec: FullExecCtx) => {
-      const { s, params, savedEdits } = ec;
+      const { s, params, branch, savedEdits } = ec;
       if (s.transcriptBusy && ["shorten", "drop", "restore", "reset"].includes(params.action))
         return R.reply("A context edit operation is in progress; retry afterward.");
       if (s.editsPaused && ["shorten", "drop"].includes(params.action))
@@ -391,8 +446,22 @@ export function createContextTool(R: ToolDeps) {
         else {
           const sel = normalizeIdSelector(params.id, params.ids);
           if (!sel.ok || sel.kind === "none") return R.reply("Supply id or 1–100 distinct exact IDs, not both.");
-          if (sel.kind === "single") ids = [sel.id];
-          else {
+          const restoreCandidates = [
+            ...new Set([
+              ...savedEdits.keys(),
+              ...s.active.map((m) => m.toolCallId),
+              ...branch.filter(isMessageEntry).map((e) => e.message.toolCallId),
+            ]),
+          ];
+          if (sel.kind === "single") {
+            const resolved = resolveToolCallId(sel.id, restoreCandidates);
+            if (!resolved.ok) {
+              if (resolved.reason === "ambiguous")
+                return R.reply("Ambiguous ID prefix; supply a longer prefix or full ID from inspect.");
+              return R.reply("No edit for one or more selected IDs; nothing restored.");
+            }
+            ids = [resolved.id];
+          } else {
             const many = sel.ids;
             if (
               many.length > 100 ||
@@ -400,7 +469,17 @@ export function createContextTool(R: ToolDeps) {
               new Set(many).size !== many.length
             )
               return R.reply("Supply id or 1–100 distinct exact IDs, not both.");
-            ids = many as string[];
+            const resolvedIds: string[] = [];
+            for (const raw of many as string[]) {
+              const resolved = resolveToolCallId(raw, restoreCandidates);
+              if (!resolved.ok) {
+                if (resolved.reason === "ambiguous")
+                  return R.reply("Ambiguous ID prefix; supply a longer prefix or full ID from inspect.");
+                return R.reply("No edit for one or more selected IDs; nothing restored.");
+              }
+              if (!resolvedIds.includes(resolved.id)) resolvedIds.push(resolved.id);
+            }
+            ids = resolvedIds;
           }
           if (ids.some((id) => !savedEdits.has(id)))
             return R.reply("No edit for one or more selected IDs; nothing restored.");
@@ -430,25 +509,37 @@ export function createContextTool(R: ToolDeps) {
           return R.reply("Supply 1–100 distinct exact IDs.");
         // Apply every applicable ID in one journal entry; report the rest by reason.
         const active = new Map(s.active.map((m) => [m.toolCallId, m]));
+        const activeIds = [...active.keys()];
         const droppableNow = new Set(droppableEligible(s));
         const resultCounts = new Map<string, number>();
         for (const e of branch.filter(isMessageEntry))
           resultCounts.set(e.message.toolCallId, (resultCounts.get(e.message.toolCallId) ?? 0) + 1);
         const applicable: string[] = [];
         const skipped: Record<string, number> = {};
+        const resolvedSeen = new Set<string>();
         let droppedTokens = 0;
-        for (const id of ids) {
+        for (const raw of ids) {
+          const rawId = raw.trim();
+          const resolved = resolveToolCallId(rawId, activeIds);
+          let id = rawId;
+          let skip: string | null = null;
+          if (resolved.ok) {
+            id = resolved.id;
+            if (resolvedSeen.has(id)) skip = "duplicate";
+            else resolvedSeen.add(id);
+          } else if (resolved.reason === "ambiguous") skip = "ambiguous";
           const current = active.get(id);
           const isMedia = current ? !textOnly(current) && hasImageBlock(current) : false;
           const currentVisible = edits.get(id) ?? (current ? textOf(current) : "");
           const marker = markerFor(id);
-          let skip: string | null = null;
-          if (ASSISTANT_ID.test(id)) skip = "assistant";
-          else if (!current || !droppableNow.has(current) || (resultCounts.get(id) ?? 0) > 1) skip = "not-eligible";
-          else if (savedEdits.has(id) && currentVisible === marker) skip = "already-edited";
-          else if (!isMedia && !savedEdits.has(id) && currentVisible.length <= 120) skip = "too-small";
-          else if (!isMedia && marker.length >= currentVisible.length) skip = "would-not-reduce";
-          else if (isMedia && savedEdits.has(id) && marker.length >= currentVisible.length) skip = "would-not-reduce";
+          if (!skip) {
+            if (ASSISTANT_ID.test(id)) skip = "assistant";
+            else if (!current || !droppableNow.has(current) || (resultCounts.get(id) ?? 0) > 1) skip = "not-eligible";
+            else if (savedEdits.has(id) && currentVisible === marker) skip = "already-edited";
+            else if (!isMedia && !savedEdits.has(id) && currentVisible.length <= 120) skip = "too-small";
+            else if (!isMedia && marker.length >= currentVisible.length) skip = "would-not-reduce";
+            else if (isMedia && savedEdits.has(id) && marker.length >= currentVisible.length) skip = "would-not-reduce";
+          }
           if (skip) {
             skipped[skip] = (skipped[skip] ?? 0) + 1;
             continue;
@@ -463,6 +554,8 @@ export function createContextTool(R: ToolDeps) {
           "already-edited": "already edited",
           "too-small": "too small",
           "would-not-reduce": "would not reduce",
+          ambiguous: "ambiguous prefix",
+          duplicate: "duplicate ID",
         };
         const skippedCount = ids.length - applicable.length;
         const skippedText = Object.entries(skipped)
@@ -497,7 +590,7 @@ export function createContextTool(R: ToolDeps) {
     };
     const handleSingleEdit = async (ec: FullExecCtx) => {
       const { s, ctx, params, offset, branch, savedEdits, edits } = ec;
-      const id = typeof params.id === "string" ? params.id.trim() : "";
+      let id = typeof params.id === "string" ? params.id.trim() : "";
       if (!id) return R.reply("Provide a tool result ID from inspect.");
       if (ASSISTANT_ID.test(id)) {
         const originals = recordedAssistants(branch);
@@ -548,6 +641,16 @@ export function createContextTool(R: ToolDeps) {
           s.transcriptBusy = false;
         }
       }
+      const resultIds = [
+        ...new Set([
+          ...s.active.map((m) => m.toolCallId),
+          ...branch.filter(isMessageEntry).map((e) => e.message.toolCallId),
+        ]),
+      ];
+      const resolved = resolveToolCallId(id, resultIds);
+      if (!resolved.ok && resolved.reason === "ambiguous")
+        return R.reply("Ambiguous ID prefix; supply a longer prefix or full ID from inspect.");
+      if (resolved.ok) id = resolved.id;
       const current = s.active.find((m) => m.toolCallId === id);
       const originals = branch.filter(isMessageEntry).flatMap((e) => (e.message.toolCallId === id ? [e.message] : []));
       const original = originals[0];
@@ -639,6 +742,7 @@ export function createContextTool(R: ToolDeps) {
         offset: z.number().optional(),
         query: z.string().optional(),
         level: z.string().optional(),
+        pageSize: z.number().optional(),
       }),
       async execute(_id: string, params: ToolParams, signal: AbortSignal | undefined, _update: unknown, ctx: HookCtx) {
         const s = get(ctx);
