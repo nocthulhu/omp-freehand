@@ -49,7 +49,7 @@
           "raw"
         ],
         "default": "inherit",
-        "description": "How Freehand changes OMP's system prompt. Every style except Descriptive edits only exactly recognized stock text and leaves the prompt unchanged if OMP's wording differs. An explicit --system-prompt-template always wins. inherit: Use the value from the active preset; if the preset sets none, Normal. normal: OMP's system prompt, unchanged. minimal: Replaces OMP's General tactics paragraph (batching, direct entry, single-pass edits) with one neutral sentence; everything else stays stock. freehand: Minimal, plus recognized stock workflow rules (exploration, delegation, verification, delivery) replaced with short neutral versions. Unknown lines, tool docs and project rules are kept. raw: Freehand, plus more stock policy lines shortened. Experimental. descriptive: Replaces OMP's whole harness prompt with a ~200-word description of the runtime (tools, transcript file, meter), with no workflow rules or reminders. Project context and skills follow unless switched off. Applied as a session-only prompt template for the current model."
+        "description": "How Freehand changes OMP's system prompt. Every style except Descriptive edits only exactly recognized stock text and leaves the prompt unchanged if OMP's wording differs. An explicit --system-prompt-template always wins. inherit: Use the value from the active preset; if the preset sets none, Normal. normal: OMP's system prompt, unchanged. minimal: Replaces OMP's General tactics paragraph (batching, direct entry, single-pass edits) with one neutral sentence; everything else stays stock. freehand: Minimal, plus recognized stock workflow rules (exploration, delegation, verification, delivery) replaced with short neutral versions. Unknown lines, tool docs and project rules are kept. raw: Freehand, plus more stock policy lines shortened. Experimental. descriptive: Replaces OMP's whole harness prompt with a ~200-word description of the runtime (tools, transcript file, meter), with no workflow rules or reminders. Project context and OMP's skill list follow their own settings. Applied as a session-only prompt template for the current model."
       },
       "promptProjectContext": {
         "type": "boolean",
@@ -88,19 +88,6 @@
         "default": "",
         "description": "Presets by model, comma-separated pattern=preset, e.g. @default=balanced,@task=freehand-core,*opus-5.5*=freehand. A pattern matches the whole provider/model or model id alone, case-insensitive; * matches anything. Or use native OMP role selectors, including @default, @task, @smol, @slow and @plan (and any other valid @role name), to match the model assigned to that role, not how the session was selected. The first matching rule wins over the agent preset and may use a customPresets name, but never brings in an agent that Agents leaves out. Switching models re-applies rules at the next prompt. Type none in the settings form to remove all model rules."
       },
-      "skillMode": {
-        "type": "enum",
-        "values": [
-          "inherit",
-          "native",
-          "compact",
-          "catalog",
-          "full",
-          "off"
-        ],
-        "default": "inherit",
-        "description": "How skills appear in the system prompt. Skills stay loadable through skill:// in every mode. inherit: Use the value from the active preset; if the preset sets none, Native. native: Leaves OMP's own skillful setting untouched. Whatever OMP puts in the prompt stays as-is. compact: Overrides OMP's skillful=false when needed, lists project-relevant and ungrouped skills by bare name, folds foreign-project managed skills and large prefix families into one searchable summary line, and searches all verified skills through freehand_context action=skills. Falls back to the full list when freehand_context is unavailable. catalog: Overrides OMP's skillful=false when needed, replaces the prompt's skill descriptions with bare names verified against OMP's skill registry, and searches descriptions through freehand_context action=skills. Falls back to the full list when freehand_context is unavailable. full: Overrides OMP's skillful=false so skills never disappear. When freehand_context action=skills is unavailable (file-only access), keeps OMP's full skill list in the prompt; when search is active, compacts the prompt list so full descriptions are not duplicated alongside search. off: Sets OMP's skillful=false for the session so no skill list is placed in the prompt. When freehand_context is visible, action=skills still searches OMP's enabled skills."
-      },
       "memoryMode": {
         "type": "enum",
         "values": [
@@ -110,17 +97,6 @@
         ],
         "default": "inherit",
         "description": "Whether OMP's memory tools (recall, retain, reflect, memory_edit, learn, manage_skill) stay, in every Tool access setting. Stored memories and OMP's memory settings are unchanged. inherit: Use the value from the active preset; if the preset sets none, Native. native: Built-in tool profiles keep the memory tools OMP enabled. lean: Removes the memory tools from the model's tool list, whatever Tool access is."
-      },
-      "mcpMode": {
-        "type": "enum",
-        "values": [
-          "inherit",
-          "native",
-          "lazy",
-          "strict"
-        ],
-        "default": "inherit",
-        "description": "Whether top-level MCP server tools load upfront or stay deferred behind a compact server index until enabled via freehand_context action=mcp. Lazy yields to OMP's own MCP deferral when eval is active; Strict always defers. When Context access hides freehand_context, MCP tools stay native so none are stranded. inherit: Use the value from the active preset; if the preset sets none, Native. native: Keeps every MCP server tool OMP selected active from the start of the session. lazy: Defers top-level MCP tool schemas until enabled via freehand_context action=mcp, advertising deferred servers in one line. Yields to OMP mcp.evalNamespaces when eval is active, since OMP already keeps MCP tools off the top-level schema. strict: Withholds MCP server tools from the active tool list until enabled via freehand_context action=mcp, even when OMP mcp.evalNamespaces is active."
       },
       "cues": {
         "type": "enum",
@@ -373,7 +349,7 @@
       "promptCache": {
         "type": "boolean",
         "default": true,
-        "description": "Reuses Freehand's own prompt and skill-list rewriting within a session when the prompt is unchanged. Local CPU work only; it does not affect the provider's prompt cache or what the model sees. true: Reuses the last rewrite when the prompt and skill registry are identical. false: Recomputes the rewrite every request."
+        "description": "Reuses Freehand's own prompt rewriting within a session when the prompt is unchanged. Local CPU work only; it does not affect the provider's prompt cache or what the model sees. true: Reuses the last rewrite when the prompt is identical. false: Recomputes the rewrite every request."
       },
       "pressureThreshold": {
         "type": "number",

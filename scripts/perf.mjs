@@ -1,27 +1,16 @@
 // No provider calls. Synthetic local CPU microbench; medians of alternating rounds.
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { prepareCatalog, prepareSelectedTactics } from "../src/prompt.ts";
-import { prepareCached } from "../src/perf.ts";
+import { prepareSelectedTactics } from "../src/prompt.ts";
+import { cachedPrompt } from "../src/perf.ts";
 import { scanContextBranch, readEdits, isResult } from "../src/context.ts";
-const skills = Array.from({ length: 120 }, (_, i) => ({
-  name: `skill-${i}`,
-  description:
-    `Native skill ${i}: use this documented workflow when applicable. ` +
-    "Detailed verified guidance and constraints. ".repeat(7),
-}));
-const base = [
-  "Ordinary native system prompt.\n<skills>\n" +
-    skills.map((s) => `${s.name}: ${s.description}`).join("\n") +
-    "\n</skills>\n<repo-rules>\nPreserve project rules.\n</repo-rules>",
-];
+const base = ["Ordinary native system prompt.\n<repo-rules>\nPreserve project rules.\n</repo-rules>"];
 const project = () => {
-  const prepared = prepareCatalog(base, skills);
-  const tactics = prepareSelectedTactics(prepared.blocks, "minimal");
-  return { prepared, tactics, report: { chars: tactics.blocks.join("\n").length } };
+  const tactics = prepareSelectedTactics(base, "minimal");
+  return { prepared: { blocks: base }, tactics, report: { chars: tactics.blocks.join("\n").length } };
 };
-const state = { promptMode: "minimal", skillMode: "catalog" };
-const cached = () => prepareCached(state, base, skills, project);
+const state = { promptMode: "minimal" };
+const cached = () => cachedPrompt(state, base, project);
 assert.deepEqual(project(), cached());
 const branch = Array.from({ length: 24000 }, (_, i) =>
   i % 8 === 0
@@ -91,17 +80,16 @@ const report = {
   scope:
     "Local synthetic CPU only; no inference, provider cache, actual OMP event runtime or billing. Cache-hit workload is deliberately favorable. Cold/miss includes key construction. Timing varies by machine.",
   cases: [
-    compare("exact repeated prompt/skill projection (warm cache)", project, cached, 150),
+    compare("exact repeated prompt/tactics projection (warm cache)", project, cached, 150),
     compare(
       "forced cache miss with equal source contents",
       project,
-      () => prepareCached({ promptMode: "minimal", skillMode: "catalog" }, base, skills, project),
+      () => cachedPrompt({ promptMode: "minimal" }, base, project),
       100,
     ),
     compare("24,000-entry branch scan with edits and duplicates", separateScans, combinedScan, 100),
   ],
   fixture: {
-    skills: skills.length,
     promptChars: base[0].length,
     branchEntries: branch.length,
     activePositions: positions.size,

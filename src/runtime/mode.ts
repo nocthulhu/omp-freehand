@@ -58,7 +58,6 @@ export function createMode(R: BaseRuntime) {
         contextAccess: s.contextAccess ?? "tool",
         meter: !!s.meter,
         projectContext: s.promptProjectContext !== false,
-        skills: s.skillMode,
         transcriptScope: s.transcriptScope,
       });
     } catch (e) {
@@ -79,7 +78,6 @@ export function createMode(R: BaseRuntime) {
         profile,
         compactionMode: s.compactionMode ?? "native",
         compactionReserve: s.compactionReserve ?? 95,
-        skillMode: s.skillMode,
         reminders: s.reminders ?? "native",
         ttsr: s.ttsr ?? "native",
         intentTracing: s.intentTracing ?? "native",

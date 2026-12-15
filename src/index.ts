@@ -14,11 +14,7 @@ import {
   cfgCompactionThresholdPercent,
   cfgCompactionThresholdTokens,
 } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import {
-  cfgProvidersCacheWarmingStrategy,
-  cfgSkillful,
-  cfgSystemPromptTemplates,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
+import { cfgProvidersCacheWarmingStrategy, cfgSystemPromptTemplates } from "@oh-my-pi/pi-coding-agent/session/settings";
 import {
   cfgTodoMidRunNudges,
   cfgTodoReminders,
@@ -50,14 +46,10 @@ const handles = {
   shellMinimizerEnabled: cfgShellMinimizerEnabled,
   todoMidRunNudges: cfgTodoMidRunNudges,
   cacheWarmingStrategy: cfgProvidersCacheWarmingStrategy,
-  skillful: cfgSkillful,
   todoReminders: cfgTodoReminders,
   systemPromptTemplates: cfgSystemPromptTemplates,
   get compactionExperimentalContextManagement() {
     return typeof lookup === "function" ? lookup("compaction.experimentalContextManagement") : undefined;
-  },
-  get mcpEvalNamespaces() {
-    return typeof lookup === "function" ? lookup("mcp.evalNamespaces") : undefined;
   },
   get providersAnthropicCacheKeepalive() {
     return typeof lookup === "function" ? lookup("providers.anthropic.cacheKeepalive") : undefined;

@@ -43,12 +43,11 @@ test("history bounds and cancellation", () => {
   assert.equal(historySearch(sample(), "abc", 0, AbortSignal.abort()).status, "cancelled");
 });
 
-test("no branch reads for help, prompt, skills, breakdown", async (t) => {
+test("no branch reads for help, prompt, breakdown", async (t) => {
   const h = await host(t);
   await h.prep();
   const before = h.branchReads;
-  for (const action of ["help", "prompt", "skills", "breakdown", "pulse", "models", "effort"])
-    await h.execute({ action });
+  for (const action of ["help", "prompt", "breakdown", "pulse", "models", "effort"]) await h.execute({ action });
   assert.equal(h.branchReads, before);
 });
 

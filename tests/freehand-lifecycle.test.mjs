@@ -23,7 +23,7 @@ import {
 
 test("headless startup: native selection, no dialogs/widgets, no precompact hook", async (t) => {
   const h = await host(t, {
-    config: { customPresets: "mini=native+promptMode:minimal+skillMode:catalog+telemetry:manual", agents: "main=mini" },
+    config: { customPresets: "mini=native+promptMode:minimal+telemetry:manual", agents: "main=mini" },
   });
   assert(h.selection.includes("freehand_context"));
   assert(h.selection.includes("task"));
@@ -46,7 +46,7 @@ test("subagent cannot initialize or invoke Freehand", async (t) => {
 test("UI status deduplicates, clears on shutdown, no duplicate resource scans", async (t) => {
   const h = await host(t, {
     ui: true,
-    config: { customPresets: "mini=native+promptMode:minimal+skillMode:catalog+telemetry:manual", agents: "main=mini" },
+    config: { customPresets: "mini=native+promptMode:minimal+telemetry:manual", agents: "main=mini" },
   });
   assert.equal(h.status.length, 1);
   await h.turn();

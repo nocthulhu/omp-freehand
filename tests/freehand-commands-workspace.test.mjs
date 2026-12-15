@@ -61,7 +61,6 @@ test("session commands change every mode field in the live session", async (t) =
   for (const c of [
     "prompt descriptive",
     "prompt context off",
-    "skills off",
     "cues off",
     "reminders off",
     "ttsr off",
@@ -79,7 +78,6 @@ test("session commands change every mode field in the live session", async (t) =
     await h.run(c);
   const status = await h.run("status");
   assert.match(status, /prompt=descriptive/);
-  assert.match(status, /skills=off/);
   assert.match(status, /reminders=off/);
   assert.match(status, /telemetry=meter/);
   assert.match(

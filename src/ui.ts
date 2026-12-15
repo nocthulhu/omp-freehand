@@ -141,8 +141,8 @@ const SETTING_SECTIONS = [
   },
   {
     name: "Tools & prompt",
-    summary: "tool access, prompt, project context, skills, memory tools, MCP loading and shell output",
-    keys: ["toolProfile", "promptMode", "promptProjectContext", "skillMode", "memoryMode", "mcpMode", "bashOutput"],
+    summary: "tool access, prompt, project context, memory tools and shell output",
+    keys: ["toolProfile", "promptMode", "promptProjectContext", "memoryMode", "bashOutput"],
   },
   {
     name: "Context editing",

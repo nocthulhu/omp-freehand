@@ -130,7 +130,6 @@ const state = (patch = {}) => ({
   profile: "context",
   compactionMode: "native",
   compactionReserve: 95,
-  skillMode: "native",
   reminders: "native",
   ...patch,
 });
@@ -143,16 +142,12 @@ test("last-resort maps to thresholdPercent, idle off, cache keepalive, and neutr
   });
   host.handles.compactionModelThresholdsEnabled.get = () => true;
   const adapter = createNativeAdapter({ loadHost: async () => host.handles });
-  const report = await adapter.sync(
-    ctx,
-    freehand({ compactionMode: "last-resort", compactionReserve: 90, skillMode: "off" }),
-  );
+  const report = await adapter.sync(ctx, freehand({ compactionMode: "last-resort", compactionReserve: 90 }));
   assert.equal(report.available, true);
   assert.equal(host.get("compaction.thresholdPercent"), 90);
   assert.equal(host.get("compaction.idleEnabled"), false);
   assert.equal(host.get("compaction.thresholdTokens"), -1);
   assert.equal(host.get("compaction.modelThresholdsEnabled"), false);
-  assert.equal(host.get("skillful"), false);
   assert.equal(host.get("todo.reminders"), false);
   assert.equal(host.get("todo.midRunNudges"), "off");
   assert.equal(host.get("ttsr.enabled"), false);
@@ -180,7 +175,7 @@ test("repeated last-resort syncs keep neutralized outranking limits until exit",
   });
   const adapter = createNativeAdapter({ loadHost: async () => host.handles });
   for (let i = 0; i < 3; i++) {
-    await adapter.sync(ctx, freehand({ compactionMode: "last-resort", compactionReserve: 90, skillMode: "off" }));
+    await adapter.sync(ctx, freehand({ compactionMode: "last-resort", compactionReserve: 90 }));
     assert.equal(host.get("compaction.thresholdPercent"), 90, `sync ${i + 1} reserve`);
     assert.equal(host.get("compaction.thresholdTokens"), -1, `sync ${i + 1} fixed tokens stay neutralized`);
     assert.equal(
@@ -257,7 +252,7 @@ test("last-resort sync does not claim unowned neutralized host values", async ()
 test("native mode applies no overrides and clears ones already set", async () => {
   const host = fakeHost();
   const adapter = createNativeAdapter({ loadHost: async () => host.handles });
-  await adapter.sync(ctx, freehand({ compactionMode: "last-resort", skillMode: "off" }));
+  await adapter.sync(ctx, freehand({ compactionMode: "last-resort" }));
   assert.equal(host.get("compaction.idleEnabled"), false);
   assert.equal(host.get("providers.cacheWarmingStrategy"), "keepalive");
   const report = await adapter.sync(ctx, state());
@@ -270,7 +265,6 @@ test("native mode applies no overrides and clears ones already set", async () =>
       "compaction.thresholdPercent",
       "providers.cacheWarmingStrategy",
       "shellMinimizer.enabled",
-      "skillful",
       "todo.midRunNudges",
       "todo.reminders",
       "tools.intentTracing",
@@ -280,26 +274,17 @@ test("native mode applies no overrides and clears ones already set", async () =>
   );
   assert.equal(host.get("compaction.idleEnabled"), undefined);
   assert.equal(host.get("providers.cacheWarmingStrategy"), undefined);
-  assert.equal(host.get("skillful"), undefined);
 });
 
-test("skillMode native leaves skillful untouched; compact/catalog/full set true; off sets false", async () => {
+test("Freehand never overrides the host skillful setting", async () => {
   const host = fakeHost({ values: { skillful: false } });
   const adapter = createNativeAdapter({ loadHost: async () => host.handles });
-  await adapter.sync(ctx, state({ skillMode: "native" }));
-  assert.equal(host.get("skillful"), false, "native leaves OMP skillful=false untouched");
-
-  for (const mode of ["compact", "catalog", "full"]) {
-    await adapter.sync(ctx, state({ skillMode: mode }));
-    assert.equal(host.get("skillful"), true, `${mode} overrides OMP skillful=false`);
-  }
-
-  await adapter.sync(ctx, state({ skillMode: "off" }));
-  assert.equal(host.get("skillful"), false, "off sets skillful=false");
-
-  const restored = await adapter.sync(ctx, state({ skillMode: "native" }));
-  assert(restored.cleared.includes("skillful"), "returning to native clears the skillful override");
-  assert.equal(host.get("skillful"), false, "prior OMP skillful=false value is restored");
+  const report = await adapter.sync(ctx, freehand({ compactionMode: "last-resort", compactionReserve: 90 }));
+  assert.equal(host.get("skillful"), false, "OMP's skillful setting stays untouched");
+  assert(!report.applied.includes("skillful"), "sync does not claim skillful");
+  const cleared = await adapter.clear(ctx);
+  assert(!cleared.includes("skillful"), "clear does not touch skillful");
+  assert.equal(host.get("skillful"), false);
 });
 
 test("a prior runtime override is restored on clear; a lower layer is revealed", async () => {

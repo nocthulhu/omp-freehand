@@ -17,8 +17,6 @@ import type {
   MediaEditsMode,
 } from "./settings.ts";
 import type { PromptCache } from "./perf.ts";
-import type { SkillScope } from "./skills.ts";
-import type { McpMode } from "./mcp-lazy.ts";
 
 // The plugin layers over OMP; OMP retains native authority.
 // No global settings, provider permissions, or compaction policy are changed.
@@ -101,7 +99,6 @@ export type Sample = {
     reportedCostUSD: number | null;
   } | null;
 };
-export type SkillRow = { name: string; description: string; scope?: SkillScope; family?: string };
 export type PromptMode = "normal" | "minimal" | "freehand" | "descriptive" | "raw";
 export type TacticsReport = {
   mode: PromptMode;
@@ -130,24 +127,12 @@ export type AssistantReplay = {
   note?: string;
 };
 export type PromptReport = {
-  tactics?: TacticsReport;
-  mode: "full" | "catalog";
+  promptMode: PromptMode;
   status: string;
-  skills: number;
   originalChars: number;
   preparedChars: number;
   savedChars: number;
-  diagnostics?: {
-    registrySize: number;
-    xmlOpen: number;
-    xmlClose: number;
-    markdownAnchors: number;
-    matchedRows: number;
-    format: string;
-    foldedCount?: number;
-    visibleCount?: number;
-    families?: Array<{ family: string; count: number; partial: boolean; scope: "foreign-project" | "grouped" }>;
-  };
+  tactics?: TacticsReport;
 };
 export const BATCH_ENTRY = "local.omp-freehand.context-batch.v1";
 export const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
@@ -199,7 +184,6 @@ export type DynamicGrant = { model: string; names: string[]; added: Set<string>;
 export type InterventionEvent = "ttsr_triggered" | "todo_reminder" | "auto_compaction_start" | "auto_retry_start";
 export type State = {
   ompNotes?: boolean;
-  ompEvalNamespaces?: boolean;
   ompCacheWarmWindowMs?: number;
   ompAppendOnlyContext?: boolean;
   ompToolsCommands?: boolean;
@@ -254,10 +238,6 @@ export type State = {
   promptMode: PromptMode;
   transcript?: TranscriptWorkspace;
   transcriptBusy?: boolean;
-  skillMode: "native" | "full" | "catalog" | "compact" | "off";
-  mcpMode: McpMode;
-  lazyMcpEnabled?: Set<string>;
-  catalog: SkillRow[];
   promptReport?: PromptReport;
   profile: Profile;
   original: string[];

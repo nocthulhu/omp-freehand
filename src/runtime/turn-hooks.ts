@@ -9,7 +9,7 @@ import {
   rememberContextSource,
 } from "../resources.ts";
 import type { PulseObservation } from "../resources.ts";
-import { prepareCached } from "../perf.ts";
+import { cachedPrompt } from "../perf.ts";
 import { notifyUI, refreshPulse, refreshStatus } from "../ui.ts";
 import { TOOL, modelKey, sampleTurn } from "../common.ts";
 import type { AssistantRow, State } from "../common.ts";
@@ -36,18 +36,7 @@ import {
   adoptTranscript,
   cacheEditDecision,
 } from "../transcript.ts";
-import {
-  stripProjectContext,
-  stripSkillsSection,
-  hasSkillsSection,
-  synthesizeSkillsBlock,
-  verifiedHostSkills,
-  prepareCatalog,
-  prepareSelectedTactics,
-  buildDescriptivePrompt,
-} from "../prompt.ts";
-import type { CatalogPreparation } from "../prompt.ts";
-import { formatDeferredMcpHint } from "../mcp-lazy.ts";
+import { stripProjectContext, prepareSelectedTactics, buildDescriptivePrompt } from "../prompt.ts";
 import { cacheDecisionContext } from "./edits.ts";
 import type { BaseRuntime, FileRuntime, HookCtx } from "./context.ts";
 import type { ReminderPlan, createRouting } from "./routing.ts";
@@ -77,7 +66,7 @@ type TurnHooksDeps = BaseRuntime &
     ReturnType<typeof createUsageEdits>,
     "contextReading" | "rejectionReason" | "refreshOmpNotes" | "timedToolEdits"
   > &
-  Pick<ReturnType<typeof createGrants>, "revokeDynamic" | "ompSessionTools" | "effortStatus" | "mcpStatus"> &
+  Pick<ReturnType<typeof createGrants>, "revokeDynamic" | "ompSessionTools" | "effortStatus"> &
   Pick<ReturnType<typeof createLifecycle>, "retarget" | "rebuiltPrompt" | "observeCleanupOpportunity" | "fileStat"> &
   Pick<
     ReturnType<typeof createTransactions>,
@@ -662,23 +651,6 @@ export function createTurnHooks(R: TurnHooksDeps) {
     s.assistantApplied = applied;
     return finish([...transformed]);
   });
-  // ctx.skills holds the host's Skill objects ({name, description, ...}); the
-  // descriptive builder takes "name: description" registry rows.
-  function skillRegistryRows(skills: unknown): string[] | undefined {
-    if (!Array.isArray(skills)) return undefined;
-    const rows: string[] = [];
-    for (const skill of skills) {
-      if (typeof skill === "string") {
-        rows.push(skill);
-        continue;
-      }
-      if (!skill || typeof skill !== "object") continue;
-      const { name, description } = skill as { name?: unknown; description?: unknown };
-      if (typeof name === "string" && typeof description === "string")
-        rows.push(`${name}: ${description.replace(/\s+/g, " ").trim()}`);
-    }
-    return rows;
-  }
   pi.on("before_agent_start", async (event: { systemPrompt?: unknown }, ctx) => {
     const sessionId = ctx?.sessionManager?.getSessionId?.();
     const previousModel = get(ctx)?.lastModel;
@@ -784,8 +756,6 @@ export function createTurnHooks(R: TurnHooksDeps) {
           ? ` Optional: freehand_context effort --level <${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.`
           : ` Optional: freehand_context action=effort level=<${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.`
         : "";
-    const mcpStatus = toolVisible && (s.mcpMode === "lazy" || s.mcpMode === "strict") ? R.mcpStatus(s) : null;
-    const mcpHint = mcpStatus?.active ? formatDeferredMcpHint(mcpStatus.deferred, TOOL, invokeStyle) : "";
     // Cues own Freehand's guidance paragraph. With the transcript file as the only surface
     // it describes the file instead of freehand_context; cues=off sends no guidance.
     const transcriptAt = fr.localUrl ?? fr.path ?? "local://freehand-transcript.json";
@@ -796,7 +766,6 @@ export function createTurnHooks(R: TurnHooksDeps) {
         ? policy
         : filePolicy;
     const guidance = s.cues !== "off" ? [cue + effortHint] : effortHint ? [effortHint.trim()] : [];
-    if (mcpHint) guidance.push(mcpHint);
     if (s.promptMode === "descriptive") {
       // Short runtime inventory, not a workflow policy: don't name tools absent
       // from this session or tell the model to emulate native operations in Bash.
@@ -815,13 +784,8 @@ export function createTurnHooks(R: TurnHooksDeps) {
         contextAccess: s.contextAccess ?? "tool",
         meter: !!s.meter,
         projectContext: s.promptProjectContext !== false,
-        skills: s.skillMode,
-        skillBlocks: skillRegistryRows(ctx.skills),
         transcriptScope: s.transcriptScope,
-        cwd: ctx.cwd,
-        skillMeta: ctx.skills,
       });
-      s.catalog = d.catalog ?? [];
       s.promptReport = undefined;
       fr.descriptive = d.report;
       refreshStatus(ctx, s, modelKey(ctx), isMainAgent(ctx));
@@ -830,98 +794,25 @@ export function createTurnHooks(R: TurnHooksDeps) {
     fr.descriptive = undefined;
     // Project context applies to every prompt style; Descriptive handles it in its own builder.
     if (s.promptProjectContext === false) base = stripProjectContext(base).blocks;
-    const { prepared, tactics, report } = prepareCached(
-      s,
-      base,
-      ctx.skills,
-      () => {
-        let prepared: CatalogPreparation;
-        if (s.skillMode === "native") {
-          prepared = {
-            blocks: base,
-            rows: toolVisible ? verifiedHostSkills(ctx.skills, ctx.cwd) : [],
-            status: "native",
-            diagnostics: undefined,
-          };
-        } else if (s.skillMode === "off") {
-          const stripped = stripSkillsSection(base);
-          prepared = {
-            blocks: stripped.blocks,
-            rows: toolVisible ? verifiedHostSkills(ctx.skills, ctx.cwd) : [],
-            status: "skills-off",
-            diagnostics: undefined,
-          };
-        } else if (s.skillMode === "full" && !toolVisible) {
-          if (hasSkillsSection(base)) {
-            prepared = { blocks: base, rows: [], status: "full-prompt", diagnostics: undefined };
-          } else {
-            const synth = synthesizeSkillsBlock(ctx.skills);
-            prepared = {
-              blocks: synth ? [...base, synth] : base,
-              rows: [],
-              status: synth ? "full-synthesized" : "skills-absent",
-              diagnostics: undefined,
-            };
-          }
-        } else {
-          // Option 3: when action=skills search is open, full automatically
-          // compacts so full descriptions are never duplicated alongside search.
-          const compact = s.skillMode === "compact" || s.skillMode === "full";
-          let cat = prepareCatalog(base, ctx.skills, toolVisible, { compact, cwd: ctx.cwd });
-          const missingSkillsSection =
-            cat.status === "native-skill-anchor-not-unique" &&
-            cat.diagnostics?.xmlOpen === 0 &&
-            cat.diagnostics?.xmlClose === 0 &&
-            cat.diagnostics?.markdownAnchors === 0;
-          if (missingSkillsSection) {
-            const synth = synthesizeSkillsBlock(ctx.skills);
-            if (synth) {
-              if (toolVisible) {
-                const synthPrep = prepareCatalog([synth], ctx.skills, true, { compact, cwd: ctx.cwd });
-                if (synthPrep.status === "prepared") {
-                  cat = {
-                    blocks: [...base, ...synthPrep.blocks],
-                    rows: synthPrep.rows,
-                    status: "prepared",
-                    diagnostics: synthPrep.diagnostics,
-                  };
-                }
-              } else {
-                cat = {
-                  blocks: [...base, synth],
-                  rows: [],
-                  status: "search-tool-unavailable",
-                  diagnostics: cat.diagnostics,
-                };
-              }
-            }
-          }
-          prepared = cat;
-        }
-        const originalChars = base.join("\n").length;
-        const tactics = prepareSelectedTactics(prepared.blocks, s.promptMode);
-        const preparedChars = tactics.blocks.join("\n").length;
-        return {
-          prepared,
-          tactics,
-          report: {
-            mode: s.skillMode,
-            status: prepared.status,
-            skills: prepared.rows.length,
-            originalChars,
-            preparedChars,
-            savedChars: originalChars - preparedChars,
-            diagnostics: prepared.diagnostics,
-            tactics: tactics.report,
-          },
-        };
-      },
-      ctx.cwd,
-    );
-    s.catalog = toolVisible ? prepared.rows : [];
+    const { tactics, report } = cachedPrompt(s, base, () => {
+      const originalChars = base.join("\n").length;
+      const tactics = prepareSelectedTactics(base, s.promptMode);
+      const preparedChars = tactics.blocks.join("\n").length;
+      return {
+        tactics,
+        report: {
+          promptMode: s.promptMode,
+          status: tactics.report.savedChars > 0 ? "prepared" : "unchanged",
+          originalChars,
+          preparedChars,
+          savedChars: originalChars - preparedChars,
+          tactics: tactics.report,
+        },
+      };
+    });
     s.promptReport = report;
     refreshStatus(ctx, s, modelKey(ctx), isMainAgent(ctx));
     return { systemPrompt: [...tactics.blocks, ...guidance], ...(meterMessage ? { message: meterMessage } : {}) };
   });
-  return { ensureTranscriptPath, adoptPending, writeTranscript, toolResultBatchKey, skillRegistryRows };
+  return { ensureTranscriptPath, adoptPending, writeTranscript, toolResultBatchKey };
 }

@@ -101,4 +101,3 @@ export type { ModelRule } from "./settings/model-rules.ts";
 export type { ConfigTarget, TargetConfig } from "./settings/targets.ts";
 export type { PresetTarget, RoutingInventory } from "./settings/routing.ts";
 export type { PluginSettingsApi } from "./settings/native-io.ts";
-export type { McpMode } from "./mcp-lazy.ts";

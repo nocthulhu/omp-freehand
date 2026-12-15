@@ -234,12 +234,8 @@ export function effectiveSettingValue(prefs: PresetPreferences, key: NativeSetti
       return mode.profile === "context" ? "native" : mode.profile;
     case "promptMode":
       return mode.promptMode;
-    case "skillMode":
-      return mode.skillMode;
     case "memoryMode":
       return mode.memoryMode;
-    case "mcpMode":
-      return mode.mcpMode;
     case "telemetry":
       return mode.meter
         ? "meter"
@@ -318,13 +314,6 @@ export const SETTING_PARAMETERS: Partial<
     owner: "contextAccess",
     when: (p) => effectiveSettingValue(p, "contextAccess") !== "file",
     needs: "Only used while Context access exposes freehand_context (Tool or Tool + file).",
-  },
-  mcpMode: {
-    owner: "contextAccess",
-    when: (p) =>
-      (effectiveSettingValue(p, "mcpMode") !== "lazy" && effectiveSettingValue(p, "mcpMode") !== "strict") ||
-      effectiveSettingValue(p, "contextAccess") !== "file",
-    needs: "Context access is freehand_context or Both",
   },
   progressUpdates: {
     owner: "preset",
@@ -415,9 +404,7 @@ export function loadMode(
 type ResolvedPreferences = ResolvedModeSettings & {
   profile: string;
   promptMode: string;
-  skillMode: string;
   memoryMode: string;
-  mcpMode: string;
   autoTelemetry: boolean;
   telemetry?: string;
 };
@@ -430,9 +417,7 @@ export function resolvePreferences(p: PresetPreferences): ResolvedPreferences {
   const out: ResolvedPreferences = {
     profile: "context",
     promptMode: "normal",
-    skillMode: "native",
     memoryMode: "native",
-    mcpMode: "native",
     autoTelemetry: false,
     ...preset,
     ...resolveModeSettings(p),
@@ -440,9 +425,7 @@ export function resolvePreferences(p: PresetPreferences): ResolvedPreferences {
   if (p.promptMode && p.promptMode !== "inherit") out.promptMode = String(p.promptMode);
   if (p.toolProfile && p.toolProfile !== "inherit")
     out.profile = p.toolProfile === "native" ? "context" : String(p.toolProfile);
-  if (p.skillMode && p.skillMode !== "inherit") out.skillMode = String(p.skillMode);
   if (p.memoryMode && p.memoryMode !== "inherit") out.memoryMode = String(p.memoryMode);
-  if (p.mcpMode && p.mcpMode !== "inherit") out.mcpMode = String(p.mcpMode);
   if (p.telemetry && p.telemetry !== "inherit") {
     out.telemetry = String(p.telemetry);
     out.autoTelemetry = p.telemetry === "auto" || p.telemetry === "meter";

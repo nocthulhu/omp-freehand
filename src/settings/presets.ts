@@ -7,8 +7,6 @@ import type { RulePreset } from "./schema.ts";
 const PURE_FREEHAND = {
   profile: "bash",
   promptMode: "descriptive",
-  skillMode: "catalog",
-  mcpMode: "native",
   memoryMode: "lean",
   telemetry: "meter",
   cues: "on",
@@ -28,8 +26,6 @@ export const PRESETS = {
   native: {
     profile: "context",
     promptMode: "normal",
-    skillMode: "native",
-    mcpMode: "native",
     memoryMode: "native",
     autoTelemetry: false,
     telemetry: "ui",
@@ -39,8 +35,6 @@ export const PRESETS = {
   balanced: {
     profile: "context",
     promptMode: "minimal",
-    skillMode: "compact",
-    mcpMode: "native",
     memoryMode: "native",
     autoTelemetry: true,
     editTiming: "cache-aware",
@@ -51,8 +45,6 @@ export const PRESETS = {
   autonomous: {
     profile: "context",
     promptMode: "freehand",
-    skillMode: "compact",
-    mcpMode: "lazy",
     memoryMode: "native",
     autoTelemetry: false,
     telemetry: "adaptive",
@@ -62,8 +54,6 @@ export const PRESETS = {
   raw: {
     profile: "context",
     promptMode: "raw",
-    skillMode: "compact",
-    mcpMode: "lazy",
     memoryMode: "native",
     autoTelemetry: true,
     cues: "off",
@@ -75,15 +65,12 @@ export const PRESETS = {
   off: {
     profile: "off",
     promptMode: "normal",
-    skillMode: "native",
-    mcpMode: "native",
     memoryMode: "native",
     autoTelemetry: false,
   },
   unchained: {
     ...PURE_FREEHAND,
     cues: "off",
-    skillMode: "off",
     transcriptScope: "full",
     autoPrune: "off",
     progressUpdates: "off",
@@ -95,16 +82,12 @@ export const PRESETS = {
     ...PURE_FREEHAND,
     profile: "hybrid",
     contextAccess: "both",
-    skillMode: "compact",
-    mcpMode: "lazy",
   },
   "freehand-omp": {
     ...PURE_FREEHAND,
     profile: "context",
     promptMode: "freehand",
     contextAccess: "both",
-    skillMode: "compact",
-    mcpMode: "lazy",
     memoryMode: "native",
     compaction: "native",
     compactionMode: "native",
@@ -117,8 +100,6 @@ export const PRESETS = {
   headless: {
     profile: "context",
     promptMode: "freehand",
-    skillMode: "compact",
-    mcpMode: "lazy",
     memoryMode: "native",
     autoTelemetry: false,
     cues: "off",
@@ -129,8 +110,6 @@ export const PRESETS = {
   lite: {
     profile: "hybrid",
     promptMode: "minimal",
-    skillMode: "off",
-    mcpMode: "lazy",
     memoryMode: "lean",
     autoTelemetry: false,
     cues: "off",
@@ -140,8 +119,6 @@ export const PRESETS = {
   worker: {
     profile: "context",
     promptMode: "minimal",
-    skillMode: "compact",
-    mcpMode: "lazy",
     memoryMode: "lean",
     autoTelemetry: false,
     cues: "off",
@@ -149,8 +126,6 @@ export const PRESETS = {
   guided: {
     profile: "context",
     promptMode: "normal",
-    skillMode: "native",
-    mcpMode: "native",
     memoryMode: "native",
     autoTelemetry: false,
     telemetry: "adaptive",

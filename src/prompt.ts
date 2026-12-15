@@ -1,200 +1,8 @@
 import { readFileSync, lstatSync, mkdirSync } from "node:fs";
 import { isAbsolute, dirname } from "node:path";
 
-import { TOOL } from "./common.ts";
-import type { SkillRow, PromptMode, TacticsReport } from "./common.ts";
+import type { PromptMode, TacticsReport } from "./common.ts";
 import { atomicWriteFileSync } from "./fs-utils.ts";
-import {
-  formatCompactSkillSummary,
-  planCompactSkills,
-  type CatalogSkillRow,
-  type HostSkillMeta,
-  type SkillFamilySummary,
-} from "./skills.ts";
-
-// Transform only registry-verified skill description rows. Preserve all other
-// lines, including native skill-use instructions and project/always-apply rules.
-// Accept the dedicated XML listing seen at runtime and the native Markdown template.
-export type CatalogDiagnostics = {
-  registrySize: number;
-  xmlOpen: number;
-  xmlClose: number;
-  markdownAnchors: number;
-  matchedRows: number;
-  format: string;
-  foldedCount?: number;
-  visibleCount?: number;
-  families?: SkillFamilySummary[];
-};
-export type CatalogPreparation = {
-  blocks: string[];
-  rows: CatalogSkillRow[];
-  status: string;
-  diagnostics: CatalogDiagnostics | undefined;
-};
-export function prepareCatalog(
-  base: string[],
-  hostSkills: unknown,
-  toolVisible = true,
-  options?: { compact?: boolean; cwd?: string },
-): CatalogPreparation {
-  type Hit = { index: number; row: SkillRow; prefix: string };
-  const diagnostics: CatalogDiagnostics = {
-    registrySize: 0,
-    xmlOpen: 0,
-    xmlClose: 0,
-    markdownAnchors: 0,
-    matchedRows: 0,
-    format: "unknown",
-  };
-  const unchanged = (status: string, rows: SkillRow[] = []) => ({ blocks: base, rows, status, diagnostics });
-  if (!Array.isArray(hostSkills)) return unchanged("host-skill-registry-unavailable");
-  const norm = (v: string) => v.trim().replace(/\s+/g, " ");
-  const known = new Map<string, string>();
-  const metaByName = new Map<string, Partial<HostSkillMeta>>();
-  for (const value of hostSkills) {
-    if (!value || typeof value.name !== "string" || typeof value.description !== "string") continue;
-    if (!/^[A-Za-z0-9_.-]+$/.test(value.name)) continue;
-    if (known.has(value.name) && known.get(value.name) !== norm(value.description))
-      return unchanged("ambiguous-registry-entry");
-    known.set(value.name, norm(value.description));
-    const meta: Partial<HostSkillMeta> = {};
-    if (typeof value.filePath === "string") meta.filePath = value.filePath;
-    if (typeof value.baseDir === "string") meta.baseDir = value.baseDir;
-    if (typeof value.source === "string") meta.source = value.source;
-    if (typeof value.provider === "string") meta.provider = value.provider;
-    if (typeof value.level === "string") meta.level = value.level;
-    metaByName.set(value.name, meta);
-  }
-  diagnostics.registrySize = known.size;
-  if (!known.size) return unchanged("empty-skill-registry");
-  const parts = base.map((block) => block.split(/(\r?\n)/));
-  const positions = (pattern: RegExp) =>
-    parts.flatMap((lines, i) =>
-      lines.flatMap((line, j) => (j % 2 === 0 && pattern.test(line.trim()) ? [{ i, j }] : [])),
-    );
-  const opens = positions(/^<skills>$/),
-    closes = positions(/^<\/skills>$/);
-  const anchors = positions(/^Matching skill\s*→\s*MUST read skill:\/\/ first\.$/);
-  diagnostics.xmlOpen = opens.length;
-  diagnostics.xmlClose = closes.length;
-  diagnostics.markdownAnchors = anchors.length;
-  let i: number,
-    start: number,
-    end: number,
-    xml = false;
-  if (opens.length || closes.length) {
-    if (opens.length !== 1 || closes.length !== 1 || opens[0].i !== closes[0].i || opens[0].j >= closes[0].j)
-      return unchanged("ambiguous-xml-skill-block");
-    i = opens[0].i;
-    start = opens[0].j + 2;
-    end = closes[0].j;
-    xml = true;
-    diagnostics.format = "xml";
-    // Refuse a skills block embedded in project instructions or another explicit
-    // project-rule block rather than altering a quoted example in such content.
-    const prefix = parts[i].slice(0, opens[0].j).join("");
-    for (const tag of ["repo-rules", "project-rules", "user-instructions", "system-reminder"]) {
-      if (prefix.lastIndexOf(`<${tag}>`) > prefix.lastIndexOf(`</${tag}>`))
-        return unchanged("skills-block-inside-protected-section");
-    }
-  } else {
-    if (anchors.length !== 1) return unchanged("native-skill-anchor-not-unique");
-    i = anchors[0].i;
-    start = anchors[0].j + 2;
-    end = parts[i].length;
-    diagnostics.format = "markdown";
-    if (!parts[i].slice(0, start).some((line) => line.trim() === "# Skills & Rules"))
-      return unchanged("native-section-not-found");
-  }
-  const lines = parts[i],
-    hits: Hit[] = [],
-    seen = new Set<string>();
-  for (let j = start; j < end; j += 2) {
-    const line = lines[j];
-    if (!line.trim()) continue;
-    const m = /^(\s*(?:[-*]\s+)?)([A-Za-z0-9_.-]+):\s*(.+?)\s*$/.exec(line);
-    if (!m || !known.has(m[2]) || known.get(m[2]) !== norm(m[3])) {
-      // Markdown rows must form the first contiguous run after the anchor.
-      // In XML leave unrelated lines intact; never remove a non-matching line.
-      if (!xml) break;
-      continue;
-    }
-    if (seen.has(m[2])) return unchanged("duplicate-skill-row");
-    seen.add(m[2]);
-    hits.push({ index: j, row: { name: m[2], description: m[3] }, prefix: m[1] });
-  }
-  diagnostics.matchedRows = hits.length;
-  if (!hits.length) return unchanged("no-verifiable-skill-rows");
-  const rows = hits.map((h) => h.row);
-  // Without a visible search tool the prompt is the only place the model can
-  // read these descriptions, so keep them byte-for-byte. Parsing and registry
-  // verification above still ran, so unsafe inputs keep their refusal status;
-  // `unchanged` returns the caller's array itself rather than a stripped copy.
-  if (!toolVisible) return unchanged("search-tool-unavailable", rows);
-  // Replace only verified single lines, not the entire enclosing block. Unknown
-  // descriptions, headings and native instructions are retained byte-for-byte.
-  const out = lines.slice();
-  if (options?.compact) {
-    const plan = planCompactSkills(rows, metaByName, { cwd: options.cwd });
-    const compactRows: CatalogSkillRow[] = plan.rows;
-    diagnostics.foldedCount = plan.foldedCount;
-    diagnostics.visibleCount = plan.visible.size;
-    diagnostics.families = plan.families;
-    for (const hit of hits) {
-      if (plan.visible.has(hit.row.name)) {
-        out[hit.index] = `${hit.prefix}${hit.row.name}`;
-      } else {
-        out[hit.index] = "";
-        if (hit.index + 1 < out.length && (out[hit.index + 1] === "\n" || out[hit.index + 1] === "\r\n"))
-          out[hit.index + 1] = "";
-      }
-    }
-    const first = hits[0].index;
-    const newline = lines[first + 1] || "\n";
-    const header =
-      plan.foldedCount > 0
-        ? `Skill catalog (compact): search all ${rows.length} verified skills with ${TOOL} action=skills and query=<keywords>. Read applicable skill:// entries before proceeding; native skill rules still apply.`
-        : `Skill catalog: search the verified descriptions with ${TOOL} action=skills and query=<keywords>. Read applicable skill:// entries before proceeding; native skill rules still apply.`;
-    if (plan.visible.has(hits[0].row.name)) {
-      out[first] = `${header}${newline}${out[first]}`;
-    } else {
-      out[first] = `${header}${newline}`;
-    }
-    if (plan.foldedCount > 0) {
-      const summaryText = formatCompactSkillSummary(plan.families, TOOL);
-      if (summaryText) {
-        const summaryPrefix = hits[0].prefix.replace(/[-*]\s+$/, "");
-        const summary = `${summaryPrefix}${summaryText}`;
-        const lastHit = hits[hits.length - 1];
-        const lastNewline = lines[lastHit.index + 1] || "\n";
-        const lastTrailing = lines[lastHit.index + 1] || "";
-        if (plan.visible.has(lastHit.row.name)) {
-          out[lastHit.index] = `${out[lastHit.index]}${lastNewline}${summary}`;
-        } else if (lastHit.index === first) {
-          out[lastHit.index] = `${out[lastHit.index]}${summary}${lastTrailing}`;
-        } else {
-          out[lastHit.index] = `${summary}${lastTrailing}`;
-        }
-      }
-    }
-    const prepared = out.join("");
-    if (prepared.length >= base[i].length) return unchanged("catalog-not-smaller", compactRows);
-    const blocks = base.slice();
-    blocks[i] = prepared;
-    return { blocks, rows: compactRows, status: "prepared", diagnostics };
-  }
-  for (const hit of hits) out[hit.index] = `${hit.prefix}${hit.row.name}`;
-  const first = hits[0].index;
-  const newline = lines[first + 1] || "\n";
-  out[first] =
-    `Skill catalog: search the verified descriptions with ${TOOL} action=skills and query=<keywords>. Read applicable skill:// entries before proceeding; native skill rules still apply.${newline}${out[first]}`;
-  const prepared = out.join("");
-  if (prepared.length >= base[i].length) return unchanged("catalog-not-smaller", rows);
-  const blocks = base.slice();
-  blocks[i] = prepared;
-  return { blocks, rows, status: "prepared", diagnostics };
-}
 
 export function prepareSelectedTactics(base: string[], mode: PromptMode): { blocks: string[]; report: TacticsReport } {
   return mode === "freehand" || mode === "raw" ? prepareFreehand(base, mode) : prepareTactics(base, mode);
@@ -713,11 +521,7 @@ export type DescriptiveOptions = {
   contextAccess: "tool" | "file" | "both";
   meter: boolean;
   projectContext: boolean;
-  skills: "native" | "off" | "catalog" | "compact" | "full";
-  skillBlocks?: string[];
   transcriptScope?: "safe" | "full";
-  cwd?: string;
-  skillMeta?: unknown;
 };
 export type DescriptiveReport = {
   mode: "descriptive";
@@ -861,9 +665,8 @@ function descriptiveTagBlock(text: string, tag: string): { block: string | null;
 }
 
 // Keep the native header and skill-use instruction with the listing. Rules
-// that follow the listing are extracted independently so skills:off does not
-// remove project rules. Both the XML listing and the Markdown native template
-// are recognized, matching prepareCatalog.
+// that follow the listing are extracted independently. Both the XML listing
+// and the Markdown native template are recognized.
 function descriptiveSkillsSection(text: string): { block: string | null; rest: string } {
   const lines = text.split(/\r?\n/);
   const xml = lines.findIndex((line) => line.trim() === "<skills>");
@@ -961,7 +764,7 @@ function descriptiveHarnessBlock(text: string): boolean {
 // builder still filters the blocks OMP appends. The body is plain text, so a
 // stray `{{`/`{%` in an address or option is a hard error rather than silently
 // turning into a template expression. The copied stock skills loop is the one
-// intentional template construct, and only for full/catalog.
+// intentional template construct.
 export const DESCRIPTIVE_TEMPLATE_FILENAME = "freehand-system-prompt.md";
 const STOCK_SKILLS_LOOP = `{% if skills %}
 # Skills & Rules
@@ -987,8 +790,7 @@ export function descriptiveTemplateText(opts: DescriptiveOptions): string {
     opts.transcriptScope === "full" ? "full" : "safe",
   );
   templateSafe(body);
-  const withSkills = opts.skills !== "off";
-  return withSkills ? `${body}\n\n${STOCK_SKILLS_LOOP}\n` : `${body}\n`;
+  return `${body}\n\n${STOCK_SKILLS_LOOP}\n`;
 }
 
 export type DescriptiveTemplateWrite = { status: "written" | "unchanged"; path: string; chars: number };
@@ -1031,149 +833,23 @@ function descriptiveCriticalFree(text: string): string {
   return without.replace(/(^|\r?\n)⁂ Critical[ \t]*\r?(?=\n|$)/g, "$1").trim();
 }
 
-function descriptiveSkillRegistry(blocks: string[]): SkillRow[] {
-  const rows: SkillRow[] = [],
-    seen = new Set<string>();
-  for (const block of blocks)
-    for (const line of block.split(/\r?\n/)) {
-      const match = /^\s*(?:[-*]\s+)?([A-Za-z0-9_.-]+):\s*(.+?)\s*$/.exec(line);
-      if (!match || seen.has(match[1])) continue;
-      seen.add(match[1]);
-      rows.push({ name: match[1], description: match[2] });
-    }
-  return rows;
-}
-
-function descriptiveSkillLines(blocks: string[]): boolean {
-  const lines = blocks
-    .flatMap((block) => block.split(/\r?\n/))
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return lines.length > 0 && lines.every((line) => /^[-*]?\s*[A-Za-z0-9_.-]+:\s+\S/.test(line));
-}
-
-function descriptiveSkillSource(blocks: string[]): string[] {
-  if (blocks.some((block) => /<skills>/.test(block))) return blocks.slice();
-  const rows = blocks
-    .flatMap((block) => block.split(/\r?\n/))
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => (/^[-*]\s+/.test(line) ? line : `- ${line}`));
-  return rows.length ? [`<skills>\n${rows.join("\n")}\n</skills>`] : [];
-}
-
-// skillBlocks may be full prompt blocks (XML or Markdown) or plain
-// "name: description" registry rows. Catalog mode uses row-shaped input as the
-// verified registry for the base skills section, and wraps row-only input into
-// a listing when the base carries no section.
-function descriptiveSkills(
-  sections: string[],
-  opts: DescriptiveOptions,
-  catalog: SkillRow[],
-): { blocks: string[]; status: string } {
-  const { skills: mode, skillBlocks: supplied } = opts;
-  const toolVisible = opts.contextAccess !== "file";
-  const original = sections.filter((section) => typeof section === "string" && section.trim());
-  const extra = Array.isArray(supplied)
-    ? supplied.filter((section) => typeof section === "string" && section.trim())
-    : [];
-  if (mode === "off") {
-    if (toolVisible) {
-      const source =
-        opts.skillMeta !== undefined && opts.skillMeta !== null
-          ? opts.skillMeta
-          : extra.length
-            ? extra
-            : original.length
-              ? descriptiveSkillRegistry(original)
-              : undefined;
-      for (const row of verifiedHostSkills(source, opts.cwd)) catalog.push(row);
-    }
-    return { blocks: [], status: "skills-off" };
-  }
-  if (mode === "native") {
-    if (toolVisible) {
-      const source =
-        opts.skillMeta !== undefined && opts.skillMeta !== null
-          ? opts.skillMeta
-          : original.length
-            ? descriptiveSkillRegistry(original)
-            : undefined;
-      for (const row of verifiedHostSkills(source, opts.cwd)) catalog.push(row);
-    }
-    return { blocks: original, status: original.length ? "skills-native" : "skills-absent" };
-  }
-  if (mode === "full" && !toolVisible) {
-    // Search tool is closed: keep the full skill listing, synthesizing from
-    // host skills if OMP's skillful=false omitted the section.
-    const blocks = original.length ? original : descriptiveSkillLines(extra) ? descriptiveSkillSource(extra) : extra;
-    return { blocks, status: blocks.length ? "skills-full" : "skills-absent" };
-  }
-  let source = original;
-  let registry: SkillRow[] = [];
-  if (extra.length) {
-    if (descriptiveSkillLines(extra)) {
-      registry = descriptiveSkillRegistry(extra);
-      if (!source.length) source = descriptiveSkillSource(extra);
-    } else {
-      source = extra;
-      registry = descriptiveSkillRegistry(extra);
-    }
-  }
-  if (!source.length) return { blocks: [], status: "skills-absent" };
-  if (!registry.length) registry = descriptiveSkillRegistry(source);
-  if (!registry.length) return { blocks: source, status: "catalog-fallback:empty-registry" };
-  // When action=skills search is open, full automatically compacts so full
-  // descriptions are never duplicated alongside search.
-  const compact = mode === "compact" || mode === "full";
-  let registryWithMeta: unknown = registry;
-  if (compact && opts.skillMeta !== undefined && opts.skillMeta !== null) {
-    const metaByName = new Map<string, object>();
-    const rawMeta: unknown = opts.skillMeta;
-    if (Array.isArray(rawMeta)) {
-      for (const entry of rawMeta)
-        if (entry && typeof entry === "object" && typeof entry.name === "string") metaByName.set(entry.name, entry);
-    } else if (rawMeta instanceof Map) {
-      for (const [key, value] of rawMeta)
-        if (typeof key === "string" && value && typeof value === "object") metaByName.set(key, value);
-    } else if (rawMeta !== null && typeof rawMeta === "object") {
-      for (const [key, value] of Object.entries(rawMeta))
-        if (value && typeof value === "object") metaByName.set(key, value);
-    }
-    if (metaByName.size)
-      registryWithMeta = registry.map((row) => {
-        const meta = metaByName.get(row.name);
-        return meta ? { ...meta, name: row.name, description: row.description } : row;
-      });
-  }
-  const prepared = compact
-    ? prepareCatalog(source, registryWithMeta, toolVisible, { compact: true, cwd: opts.cwd })
-    : prepareCatalog(source, registry, toolVisible);
-  if (prepared.status !== "prepared") return { blocks: source, status: `catalog-fallback:${prepared.status}` };
-  if (toolVisible) for (const row of prepared.rows) catalog.push(row);
-  return { blocks: prepared.blocks, status: compact ? "skills-compact" : "skills-catalog" };
-}
-
 // Apply the residual semantics to blocks that are not the stock base: extract
 // project context, strip only the stock critical footer, drop known harness
-// blocks, compress skills in catalog mode, and keep unrecognized extension
-// blocks. `offsets` preserves the original block number for unknown labels.
+// blocks, preserve native skills, and keep unrecognized extension blocks.
+// `offsets` preserves the original block number for unknown labels.
 function descriptiveResidualBlocks(
   blocks: string[],
   opts: DescriptiveOptions,
   kept: string[],
   offsets: number[],
-  catalog: SkillRow[],
 ): string[] {
   const out: string[] = [];
   for (let n = 0; n < blocks.length; n++) {
     let block = blocks[n];
     const skills = descriptiveSkillsSection(block);
     if (skills.block) {
-      const result = descriptiveSkills([skills.block], opts, catalog);
-      for (const skillBlock of result.blocks) {
-        const clean = skillBlock.trim();
-        if (!clean) continue;
+      const clean = skills.block.trim();
+      if (clean) {
         out.push(clean);
         if (!kept.includes("skills")) kept.push("skills");
       }
@@ -1242,77 +918,10 @@ export function stripProjectContext(base: string[]): { blocks: string[]; removed
   return { blocks, removed };
 }
 
-export function verifiedHostSkills(hostSkills: unknown, cwd?: string): CatalogSkillRow[] {
-  if (!Array.isArray(hostSkills) || !hostSkills.length) return [];
-  const rows: SkillRow[] = [];
-  const metaByName = new Map<string, HostSkillMeta>();
-  const seen = new Set<string>();
-  for (const entry of hostSkills) {
-    let name = "";
-    let description = "";
-    let meta: HostSkillMeta | undefined;
-    if (typeof entry === "string") {
-      const match = /^\s*(?:[-*]\s+)?([A-Za-z0-9_.-]+):\s*(.+?)\s*$/.exec(entry);
-      if (!match) continue;
-      name = match[1];
-      description = match[2];
-    } else if (entry && typeof entry === "object") {
-      const obj = entry as Record<string, unknown>;
-      if (typeof obj.name !== "string" || typeof obj.description !== "string") continue;
-      name = obj.name.trim();
-      description = obj.description.replace(/\s+/g, " ").trim();
-      if (name && description) {
-        meta = {
-          name,
-          description,
-          ...(typeof obj.filePath === "string" ? { filePath: obj.filePath } : {}),
-          ...(typeof obj.baseDir === "string" ? { baseDir: obj.baseDir } : {}),
-          ...(typeof obj.source === "string" ? { source: obj.source } : {}),
-          ...(typeof obj.provider === "string" ? { provider: obj.provider } : {}),
-          ...(typeof obj.level === "string" ? { level: obj.level } : {}),
-        };
-      }
-    } else continue;
-    if (!/^[A-Za-z0-9_.-]+$/.test(name) || !description || seen.has(name)) continue;
-    seen.add(name);
-    rows.push({ name, description });
-    if (meta) metaByName.set(name, meta);
-  }
-  if (!rows.length) return [];
-  return planCompactSkills(rows, metaByName, { cwd }).rows;
-}
-
-export function stripSkillsSection(base: string[]): { blocks: string[]; removed: boolean } {
-  const blocks: string[] = [];
-  let removed = false;
-  for (const block of base) {
-    const taken = descriptiveSkillsSection(block);
-    if (!taken.block) {
-      blocks.push(block);
-      continue;
-    }
-    removed = true;
-    if (taken.rest.trim()) blocks.push(taken.rest);
-  }
-  return { blocks, removed };
-}
-
-export function hasSkillsSection(base: string[]): boolean {
-  return base.some((block) => descriptiveSkillsSection(block).block !== null);
-}
-
-export function synthesizeSkillsBlock(hostSkills: unknown): string | null {
-  const rows = verifiedHostSkills(hostSkills);
-  if (!rows.length) return null;
-  const lines = rows.map((row) => `- ${row.name}: ${row.description}`);
-  return `# Skills & Rules\nMatching skill → MUST read skill://<name> first.\n<skills>\n${lines.join("\n")}\n</skills>`;
-}
-
 export function buildDescriptivePrompt(
   base: string[],
   opts: DescriptiveOptions,
-): { blocks: string[]; report: DescriptiveReport; catalog?: SkillRow[] } {
-  const catalog: SkillRow[] = [];
+): { blocks: string[]; report: DescriptiveReport } {
   const originalChars =
     Array.isArray(base) && base.every((block) => typeof block === "string") ? base.join("\n").length : 0;
   const fallback = (status: string): { blocks: string[]; report: DescriptiveReport } => ({
@@ -1324,22 +933,9 @@ export function buildDescriptivePrompt(
     if (!opts || typeof opts !== "object") return fallback("invalid-options");
     if (opts.contextAccess !== "tool" && opts.contextAccess !== "file" && opts.contextAccess !== "both")
       return fallback("invalid-context-access");
-    if (
-      opts.skills !== "native" &&
-      opts.skills !== "off" &&
-      opts.skills !== "catalog" &&
-      opts.skills !== "compact" &&
-      opts.skills !== "full"
-    )
-      return fallback("invalid-skills-mode");
     if (typeof opts.meter !== "boolean" || typeof opts.projectContext !== "boolean") return fallback("invalid-options");
     if (opts.transcriptPath !== null && typeof opts.transcriptPath !== "string")
       return fallback("invalid-transcript-path");
-    if (
-      opts.skillBlocks !== undefined &&
-      (!Array.isArray(opts.skillBlocks) || opts.skillBlocks.some((block) => typeof block !== "string"))
-    )
-      return fallback("invalid-skill-blocks");
     if (!base.length || !base.some((block) => block.trim())) return fallback("empty-base");
     if (base[0].trimStart().startsWith(DESCRIPTIVE_PREFIX)) {
       const kept: string[] = [];
@@ -1356,33 +952,12 @@ export function buildDescriptivePrompt(
         const tail = head.slice(expected.length).trim();
         if (tail) {
           out[0] = expected;
-          out.push(...descriptiveResidualBlocks([tail], opts, kept, [0], catalog));
+          out.push(...descriptiveResidualBlocks([tail], opts, kept, [0]));
         }
       }
-      out.push(
-        ...descriptiveResidualBlocks(base.slice(1), opts, kept, base.map((_, index) => index).slice(1), catalog),
-      );
-      if (!kept.includes("skills")) {
-        if (opts.skills === "compact" || opts.skills === "catalog" || opts.skills === "full") {
-          const synth = descriptiveSkills([], opts, catalog);
-          for (const skillBlock of synth.blocks) {
-            const clean = skillBlock.trim();
-            if (!clean) continue;
-            out.push(clean);
-            if (!kept.includes("skills")) kept.push("skills");
-          }
-        } else if (
-          (opts.skills === "off" || opts.skills === "native") &&
-          opts.contextAccess !== "file" &&
-          !catalog.length
-        ) {
-          const source = opts.skillMeta !== undefined && opts.skillMeta !== null ? opts.skillMeta : opts.skillBlocks;
-          for (const row of verifiedHostSkills(source, opts.cwd)) catalog.push(row);
-        }
-      }
+      out.push(...descriptiveResidualBlocks(base.slice(1), opts, kept, base.map((_, index) => index).slice(1)));
       return {
         blocks: out,
-        catalog,
         report: {
           mode: "descriptive",
           status: "already-descriptive",
@@ -1432,7 +1007,6 @@ export function buildDescriptivePrompt(
       }
       return block;
     });
-    const skillResult = descriptiveSkills(skillSections, opts, catalog);
     const out: string[] = [
       descriptiveText(
         opts.transcriptPath,
@@ -1451,7 +1025,7 @@ export function buildDescriptivePrompt(
     for (let i = 0; i < base.length; i++) {
       if (i === stockIndex) {
         for (const piece of contextPieces) add(piece.text, piece.tags);
-        for (const block of skillResult.blocks) add(block, ["skills"]);
+        for (const block of skillSections) add(block, ["skills"]);
         continue;
       }
       let block = cleaned[i];
@@ -1473,11 +1047,15 @@ export function buildDescriptivePrompt(
       if (descriptiveHarnessBlock(block)) continue;
       add(block, [descriptiveUnknownLabel(block, i)]);
     }
-    const status = skillResult.status.startsWith("catalog-fallback") ? "prepared-catalog-fallback" : "prepared";
     return {
       blocks: out,
-      catalog,
-      report: { mode: "descriptive", status, keptSections: kept, originalChars, preparedChars: out.join("\n").length },
+      report: {
+        mode: "descriptive",
+        status: "prepared",
+        keptSections: kept,
+        originalChars,
+        preparedChars: out.join("\n").length,
+      },
     };
   } catch {
     return fallback("internal-error");

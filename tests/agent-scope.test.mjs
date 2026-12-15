@@ -263,7 +263,6 @@ test("adapter isolate restores ancestor baselines locally and clear removes them
   };
   const root = { getProvenance: () => undefined };
   const child = { overlayParent: () => root, getProvenance: () => undefined };
-  local(root).set("skillful", true);
   local(root).set("systemPromptTemplates", { "user/model": "C:/templates/user.md" });
   const handle = (id) => ({
     id,
@@ -281,7 +280,6 @@ test("adapter isolate restores ancestor baselines locally and clear removes them
   });
   const handles = {
     findScopedSettings: (cwd) => (cwd === "/parent" ? root : cwd === "/child" ? child : null),
-    skillful: handle("skillful"),
     systemPromptTemplates: handle("systemPromptTemplates"),
   };
   const parent = createNativeAdapter({ loadHost: async () => handles });
@@ -290,11 +288,9 @@ test("adapter isolate restores ancestor baselines locally and clear removes them
     profile: "context",
     compactionMode: "native",
     compactionReserve: 95,
-    skillMode: "off",
     reminders: "native",
     promptTemplate: { pattern: "test/model", path: "C:/templates/freehand.md" },
   });
-  assert.equal(effective(root, "skillful"), false);
   assert.deepEqual(effective(root, "systemPromptTemplates"), {
     "user/model": "C:/templates/user.md",
     "test/model": "C:/templates/freehand.md",
@@ -303,9 +299,8 @@ test("adapter isolate restores ancestor baselines locally and clear removes them
   const isolated = createNativeAdapter({ loadHost: async () => handles });
   const childCtx = { cwd: "/child", sessionManager: { getSessionId: () => "child-session" } };
   const report = await isolated.isolate(childCtx);
-  assert.deepEqual([...report.restored].sort(), ["skillful", "systemPromptTemplates"]);
+  assert.deepEqual(report.restored, ["systemPromptTemplates"]);
   assert.equal(report.promptAffected, true);
-  assert.equal(effective(child, "skillful"), true);
   // The inherited pattern cannot be deleted from a merged record; it now points
   // at an empty template, so OMP renders its bundled prompt for this child.
   const shadowed = effective(child, "systemPromptTemplates");
@@ -314,8 +309,7 @@ test("adapter isolate restores ancestor baselines locally and clear removes them
   assert.equal(fs.readFileSync(shadowed["test/model"], "utf8").trim(), "");
 
   const cleared = await isolated.clear(childCtx);
-  assert.deepEqual([...cleared].sort(), ["skillful", "systemPromptTemplates"]);
-  assert.equal(effective(child, "skillful"), false);
+  assert.deepEqual(cleared, ["systemPromptTemplates"]);
   assert.deepEqual(effective(child, "systemPromptTemplates"), {
     "user/model": "C:/templates/user.md",
     "test/model": "C:/templates/freehand.md",
@@ -323,7 +317,7 @@ test("adapter isolate restores ancestor baselines locally and clear removes them
 });
 
 test("out-of-scope first prompt rebuilds and returns getSystemPrompt only when it differs", async (t) => {
-  const adapter = fakeAdapter({ restored: ["skillful"], promptAffected: true });
+  const adapter = fakeAdapter({ restored: ["systemPromptTemplates"], promptAffected: true });
   const h = makeHarness(t, { agent: { kind: "sub", name: "task" }, sessionId: "sub-prompt", adapter });
   await h.start();
   const hide = [],

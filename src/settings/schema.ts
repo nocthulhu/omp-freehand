@@ -41,23 +41,11 @@ export const SETTINGS_SCHEMA = {
   },
   agents: { type: "string", default: "main", description: schemaDescription("agents") },
   models: { type: "string", default: "", description: schemaDescription("models") },
-  skillMode: {
-    type: "enum",
-    values: ["inherit", "native", "compact", "catalog", "full", "off"],
-    default: "inherit",
-    description: schemaDescription("skillMode"),
-  },
   memoryMode: {
     type: "enum",
     values: ["inherit", "native", "lean"],
     default: "inherit",
     description: schemaDescription("memoryMode"),
-  },
-  mcpMode: {
-    type: "enum",
-    values: ["inherit", "native", "lazy", "strict"],
-    default: "inherit",
-    description: schemaDescription("mcpMode"),
   },
   cues: { type: "enum", values: ["inherit", "on", "off"], default: "inherit", description: schemaDescription("cues") },
   reminders: {

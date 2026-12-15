@@ -316,8 +316,7 @@ test("all active spectrum entries are immutable names usable as bases, plus Full
   }
 });
 
-test("the unchained preset is the lightest built-in: no skills, full transcript, no auto-prune", () => {
-  assert.equal(PRESETS.unchained.skillMode, "off");
+test("the unchained preset is the lightest built-in: full transcript, no auto-prune", () => {
   assert.equal(PRESETS.unchained.transcriptScope, "full");
   assert.equal(PRESETS.unchained.autoPrune, "off");
 });

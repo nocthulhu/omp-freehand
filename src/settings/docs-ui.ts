@@ -48,12 +48,12 @@ export const uiDocs = {
   },
   promptCache: {
     label: "Prompt cache",
-    help: "Reuses Freehand's own prompt and skill-list rewriting within a session when the prompt is unchanged. Local CPU work only; it does not affect the provider's prompt cache or what the model sees.",
+    help: "Reuses Freehand's own prompt rewriting within a session when the prompt is unchanged. Local CPU work only; it does not affect the provider's prompt cache or what the model sees.",
     choices: {
       true: {
         name: "On",
         description: "Reuse rewrites",
-        detail: "Reuses the last rewrite when the prompt and skill registry are identical.",
+        detail: "Reuses the last rewrite when the prompt is identical.",
       },
       false: { name: "Off", description: "Rewrite every request", detail: "Recomputes the rewrite every request." },
     },

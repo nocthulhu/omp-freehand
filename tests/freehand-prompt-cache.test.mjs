@@ -2,51 +2,66 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import freehand from "../src/core.ts";
-import { prepareCatalog, prepareSelectedTactics } from "../src/prompt.ts";
-import { prepareCached, promptCacheKey } from "../src/perf.ts";
+import { prepareSelectedTactics } from "../src/prompt.ts";
+import { cachedPrompt, promptCacheKey, promptCacheMatches } from "../src/perf.ts";
 import { stockPrompt } from "./fixtures/prompt-descriptive.ts";
 import { model, host, j } from "./helpers/freehand-host.mjs";
 
-test("exact prompt cache hit, detects text or registry mutation", () => {
+test("exact prompt cache hit, detects base text or promptMode changes", () => {
   let n = 0;
-  const s = { promptMode: "minimal", skillMode: "catalog" },
-    b = ["<skills>\nfoo: a detailed description here\n</skills>"],
-    skills = [{ name: "foo", description: "a detailed description here" }];
+  const s = { promptMode: "minimal" },
+    b = [stockPrompt];
   const go = () =>
-    prepareCached(s, b, skills, () => {
+    cachedPrompt(s, b, () => {
       n++;
-      const prepared = prepareCatalog(b, skills);
-      return { prepared, tactics: prepareSelectedTactics(prepared.blocks, s.promptMode), report: {} };
+      return { tactics: prepareSelectedTactics(b, s.promptMode), report: {} };
     });
-  assert.deepEqual(go(), go());
+  const first = go();
+  assert.deepEqual(go(), first);
   assert.equal(n, 1);
-  skills[0].description = "changed";
-  go();
-  assert.equal(n, 2);
+  assert.equal(first.tactics.report.status, "prepared");
+  assert.equal(s.perf.promptHits, 1);
+  assert.equal(s.perf.promptMisses, 1);
   b[0] += "!";
   go();
-  assert.equal(n, 3);
+  assert.equal(n, 2);
+  assert.equal(s.perf.promptMisses, 2);
   s.promptMode = "raw";
   go();
-  assert.equal(n, 4);
+  assert.equal(n, 3);
+  assert.equal(s.perf.promptMisses, 3);
 });
 
-test("cache bounded and switchable, copies aliased host arrays", () => {
-  const s = { promptMode: "normal", skillMode: "full" },
+test("cache copies aliased host arrays and promptCache=false bypasses", () => {
+  const s = { promptMode: "normal" },
     b = ["original"];
-  const a = prepareCached(s, b, null, () => ({ prepared: { blocks: b }, tactics: { blocks: b } }));
+  const first = cachedPrompt(s, b, () => ({ tactics: { blocks: b } }));
+  const second = cachedPrompt(s, b, () => ({ tactics: { blocks: b } }));
+  assert.equal(second, first);
+  assert.equal(s.perf.promptHits, 1);
+  assert.equal(s.perf.promptMisses, 1);
   b[0] = "modified";
-  assert.equal(a.tactics.blocks[0], "original");
-  assert.equal(promptCacheKey(["x".repeat(524289)], [], "normal", "full"), null);
+  assert.equal(first.tactics.blocks[0], "original");
   s.uiPrefs = { promptCache: false };
-  prepareCached(s, b, [], () => ({ prepared: { blocks: b }, tactics: { blocks: b } }));
+  const bypass = cachedPrompt(s, b, () => ({ tactics: { blocks: b } }));
+  assert.equal(bypass.tactics.blocks[0], "modified");
   assert.equal(s.promptCache, undefined);
+  assert.equal(s.perf.promptBypasses, 1);
+  assert.equal(s.perf.promptMisses, 1);
+});
+
+test("promptCacheKey and promptCacheMatches compare base text and promptMode", () => {
+  const base = [stockPrompt];
+  const key = promptCacheKey(base, "minimal");
+  assert.deepEqual(key, promptCacheKey([stockPrompt], "minimal"));
+  assert.equal(promptCacheMatches(key, promptCacheKey([stockPrompt], "minimal")), true);
+  assert.equal(promptCacheMatches(key, promptCacheKey([`${stockPrompt}!`], "minimal")), false);
+  assert.equal(promptCacheMatches(key, promptCacheKey(base, "raw")), false);
 });
 
 test("same prompt produces identical text and cache hit counter", async (t) => {
   const h = await host(t, {
-    config: { customPresets: "mini=native+promptMode:minimal+skillMode:catalog", agents: "main=mini" },
+    config: { customPresets: "mini=native+promptMode:minimal", agents: "main=mini" },
   });
   const a = await h.prep(["a"]),
     b = await h.prep(["a"]);
@@ -59,7 +74,7 @@ test("same prompt produces identical text and cache hit counter", async (t) => {
   assert.equal(p.counters.promptMisses, 2);
 });
 
-test("descriptive prompt accepts host Skill objects in ctx.skills and still strips the stock footer", async (t) => {
+test("descriptive prompt preserves OMP-rendered skills and still strips the stock footer", async (t) => {
   const adapter = () => ({
     async sync(_ctx, state) {
       return { available: true, applied: state.promptTemplate ? ["systemPromptTemplates"] : [], cleared: [] };
@@ -76,7 +91,6 @@ test("descriptive prompt accepts host Skill objects in ctx.skills and still stri
     config: { agents: "main=freehand-core", memoryMode: "native" },
     nativeAdapter: adapter,
   });
-  h.ctx.skills = [{ name: "alpha", description: "Alpha\nskill", filePath: "/s/alpha/SKILL.md", source: "user" }];
   // What OMP renders from the native template: the baked body, then the skills loop.
   const body = fs
     .readFileSync(path.join(h.dir, "native-local", "freehand-system-prompt.md"), "utf8")
@@ -152,7 +166,6 @@ test("compaction freehand/last-resort map to session-only native overrides; nati
   assert.equal(last.intentTracing, "off");
   assert.equal(last.bashOutput, "raw");
   assert.equal(last.autoPrune, "native");
-  assert.equal(last.skillMode, "catalog");
   assert.equal(last.profile, "bash");
   assert.equal(h.events.session_before_compact, undefined);
   await h.run("compaction native");
@@ -166,85 +179,22 @@ test("compaction freehand/last-resort map to session-only native overrides; nati
   await h.events.session_shutdown({}, h.ctx);
 });
 
-test("a cached skill catalog only recommends the context tool while it is available", async (t) => {
-  const h = await host(t, { config: { agents: "main=balanced", cues: "off" } });
-  const description = "Reviews code changes for correctness. ".repeat(8).trim();
-  h.ctx.skills = [{ name: "review", description }];
-  const base = [`<skills>\n- review: ${description}\n</skills>`];
-  const prompt = async () => (await h.prep(base)).systemPrompt.join("\n");
-  assert.match(await prompt(), /freehand_context action=skills/);
-  await h.run("access file");
-  const file = await prompt();
-  assert.doesNotMatch(file, /freehand_context/);
-  assert.doesNotMatch(file, /Skill catalog:/);
-  assert.match(file, /- review: Reviews code changes for correctness\./);
-  await h.run("access both");
-  assert.match(await prompt(), /freehand_context action=skills/);
-});
-
-test("descriptive freehand-core exposes the skill descriptions it replaces with a search hint", async (t) => {
-  const h = await host(t, { config: { agents: "main=freehand-core" } });
-  const prompt = await h.prep([stockPrompt]);
-  assert.match(prompt.systemPrompt.join("\n"), /freehand_context action=skills/);
-  const found = j(await h.execute({ action: "skills", query: "maintainability" }));
-  assert.equal(found.status, "prepared");
-  assert.equal(found.results[0].name, "review");
-  assert.match(found.results[0].description, /Reviews code changes/);
-  await h.prep(["unrecognized template"]);
-  assert.equal(j(await h.execute({ action: "skills" })).total, 0);
-});
-
-test("freehand-omp keeps the stock skill listing when the host registry is empty", async (t) => {
+test("freehand-omp keeps the stock skill listing untouched", async (t) => {
   const h = await host(t, { config: { agents: "main=freehand-omp" } });
   const prompt = (await h.prep([stockPrompt])).systemPrompt.join("\n");
+  assert.match(prompt, /# Skills & Rules/);
   assert.match(prompt, /- review: Reviews code changes/);
-  assert.doesNotMatch(prompt, /freehand_context action=skills/);
-  const found = j(await h.execute({ action: "skills", query: "maintainability" }));
-  assert.equal(found.status, "empty-skill-registry");
-  assert.equal(found.total, 0);
-  assert.deepEqual(found.results, []);
+  assert.doesNotMatch(prompt, /Skill catalog:|freehand_context action=skills/);
 });
 
-test("prepareCatalog keeps verified descriptions when the search tool is unavailable", () => {
-  const description = "Reviews code changes for correctness. ".repeat(4).trim();
-  const base = [`<skills>\n- review: ${description}\n</skills>`];
-  const skills = [{ name: "review", description }];
-  const prepared = prepareCatalog(base, skills, false);
-  assert.equal(prepared.blocks, base, "returns the caller's blocks instead of a stripped copy");
-  assert.match(prepared.blocks[0], /- review: Reviews code changes for correctness\./);
-  assert.doesNotMatch(prepared.blocks[0], /Skill catalog:|freehand_context/);
-  assert.equal(prepared.status, "search-tool-unavailable");
-  assert.equal(prepared.rows.length, 1);
-  assert.equal(prepared.diagnostics.matchedRows, 1);
-});
-
-test("prepareCatalog without a visible search tool still refuses unsafe input", () => {
-  const description = "Reviews code changes for correctness. ".repeat(4).trim();
-  const skills = [{ name: "review", description }];
-  const ambiguous = [`<skills>\n- review: ${description}\n</skills>\n<skills>\n- review: ${description}\n</skills>`];
-  const refused = prepareCatalog(ambiguous, skills, false);
-  assert.equal(refused.blocks, ambiguous);
-  assert.equal(refused.status, "ambiguous-xml-skill-block");
-  const base = [`<skills>\n- review: ${description}\n</skills>`];
-  const mismatch = prepareCatalog(base, [{ name: "review", description: "a different description" }], false);
-  assert.equal(mismatch.blocks, base);
-  assert.equal(mismatch.status, "no-verifiable-skill-rows");
-});
-
-test("descriptive prompt and skills actions report the descriptive preparation", async (t) => {
+test("prompt action reports the descriptive preparation", async (t) => {
   const h = await host(t, { config: { agents: "main=freehand-core" } });
   await h.prep([stockPrompt]);
   const viaCommand = j(await h.run("prompt"));
   assert.deepEqual(j(await h.execute({ action: "prompt" })), viaCommand);
   assert.equal(viaCommand.mode, "descriptive");
-  const skills = j(await h.execute({ action: "skills", query: "maintainability" }));
-  assert.equal(skills.status, viaCommand.status);
-  assert.equal(skills.results[0].name, "review");
   await h.prep(["unrecognized template"]);
   const fallback = j(await h.run("prompt"));
   assert.equal(fallback.status, "native-prompt-not-found");
   assert.deepEqual(j(await h.execute({ action: "prompt" })), fallback);
-  const fallbackSkills = j(await h.execute({ action: "skills" }));
-  assert.equal(fallbackSkills.status, fallback.status);
-  assert.equal(fallbackSkills.total, 0);
 });

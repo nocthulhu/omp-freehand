@@ -68,7 +68,6 @@ declare module "@oh-my-pi/pi-coding-agent/session/context-settings" {
 
 declare module "@oh-my-pi/pi-coding-agent/session/settings" {
   export const cfgProvidersCacheWarmingStrategy: FreehandHostSettingHandle;
-  export const cfgSkillful: FreehandHostSettingHandle;
   export const cfgSystemPromptTemplates: FreehandHostSettingHandle;
 }
 

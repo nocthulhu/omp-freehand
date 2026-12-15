@@ -40,7 +40,6 @@ test("schema accepts every new value and rejects malformed values", () => {
   const valid = {
     promptMode: "descriptive",
     promptProjectContext: false,
-    skillMode: "off",
     cues: "off",
     telemetry: "meter",
     contextAccess: "both",
@@ -69,7 +68,6 @@ test("schema accepts every new value and rejects malformed values", () => {
   const rejected = {
     promptMode: "descriptive-ish",
     promptProjectContext: "yes",
-    skillMode: "some",
     cues: "maybe",
     telemetry: "metered",
     contextAccess: "all",
@@ -105,14 +103,14 @@ test("schema accepts every new value and rejects malformed values", () => {
   assert.deepEqual(validateNativePreferences({ progressSilentSeconds: "60" }).ignored, ["progressSilentSeconds"]);
   assert.deepEqual(validateNativePreferences({ progressMaxReminders: "3" }).ignored, ["progressMaxReminders"]);
   assert.deepEqual(validateNativePreferences({ contextReminderInterval: 0 }).ignored, ["contextReminderInterval"]);
-  assert.deepEqual(validateNativePreferences({ skillMode: "compact", mcpMode: "lazy" }).preferences, {
-    skillMode: "compact",
-    mcpMode: "lazy",
-  });
-  assert.equal(resolvePreferences({ skillMode: "compact" }).skillMode, "compact");
-  assert.equal(resolvePreferences({ mcpMode: "lazy" }).mcpMode, "lazy");
-  assert.deepEqual(validateNativePreferences({ mcpMode: "strict" }).preferences, { mcpMode: "strict" });
-  assert.equal(resolvePreferences({ mcpMode: "strict" }).mcpMode, "strict");
+  for (const key of ["skillMode", "mcpMode"]) {
+    assert.equal(key in SETTINGS_SCHEMA, false, key);
+    const dropped = validateNativePreferences({ [key]: "native" });
+    assert.deepEqual(dropped.preferences, {}, key);
+    assert.deepEqual(dropped.ignored, [], `${key} is dropped silently`);
+    assert.equal(key in resolvePreferences({ [key]: "native" }), false, key);
+    assert.ok("error" in parseCustomPresets(`mine=freehand+${key}:native`), key);
+  }
   assert.deepEqual(validateNativePreferences({ editTiming: "cold-only" }).preferences, {
     editTiming: "cold-only",
   });
@@ -136,15 +134,11 @@ test("schema accepts every new value and rejects malformed values", () => {
 });
 test("presets freehand and freehand-core map to the documented runtime shape", () => {
   const unchained = resolvePreferences({ preset: "unchained" });
-  assert.equal(unchained.skillMode, "off");
-  assert.equal(unchained.mcpMode, "native");
   assert.equal(unchained.transcriptScope, "full");
   assert.equal(unchained.autoPrune, "off");
   assert.equal(unchained.cues, "off");
   const freehand = resolvePreferences({ preset: "freehand" });
   assert.equal(freehand.profile, "bash");
-  assert.equal(freehand.skillMode, "catalog");
-  assert.equal(freehand.mcpMode, "native");
   assert.equal(freehand.compactionMode, "freehand");
   assert.equal(freehand.ttsr, "off");
   assert.equal(freehand.intentTracing, "off");
@@ -160,39 +154,25 @@ test("presets freehand and freehand-core map to the documented runtime shape", (
   const core = resolvePreferences({ preset: "freehand-core" });
   assert.equal(core.profile, "hybrid");
   assert.equal(core.contextAccess, "both");
-  assert.equal(core.skillMode, "compact");
-  assert.equal(core.mcpMode, "lazy");
   assert.equal(resolveModeSettings({ preset: "freehand-core" }).compactionReserve, 95);
   assert.deepEqual(resolvePreferences({}), {
     ...resolveModeSettings({}),
     profile: "context",
     promptMode: "normal",
-    skillMode: "native",
     memoryMode: "native",
-    mcpMode: "native",
     autoTelemetry: false,
   });
 });
 
-test("built-in presets pin skillMode and mcpMode", () => {
-  const expected = {
-    unchained: ["off", "native"],
-    freehand: ["catalog", "native"],
-    "freehand-core": ["compact", "lazy"],
-    "freehand-omp": ["compact", "lazy"],
-    raw: ["compact", "lazy"],
-    autonomous: ["compact", "lazy"],
-    headless: ["compact", "lazy"],
-    lite: ["off", "lazy"],
-    worker: ["compact", "lazy"],
-    balanced: ["compact", "native"],
-    guided: ["native", "native"],
-    native: ["native", "native"],
-  };
-  for (const [preset, [skillMode, mcpMode]] of Object.entries(expected)) {
+test("built-in presets no longer expose removed skillMode or mcpMode", () => {
+  for (const preset of [...PRESET_SPECTRUM, "off"]) {
     const resolved = resolvePreferences({ preset });
-    assert.equal(resolved.skillMode, skillMode, preset);
-    assert.equal(resolved.mcpMode, mcpMode, preset);
+    assert.equal("skillMode" in resolved, false, preset);
+    assert.equal("mcpMode" in resolved, false, preset);
+  }
+  for (const bundle of Object.values(PRESETS)) {
+    assert.equal("skillMode" in bundle, false);
+    assert.equal("mcpMode" in bundle, false);
   }
 });
 
@@ -201,8 +181,6 @@ test("freehand-omp, headless, lite and worker resolve to their stated settings a
   const freehandOmp = resolved("freehand-omp");
   assert.equal(freehandOmp.profile, "context");
   assert.equal(freehandOmp.promptMode, "freehand");
-  assert.equal(freehandOmp.skillMode, "compact");
-  assert.equal(freehandOmp.mcpMode, "lazy");
   assert.equal(freehandOmp.memoryMode, "native");
   assert.equal(freehandOmp.telemetry, "meter");
   assert.equal(freehandOmp.cues, "on");
@@ -226,8 +204,6 @@ test("freehand-omp, headless, lite and worker resolve to their stated settings a
   const headless = resolved("headless");
   assert.equal(headless.profile, "context");
   assert.equal(headless.promptMode, "freehand");
-  assert.equal(headless.skillMode, "compact");
-  assert.equal(headless.mcpMode, "lazy");
   assert.equal(headless.memoryMode, "native");
   assert.equal(headless.autoTelemetry, false);
   assert.equal(headless.cues, "off");
@@ -242,8 +218,6 @@ test("freehand-omp, headless, lite and worker resolve to their stated settings a
   assert.equal(lite.profile, "hybrid");
   assert.equal(presetBaseValue("lite", "toolProfile"), "hybrid");
   assert.equal(lite.promptMode, "minimal");
-  assert.equal(lite.skillMode, "off");
-  assert.equal(lite.mcpMode, "lazy");
   assert.equal(lite.memoryMode, "lean");
   assert.equal(lite.autoTelemetry, false);
   assert.equal(lite.cues, "off");
@@ -257,8 +231,6 @@ test("freehand-omp, headless, lite and worker resolve to their stated settings a
   const worker = resolved("worker");
   assert.equal(worker.profile, "context");
   assert.equal(worker.promptMode, "minimal");
-  assert.equal(worker.skillMode, "compact");
-  assert.equal(worker.mcpMode, "lazy");
   assert.equal(worker.memoryMode, "lean");
   assert.equal(worker.autoTelemetry, false);
   assert.equal(worker.cues, "off");
@@ -471,7 +443,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
   const keys = [
     "promptMode",
     "toolProfile",
-    "skillMode",
     "memoryMode",
     "cues",
     "reminders",
@@ -494,7 +465,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "unchained",
       "descriptive",
       "bash",
-      "off",
       "lean",
       "off",
       "off",
@@ -516,7 +486,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "freehand",
       "descriptive",
       "bash",
-      "catalog",
       "lean",
       "on",
       "off",
@@ -538,7 +507,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "freehand-core",
       "descriptive",
       "hybrid",
-      "compact",
       "lean",
       "on",
       "off",
@@ -560,7 +528,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "freehand-omp",
       "freehand",
       "native",
-      "compact",
       "native",
       "on",
       "native",
@@ -582,7 +549,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "raw",
       "raw",
       "native",
-      "compact",
       "native",
       "off",
       "native",
@@ -604,7 +570,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "autonomous",
       "freehand",
       "native",
-      "compact",
       "native",
       "on",
       "native",
@@ -626,7 +591,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "headless",
       "freehand",
       "native",
-      "compact",
       "native",
       "off",
       "native",
@@ -648,7 +612,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "lite",
       "minimal",
       "hybrid",
-      "off",
       "lean",
       "off",
       "native",
@@ -670,7 +633,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "worker",
       "minimal",
       "native",
-      "compact",
       "lean",
       "off",
       "native",
@@ -692,7 +654,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "balanced",
       "minimal",
       "native",
-      "compact",
       "native",
       "on",
       "native",
@@ -715,7 +676,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "normal",
       "native",
       "native",
-      "native",
       "on",
       "native",
       "native",
@@ -735,7 +695,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
     [
       "native",
       "normal",
-      "native",
       "native",
       "native",
       "on",
@@ -759,7 +718,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "normal",
       "native",
       "native",
-      "native",
       "on",
       "native",
       "native",
@@ -780,7 +738,6 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "off",
       "normal",
       "off",
-      "native",
       "native",
       "on",
       "native",
@@ -927,7 +884,8 @@ test("settings form renders documented fields and omits the removed model-bindin
   assert.deepEqual(selectValues(html, "promptMode"), SETTINGS_SCHEMA.promptMode.values);
   assert.doesNotMatch(html, /<select[^>]*name="preset"/, "the removed global preset select is gone");
   assert.equal("preset" in SETTINGS_SCHEMA, false);
-  assert.deepEqual(selectValues(html, "skillMode"), SETTINGS_SCHEMA.skillMode.values);
+  assert.equal("skillMode" in SETTINGS_SCHEMA, false);
+  assert.doesNotMatch(html, /name="skillMode"/);
   assert.deepEqual(selectValues(html, "cues"), ["inherit", "on", "off"]);
   assert.deepEqual(selectValues(html, "contextAccess"), ["inherit", "tool", "file", "both"]);
   assert.deepEqual(selectValues(html, "transcriptScope"), ["inherit", "safe", "full"]);
@@ -962,7 +920,8 @@ test("settings form renders documented fields and omits the removed model-bindin
   assert.deepEqual(selectValues(html, "meterStyle"), ["inherit", "freehand", "percent"]);
   assert.deepEqual(selectValues(html, "editTiming"), ["inherit", "immediate", "cache-aware", "cold-only"]);
   assert.deepEqual(selectValues(html, "mediaEdits"), ["inherit", "drop", "off"]);
-  assert.deepEqual(selectValues(html, "mcpMode"), ["inherit", "native", "lazy", "strict"]);
+  assert.equal("mcpMode" in SETTINGS_SCHEMA, false);
+  assert.doesNotMatch(html, /name="mcpMode"/);
   assert(selectValues(html, "telemetry").includes("meter"));
   const reserve = numberInput(html, "compactionReserve");
   assert.equal(reserve.type, "number");

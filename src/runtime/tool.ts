@@ -38,7 +38,6 @@ import {
 } from "../context.ts";
 import { textTokens } from "../context-economics.ts";
 import { formatTokenCount } from "../format.ts";
-import { searchSkillCatalog } from "../skills.ts";
 import { operationHelp, modelDiscovery } from "../capabilities.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
 import type { createRouting } from "./routing.ts";
@@ -57,10 +56,7 @@ type ToolParams = {
 type ToolDeps = BaseRuntime &
   Pick<ReturnType<typeof createRouting>, "pulseOptions" | "reclaimableReport"> &
   Pick<ReturnType<typeof createUsageEdits>, "reply"> &
-  Pick<
-    ReturnType<typeof createGrants>,
-    "nativeContextStatus" | "activateDynamic" | "effortStatus" | "mcpStatus" | "enableMcpServers"
-  >;
+  Pick<ReturnType<typeof createGrants>, "nativeContextStatus" | "activateDynamic" | "effortStatus">;
 
 export function createContextTool(R: ToolDeps) {
   const pi = R.pi;
@@ -92,17 +88,6 @@ export function createContextTool(R: ToolDeps) {
       if (params.action === "pulse") {
         if (signal?.aborted) return R.reply("Cancelled.");
         return R.reply(await footer(ctx, s, R.pulseOptions(ctx, s)));
-      }
-      if (params.action === "mcp") {
-        try {
-          const sel = normalizeIdSelector(params.id, params.ids);
-          if (sel.ok && sel.kind === "none") {
-            return R.reply(JSON.stringify(R.mcpStatus(s, params.query), null, 2));
-          }
-          return R.reply(JSON.stringify(await R.enableMcpServers(s, params, signal), null, 2));
-        } catch (e) {
-          return R.reply(`MCP operation failed: ${String(e)}`);
-        }
       }
       if (params.action === "tools") {
         try {
@@ -199,41 +184,16 @@ export function createContextTool(R: ToolDeps) {
       }
       return UNHANDLED;
     };
-    const handlePromptSkills = async (ec: ExecCtx) => {
-      const { s, ctx, params, offset } = ec;
+    const handlePromptInfo = async (ec: ExecCtx) => {
+      const { s, ctx, params } = ec;
       if (params.action === "prompt")
         return R.reply(
           JSON.stringify(
-            R.rt(s).descriptive ??
-              s.promptReport ?? { mode: s.skillMode, promptMode: s.promptMode, status: "not-prepared-yet" },
+            R.rt(s).descriptive ?? s.promptReport ?? { promptMode: s.promptMode, status: "not-prepared-yet" },
             null,
             2,
           ),
         );
-      if (params.action === "skills") {
-        const hasQuery = typeof params.query === "string" && params.query.trim().length > 0;
-        const found = searchSkillCatalog(s.catalog, params.query, offset, hasQuery ? 8 : 12);
-        const results = found.results.map((row) => {
-          const desc = row.description;
-          return desc.length > 180 ? { ...row, description: desc.slice(0, 179).trimEnd() + "…" } : row;
-        });
-        return R.reply(
-          JSON.stringify(
-            {
-              mode: s.skillMode,
-              status: R.rt(s).descriptive?.status ?? s.promptReport?.status ?? "not-prepared-yet",
-              query: found.query,
-              total: found.total,
-              offset: found.offset,
-              results,
-              ...(!hasQuery && found.families.length ? { families: found.families } : {}),
-              note: "Only verified catalog entries from the main prompt. Skill descriptions are metadata; read the actual skill through the native read tool before use.",
-            },
-            null,
-            2,
-          ),
-        );
-      }
       if (params.action === "breakdown") return R.reply(JSON.stringify(await breakdown(ctx), null, 2));
 
       return UNHANDLED;
@@ -646,7 +606,7 @@ export function createContextTool(R: ToolDeps) {
       label: "Freehand Context",
       loadMode: R.registeredLoadMode,
       description:
-        'Freehand context controls; keeping stale output trimmed is the model\'s job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. Use freehand_context(action="inspect") after a [FH pulse] when candidates are unclear, freehand_context(action="drop", ids=["<exact id>"]) for strict stale IDs (1–100 per call), freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") for useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; skills/mcp/models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.',
+        'Freehand context controls; keeping stale output trimmed is the model\'s job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. Use freehand_context(action="inspect") after a [FH pulse] when candidates are unclear, freehand_context(action="drop", ids=["<exact id>"]) for strict stale IDs (1–100 per call), freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") for useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.',
       parameters: z.object({
         action: z.enum([
           "inspect",
@@ -661,7 +621,6 @@ export function createContextTool(R: ToolDeps) {
           "recall",
           "restore",
           "reset",
-          "skills",
           "prompt",
           "transcript_export",
           "transcript_apply",
@@ -669,7 +628,6 @@ export function createContextTool(R: ToolDeps) {
           "effort",
           "models",
           "tools",
-          "mcp",
           "help",
           "pulse",
           "history",
@@ -702,7 +660,7 @@ export function createContextTool(R: ToolDeps) {
         if (r1 !== UNHANDLED) return r1;
         const r2 = await handleEffort(ec);
         if (r2 !== UNHANDLED) return r2;
-        const r3 = await handlePromptSkills(ec);
+        const r3 = await handlePromptInfo(ec);
         if (r3 !== UNHANDLED) return r3;
         const branch = ctx.sessionManager.getBranch();
         const savedEdits = readEdits(branch);

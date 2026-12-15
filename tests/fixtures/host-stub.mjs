@@ -1,7 +1,7 @@
 // Test-only stand-in for OMP's own `@oh-my-pi/pi-coding-agent/*` modules, which
 // only exist inside the host. No scoped settings: native overrides report
 // unavailable, matching a host without a settings registry.
-const handle = id => ({ id, get: () => undefined, override: () => {} });
+const handle = id => ({ id, get: () => undefined, override: () => { } });
 export const findScopedSettings = () => undefined;
 export const cfgCompactionThresholdPercent = handle("compaction.thresholdPercent");
 export const cfgCompactionIdleEnabled = handle("compaction.idleEnabled");
@@ -10,7 +10,6 @@ export const cfgCompactionModelThresholdsEnabled = handle("compaction.modelThres
 export const cfgCompactionModelThresholds = handle("compaction.modelThresholds");
 export const cfgCompactionSupersedeReads = handle("compaction.supersedeReads");
 export const cfgCompactionDropUseless = handle("compaction.dropUseless");
-export const cfgSkillful = handle("skillful");
 export const cfgSystemPromptTemplates = handle("systemPromptTemplates");
 export const cfgTodoReminders = handle("todo.reminders");
 export const cfgTodoMidRunNudges = handle("todo.midRunNudges");

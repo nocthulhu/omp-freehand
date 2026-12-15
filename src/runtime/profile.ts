@@ -10,18 +10,10 @@ import {
 import type { Profile, State } from "../common.ts";
 import type { BaseRuntime } from "./context.ts";
 import { OMP_NOTES_TOOLS } from "./edits.ts";
-import { extractMcpServer, isMcpToolRow } from "../mcp-lazy.ts";
 
 const EXTERNAL_SOURCES = new Set(["mcp", "extension", "sdk"]);
 
-type RegistryInfo = { names: Set<string>; external: Set<string>; mcp: Map<string, string> };
-
-function lazyMcpActive(s: State, profile: Profile, toolsWithEval?: readonly string[]): boolean {
-  if (profile === "off" || profile === "custom" || s.contextAccess === "file") return false;
-  if (s.mcpMode === "strict") return true;
-  if (s.mcpMode === "lazy") return !(s.ompEvalNamespaces === true && (toolsWithEval ?? s.original).includes("eval"));
-  return false;
-}
+type RegistryInfo = { names: Set<string>; external: Set<string> };
 
 export interface ToolProfile {
   apply(s: State, profile: Profile, requestedCustom?: string[]): Promise<void>;
@@ -35,17 +27,15 @@ export function createToolProfile(R: BaseRuntime): ToolProfile {
       const rows = pi.getAllTools();
       if (!Array.isArray(rows)) return undefined;
       const names = new Set<string>(),
-        external = new Set<string>(),
-        mcp = new Map<string, string>();
+        external = new Set<string>();
       for (const row of rows) {
         if (typeof row?.name !== "string") continue;
         names.add(row.name);
-        if (isMcpToolRow(row)) mcp.set(row.name, extractMcpServer(row));
         const info = row.sourceInfo;
         const source = info && typeof info === "object" && "source" in info ? info.source : undefined;
         if (typeof source === "string" && EXTERNAL_SOURCES.has(source)) external.add(row.name);
       }
-      return { names, external, mcp };
+      return { names, external };
     } catch {
       return undefined;
     }
@@ -67,16 +57,7 @@ export function createToolProfile(R: BaseRuntime): ToolProfile {
   // custom menu in this session keeps working.
   function syncBaseline(s: State, active: string[], reg: RegistryInfo | undefined): string[] {
     let base: string[];
-    const lazyNow = lazyMcpActive(s, s.profile, [...s.original, ...active]);
-    // Transitioning back from lazy (mcpMode flipped/cleared before apply):
-    // tools Freehand withheld are in s.original + the registry but absent
-    // from the last applied selection. Preserve them so apply can restore
-    // the full baseline instead of treating the withheld selection as native.
-    const withheldMcp =
-      !lazyNow && s.lazyMcpEnabled === undefined && s.appliedTools && reg
-        ? [...reg.mcp.keys()].filter((t) => s.original.includes(t) && !s.appliedTools!.includes(t))
-        : [];
-    if (!isRestricted(s.profile) && !lazyNow && !withheldMcp.length && s.lazyMcpEnabled === undefined) {
+    if (!isRestricted(s.profile)) {
       base = active.filter((t) => t !== TOOL);
       if (s.profile === "context")
         for (const t of s.original) if (MEMORY_TOOLS.has(t) && !base.includes(t)) base.push(t);
@@ -86,17 +67,11 @@ export function createToolProfile(R: BaseRuntime): ToolProfile {
       const activeNow = active.filter((t) => t !== TOOL);
       const unrestricted = !isRestricted(s.profile);
       // Our own dynamic-grant additions count as expected-active and stay in
-      // baseline even before the host reflects them. Confirmed lazy-MCP
-      // enables are already active, so they belong in expected only: if OMP
-      // later deselects them from the active list, they leave the baseline.
+      // baseline even before the host reflects them.
       const own = new Set<string>(s.dynamicGrant && !s.dynamicGrant.revoked ? s.dynamicGrant.added : []);
-      const enabledMcp = new Set<string>();
-      if (lazyNow && reg && s.lazyMcpEnabled?.size)
-        for (const [tool, server] of reg.mcp) if (s.lazyMcpEnabled.has(server)) enabledMcp.add(tool);
       if (s.appliedTools) {
         const expected = new Set(s.appliedTools.filter((t) => t !== TOOL));
         for (const t of own) expected.add(t);
-        for (const t of enabledMcp) expected.add(t);
         const activeSet = new Set(activeNow);
         base = base.filter((t) => !expected.has(t) || activeSet.has(t) || own.has(t));
         if (reg) {
@@ -161,28 +136,12 @@ export function createToolProfile(R: BaseRuntime): ToolProfile {
         (t) => (custom.includes(t) && (!memory(t) || s.memoryMode === "native")) || t === "wait" || t === "yield",
       );
     }
-    // Lazy MCP: withhold deferred MCP tools (servers not enabled this
-    // session) from every profile. Enabled servers keep their tools.
-    // Prune remembered servers to those still in the live registry.
-    const lazyActive = lazyMcpActive(s, profile, native);
-    let lazyEnabled: Set<string> | undefined;
-    if (lazyActive) {
-      if (registry) {
-        const liveServers = new Set(registry.mcp.values());
-        lazyEnabled = new Set(
-          s.lazyMcpEnabled ? [...s.lazyMcpEnabled].filter((server) => liveServers.has(server)) : [],
-        );
-      } else lazyEnabled = s.lazyMcpEnabled ? new Set(s.lazyMcpEnabled) : new Set();
-      if (registry?.mcp.size)
-        native = native.filter((t) => !(registry.mcp.has(t) && !lazyEnabled!.has(registry.mcp.get(t)!)));
-    }
     // contextAccess=file: the transcript file is the only context surface, as in FreeHand.
     const desired = profile === "off" || s.contextAccess === "file" ? native : [...native, TOOL];
     if (before.length !== desired.length || before.some((t, i) => t !== desired[i])) await pi.setActiveTools(desired);
     // Commit our state only after the host accepts the selection.
     s.original = original;
     s.appliedTools = desired.slice();
-    s.lazyMcpEnabled = lazyActive ? lazyEnabled : undefined;
     s.customTools = custom;
     s.profile = profile;
     s.dynamicGrant = undefined;

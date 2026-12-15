@@ -148,8 +148,6 @@ export function createUsageEdits(R: UsageEditsDeps) {
     try {
       const notes = await readOmpSetting(ctx, "compactionExperimentalContextManagement", true);
       if (typeof notes === "boolean") s.ompNotes = notes;
-      const evalNamespaces = await readOmpSetting(ctx, "mcpEvalNamespaces", true);
-      if (typeof evalNamespaces === "boolean") s.ompEvalNamespaces = evalNamespaces;
       const toolsCommands = await readOmpSetting(ctx, "toolsCommands", true);
       if (typeof toolsCommands === "boolean") s.ompToolsCommands = toolsCommands;
       const snapcompact = await readOmpSetting(ctx, "snapcompactToolResults", true);
@@ -175,25 +173,17 @@ export function createUsageEdits(R: UsageEditsDeps) {
   }
   async function refreshOmpNotes(s: State, ctx: HookCtx) {
     const prevNotes = s.ompNotes;
-    const prevEvalNs = s.ompEvalNamespaces;
     await syncOmpSettings(s, ctx);
     const notesChanged =
       s.ompNotes !== undefined &&
       s.ompNotes !== prevNotes &&
       s.profile === "bash" &&
       OMP_NOTES_TOOLS.every((t) => s.original.includes(t));
-    const evalChanged =
-      s.ompEvalNamespaces !== undefined &&
-      s.ompEvalNamespaces !== prevEvalNs &&
-      s.mcpMode === "lazy" &&
-      s.profile !== "off" &&
-      s.profile !== "custom";
-    if (!notesChanged && !evalChanged) return;
+    if (!notesChanged) return;
     try {
       await R.apply(s, s.profile);
     } catch (e) {
       s.ompNotes = prevNotes;
-      s.ompEvalNamespaces = prevEvalNs;
       notifyUI(ctx, `Freehand: tool selection unchanged after OMP notes setting changed: ${String(e)}`, "warning");
     }
   }

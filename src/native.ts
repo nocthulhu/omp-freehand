@@ -37,7 +37,6 @@ export type NativeState = {
   profile: string;
   compactionMode: string;
   compactionReserve: number;
-  skillMode: string;
   reminders: RemindersMode;
   ttsr?: TtsrMode;
   intentTracing?: IntentTracingMode;
@@ -136,7 +135,6 @@ export type HostHandles = {
   shellMinimizerEnabled?: AnyHandle;
   todoMidRunNudges?: AnyHandle;
   cacheWarmingStrategy?: AnyHandle;
-  skillful?: AnyHandle;
   todoReminders?: AnyHandle;
   systemPromptTemplates?: AnyHandle;
   compactionExperimentalContextManagement?: AnyHandle;
@@ -510,12 +508,6 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
         const value = mergeTemplate(h, settings, key, state.promptTemplate);
         if (value) desired.set(TEMPLATE_SETTING, { handle: h.systemPromptTemplates, value });
       }
-      // native leaves OMP's skillful untouched; off disables it; compact,
-      // catalog, and full force skillful=true so OMP renders its enabled
-      // skills even when the user disabled skillful in OMP.
-      if (state.skillMode === "off") desired.set("skillful", { handle: h.skillful, value: false });
-      else if (state.skillMode === "compact" || state.skillMode === "catalog" || state.skillMode === "full")
-        desired.set("skillful", { handle: h.skillful, value: true });
       if (state.reminders === "off") {
         desired.set("todo.reminders", { handle: h.todoReminders, value: false });
         // OMP's own description says reminders=off also disables mid-run nudges,
@@ -621,7 +613,7 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
         ancestor = null;
       }
     }
-    return { restored, promptAffected: restored.includes(TEMPLATE_SETTING) || restored.includes("skillful") };
+    return { restored, promptAffected: restored.includes(TEMPLATE_SETTING) };
   };
 
   const resolveTranscript = async (ctx: NativeContext, sessionId: string): Promise<TranscriptLocation> => {

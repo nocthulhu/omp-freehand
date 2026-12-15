@@ -23,7 +23,6 @@ const options = (more = {}) => ({
   contextAccess: "both",
   meter: true,
   projectContext: true,
-  skills: "native",
   ...more,
 });
 const full = () => buildDescriptivePrompt(base, options());
@@ -143,94 +142,23 @@ test("project, instruction, workstation, memory and user blocks follow the flag"
   );
 });
 
-test("skills native, off, full, and catalog follow Option 3 and search visibility", () => {
-  const offWithSearch = buildDescriptivePrompt(base, options({ skills: "off", contextAccess: "both" }));
-  assert.doesNotMatch(all(offWithSearch.blocks), /<skills>|Skill catalog:|Reviews code changes/);
-  assert.ok(!offWithSearch.report.keptSections.includes("skills"));
-  assert.deepEqual(
-    offWithSearch.catalog.map((r) => r.name),
-    ["review", "test"],
-    "off keeps action=skills searchable when freehand_context is visible",
-  );
-
-  const offFileOnly = buildDescriptivePrompt(base, options({ skills: "off", contextAccess: "file" }));
-  assert.doesNotMatch(all(offFileOnly.blocks), /<skills>|Skill catalog:|Reviews code changes/);
-  assert.deepEqual(offFileOnly.catalog, []);
-
+test("native skill sections pass through untouched", () => {
   const nativeSkills = full();
   assert.match(all(nativeSkills.blocks), /<skills>/);
   assert.match(all(nativeSkills.blocks), /# Skills & Rules/);
   assert.match(all(nativeSkills.blocks), /Reviews code changes for correctness/);
   assert.ok(nativeSkills.report.keptSections.includes("skills"));
 
-  // Native respects OMP omitting <skills> (skillful=false) even if skillBlocks are supplied.
+  // Native respects OMP omitting <skills> (skillful=false): no skills section is synthesized.
   const stockWithoutSkills = base.map((b) => b.replace(/# Skills & Rules[\s\S]*?<\/skills>/, ""));
-  const nativeAbsent = buildDescriptivePrompt(
-    stockWithoutSkills,
-    options({ skills: "native", skillBlocks: ["- review: Reviews code changes"] }),
-  );
+  const nativeAbsent = buildDescriptivePrompt(stockWithoutSkills, options());
   assert.doesNotMatch(all(nativeAbsent.blocks), /<skills>/);
 
-  // Option 3: full with search open automatically compacts instead of duplicating full descriptions.
-  const fullWithSearch = buildDescriptivePrompt(base, options({ skills: "full", contextAccess: "both" }));
-  const fullSearchText = all(fullWithSearch.blocks);
-  assert.match(fullSearchText, /Skill catalog: search the verified descriptions with freehand_context action=skills/);
-  assert.match(fullSearchText, /- review\b/);
-  assert.doesNotMatch(fullSearchText, /Reviews code changes for correctness/);
-  assert.deepEqual(
-    fullWithSearch.catalog.map((r) => r.name),
-    ["review", "test"],
-  );
-
-  // Full with search closed (file-only) keeps the full descriptions and synthesizes if OMP omitted them.
-  const fullFileOnly = buildDescriptivePrompt(
-    stockWithoutSkills,
-    options({
-      skills: "full",
-      contextAccess: "file",
-      skillBlocks: ["- review: Reviews code changes for correctness"],
-    }),
-  );
-  assert.match(all(fullFileOnly.blocks), /Reviews code changes for correctness/);
-  assert.ok(fullFileOnly.report.keptSections.includes("skills"));
-
-  const catalog = buildDescriptivePrompt(base, options({ skills: "catalog" }));
-  const catalogText = all(catalog.blocks);
-  assert.match(catalogText, /<skills>/);
-  assert.match(
-    catalogText,
-    /Skill catalog: search the verified descriptions with freehand_context action=skills and query=<keywords>\./,
-  );
-  assert.match(catalogText, /- review\b/);
-  assert.doesNotMatch(catalogText, /Reviews code changes for correctness/);
-  assert.ok(catalog.report.keptSections.includes("skills"));
-  assert.equal(catalog.report.status, "prepared");
-});
-
-test("catalog keeps verified descriptions when the search tool is file-only", () => {
-  const result = buildDescriptivePrompt(base, options({ skills: "catalog", contextAccess: "file" }));
-  const text = all(result.blocks);
-  assert.match(text, /- review: Reviews code changes for correctness/);
-  assert.match(text, /- test: Runs the project's tests/);
-  assert.doesNotMatch(text, /Skill catalog:/);
-  assert.doesNotMatch(text, /freehand_context action=skills/);
-  assert.deepEqual(result.catalog, []);
-  assert.equal(result.report.status, "prepared-catalog-fallback");
-});
-
-test("catalog can use supplied skill blocks instead of the stock section", () => {
-  const long = "A supplied skill description with enough detail to be projected. ".repeat(12);
-  const result = buildDescriptivePrompt(
-    base,
-    options({
-      skills: "catalog",
-      skillBlocks: [`<skills>\n- extra: ${long}\n</skills>`],
-    }),
-  );
-  const text = all(result.blocks);
-  assert.match(text, /- extra\b/);
-  assert.doesNotMatch(text, /A supplied skill description with enough detail/);
-  assert.equal(result.report.status, "prepared");
+  // Host-supplied skill blocks are preserved verbatim.
+  const supplied = "<skills>\n- extra: A supplied skill description\n</skills>";
+  const withSupplied = buildDescriptivePrompt([...base, supplied], options());
+  assert.match(all(withSupplied.blocks), /- extra: A supplied skill description/);
+  assert.ok(withSupplied.report.keptSections.includes("skills"));
 });
 
 test("unexpected input falls back unchanged with an explanatory status", () => {
@@ -258,8 +186,8 @@ test("preparation is deterministic and idempotent", () => {
   assert.ok(repeated.blocks[0].startsWith("You are a coding agent running in OMP."));
 });
 
-test("native template body is prefix-first and template-syntax safe; the stock skills loop is full/catalog only", () => {
-  const fullText = descriptiveTemplateText(options({ skills: "full" }));
+test("native template body is prefix-first and template-syntax safe; the stock skills loop stays", () => {
+  const fullText = descriptiveTemplateText(options());
   assert.ok(fullText.startsWith("You are a coding agent running in OMP."));
   const body = fullText.split("\n\n{% if skills %}")[0];
   assert.doesNotMatch(body, /\{\{|\{%/);
@@ -268,8 +196,6 @@ test("native template body is prefix-first and template-syntax safe; the stock s
     fullText,
     /\{% for skill in skills %\}\n- \{\{ skill\.name \}\}: \{\{ skill\.description \}\}\n\{% endfor %\}/,
   );
-  assert.match(descriptiveTemplateText(options({ skills: "catalog" })), /\{% for skill in skills %\}/);
-  assert.doesNotMatch(descriptiveTemplateText(options({ skills: "off" })), /\{\{|\{%/);
   assert.throws(
     () => descriptiveTemplateText(options({ transcriptPath: "C:/{{not-a-variable}}/transcript.md" })),
     /template syntax/,
@@ -280,14 +206,15 @@ test("native template writes once and rewrites only when its content changes", (
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fh-template-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, DESCRIPTIVE_TEMPLATE_FILENAME);
-  assert.equal(writeDescriptiveTemplate(file, options({ skills: "full" })).status, "written");
+  assert.equal(writeDescriptiveTemplate(file, options()).status, "written");
   const first = fs.readFileSync(file, "utf8");
   assert.ok(first.startsWith("You are a coding agent running in OMP."));
   assert.match(first, /\{% for skill in skills %\}/);
-  assert.equal(writeDescriptiveTemplate(file, options({ skills: "full" })).status, "unchanged");
-  assert.equal(writeDescriptiveTemplate(file, options({ skills: "off" })).status, "written");
+  assert.equal(writeDescriptiveTemplate(file, options()).status, "unchanged");
+  assert.equal(writeDescriptiveTemplate(file, options({ contextAccess: "file" })).status, "written");
   const changed = fs.readFileSync(file, "utf8");
-  assert.doesNotMatch(changed, /\{\{|\{%/);
+  assert.notEqual(changed, first);
+  assert.match(changed, /\{% for skill in skills %\}/);
   assert.match(changed, /tools available are whatever is active/);
 });
 
@@ -319,24 +246,22 @@ test("a native descriptive block still filters residual project context, critica
 test("already-descriptive and stock-base paths produce equivalent output", () => {
   const skillsOnly = stockPrompt.replace(/\n<generic-rules>[\s\S]*?<\/domain-rules>\n/, "\n");
   const fixtures = [skillsOnly, projectContext, memoryContext, userInstructions, unknownContext];
-  for (const skills of ["full", "catalog", "off"]) {
-    const stock = buildDescriptivePrompt(fixtures, options({ skills }));
-    const skillBlock = stock.blocks.find((block) => block.includes("<skills>"));
-    const native = [
-      skillBlock ? `${stock.blocks[0]}\n\n${skillBlock}` : stock.blocks[0],
-      projectContext,
-      memoryContext,
-      userInstructions,
-      unknownContext,
-    ];
-    const already = buildDescriptivePrompt(native, options({ skills }));
-    assert.deepEqual(already.blocks, stock.blocks, `skills=${skills}`);
-    assert.equal(already.report.status, "already-descriptive");
-  }
+  const stock = buildDescriptivePrompt(fixtures, options());
+  const skillBlock = stock.blocks.find((block) => block.includes("<skills>"));
+  const native = [
+    skillBlock ? `${stock.blocks[0]}\n\n${skillBlock}` : stock.blocks[0],
+    projectContext,
+    memoryContext,
+    userInstructions,
+    unknownContext,
+  ];
+  const already = buildDescriptivePrompt(native, options());
+  assert.deepEqual(already.blocks, stock.blocks);
+  assert.equal(already.report.status, "already-descriptive");
   const stockOffContext = buildDescriptivePrompt(fixtures, options({ projectContext: false }));
-  const skillBlock = stockOffContext.blocks.find((block) => block.includes("<skills>"));
+  const offSkillBlock = stockOffContext.blocks.find((block) => block.includes("<skills>"));
   const nativeOffContext = [
-    skillBlock ? `${stockOffContext.blocks[0]}\n\n${skillBlock}` : stockOffContext.blocks[0],
+    offSkillBlock ? `${stockOffContext.blocks[0]}\n\n${offSkillBlock}` : stockOffContext.blocks[0],
     projectContext,
     memoryContext,
     userInstructions,
