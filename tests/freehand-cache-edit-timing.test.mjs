@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { host, msg, result } from "./helpers/freehand-host.mjs";
+import { host, msg, result, j } from "./helpers/freehand-host.mjs";
 
 // Mock native adapter exposing the OMP settings that widen the cache window and
 // declare append-only context.
@@ -215,4 +215,41 @@ test("providerAppendOnlyContext auto matches Anthropic and DeepSeek providers fo
   );
   deepseek.ctx.model = { ...deepseek.ctx.model, id: "other-model" };
   assert.ok(dropped(await deepseek.observe(), "big"), "cold cache releases the append-only held edit");
+});
+
+test("meter preset observes cold cache on the model-switch turn, then a warm same-model request reports non-cold economics", async (t) => {
+  const h = await host(t, { config: { agents: "main=freehand-omp" } });
+  h.branch.push({ id: "r-big", type: "message", message: result("big", "read", "X".repeat(40_000)) });
+  h.ctx.model = { ...h.ctx.model, id: "other-model" };
+  await h.prep();
+  await h.observe();
+  const cold = j(await h.execute({ action: "inspect" })).reclaimable.economics;
+  assert.equal(cold.cold, true);
+  assert.equal(cold.reason, "cold-cache");
+  const first = await h.toolResult();
+  assert.match(first.additionalContext, /Cache is cold now/);
+  await h.turn();
+  await h.prep();
+  await h.observe();
+  const warm = j(await h.execute({ action: "inspect" })).reclaimable.economics;
+  assert.equal(warm.cold, false);
+  assert.notEqual(warm.reason, "cold-cache");
+});
+
+test("adaptive telemetry clears a pending cold cache when the switch turn has no cleanup alert", async (t) => {
+  const h = await host(t, {
+    config: { customPresets: "fx=native+contextReminders:off+telemetry:adaptive", agents: "main=fx" },
+  });
+  h.ctx.model = { ...h.ctx.model, id: "other-model" };
+  await h.prep();
+  await h.observe();
+  const first = await h.toolResult({ toolName: "read" });
+  assert.equal(first, undefined, "under 8k reclaimable does not alert on the switch turn");
+  await h.turn();
+  h.branch.push({ id: "r-big", type: "message", message: result("big", "read", "X".repeat(40_000)) });
+  await h.prep();
+  await h.observe();
+  const later = j(await h.execute({ action: "inspect" })).reclaimable.economics;
+  assert.equal(later.cold, false);
+  assert.notEqual(later.reason, "cold-cache");
 });

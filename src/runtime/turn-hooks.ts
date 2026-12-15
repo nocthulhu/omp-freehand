@@ -203,9 +203,15 @@ export function createTurnHooks(R: TurnHooksDeps) {
   // Record an outbound provider request for cache-aware edit timing. Stamp
   // only after the decisions for that request have read the previous stamp,
   // so cache expiry and model switches are judged against the prior request.
-  function stampLastRequest(r: FileRuntime, ctx: HookCtx) {
+  function stampLastRequest(s: State, r: FileRuntime, ctx: HookCtx) {
+    const currentModel = modelKey(ctx);
+    // A same-model request means the first request after a model switch already
+    // landed, so the post-switch cold-cache window is over. Do not clear it on
+    // the first request itself: the turn's tool_result still needs the cold signal.
+    if (s.coldCachePending && currentModel && r.lastRequestModel === currentModel && r.lastRequestAt !== undefined)
+      s.coldCachePending = false;
     r.lastRequestAt = Date.now();
-    r.lastRequestModel = modelKey(ctx) ?? r.lastRequestModel ?? null;
+    r.lastRequestModel = currentModel ?? r.lastRequestModel ?? null;
   }
 
   // Track the in-flight native turn index for the meter. turn_start fires before
@@ -426,6 +432,10 @@ export function createTurnHooks(R: TurnHooksDeps) {
             r.lastMeterObservedTurn = s.observedTurns + 1;
             r.lastMeterRun = r.meterRun;
             s.telemetryPrepared++;
+            if (s.coldCachePending) {
+              if (meterObservation?.alert.reason === "cold-cache") R.observeCleanupOpportunity(s, true);
+              s.coldCachePending = false;
+            }
           }
         }
         existingText = r.meterCache?.text ?? undefined;
@@ -467,6 +477,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
               const { alert } = obs;
               if (!alert.triggered) {
                 s.lastAlertKey = undefined;
+                if (s.coldCachePending) s.coldCachePending = false;
               } else {
                 const alertKey = R.adaptiveAlertKeyOf(obs);
                 if (s.lastAlertKey !== alertKey) {
@@ -577,7 +588,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
       }
     }
     if (s.editsPaused) {
-      stampLastRequest(r, ctx);
+      stampLastRequest(s, r, ctx);
       return finish(input);
     }
     const edits = R.timedToolEdits(s, ctx, input, branch, scanned.edits);
@@ -585,7 +596,7 @@ export function createTurnHooks(R: TurnHooksDeps) {
     // after timedToolEdits judged held edits against the previous request:
     // the first request after cache expiry or a model switch is still cold,
     // and later requests in the same turn read this stamp as warm.
-    stampLastRequest(r, ctx);
+    stampLastRequest(s, r, ctx);
     if (s.layout) rememberContextSource(s.layout, input, edits);
     if (!edits.size) {
       if (ctx.model?.api === "antigravity-acp" && assistantAllowed(s, ctx))
