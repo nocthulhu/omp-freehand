@@ -1,6 +1,6 @@
 {
   "name": "omp-freehand",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "module",
   "description": "Native-first model autonomy and reversible context management for OMP",
   "license": "MIT",
@@ -116,10 +116,11 @@
         "values": [
           "inherit",
           "native",
-          "lazy"
+          "lazy",
+          "strict"
         ],
         "default": "inherit",
-        "description": "Whether top-level MCP server tools load upfront or stay deferred behind a compact server index until enabled via freehand_context action=mcp. When Context access hides freehand_context, MCP tools stay native so none are stranded. inherit: Use the value from the active preset; if the preset sets none, Native. native: Keeps every MCP server tool OMP selected active from the start of the session. lazy: Holds top-level MCP server tools off the active tool list, advertises deferred servers in one line, and lets the model enable servers on demand via freehand_context action=mcp."
+        "description": "Whether top-level MCP server tools load upfront or stay deferred behind a compact server index until enabled via freehand_context action=mcp. Lazy yields to OMP's own MCP deferral when eval is active; Strict always defers. When Context access hides freehand_context, MCP tools stay native so none are stranded. inherit: Use the value from the active preset; if the preset sets none, Native. native: Keeps every MCP server tool OMP selected active from the start of the session. lazy: Defers top-level MCP tool schemas until enabled via freehand_context action=mcp, advertising deferred servers in one line. Yields to OMP mcp.evalNamespaces when eval is active, since OMP already keeps MCP tools off the top-level schema. strict: Withholds MCP server tools from the active tool list until enabled via freehand_context action=mcp, even when OMP mcp.evalNamespaces is active."
       },
       "cues": {
         "type": "enum",
@@ -184,7 +185,7 @@
           "periodic"
         ],
         "default": "inherit",
-        "description": "Optional model-facing reminders about context pressure, for the active main session only. They ride on the next model request after tool calls, never start a new inference, and are never sent while context edits are paused or when a telemetry, Policy cue or cleanup hint already covers the same batch. Separate from Todo reminders and from telemetry pulses. inherit: Use the value from the active preset; if the preset sets none, Off. off: No context reminders are added, even when the window fills or repeated cleanup would help. Todo reminders, telemetry pulses and Policy cues are unaffected. adaptive: A reminder is added only when at least 8k stale tokens (or 2% of the window, if larger) can be removed and the cleanup pays for its cache rebuild: the cache is cold, pressure is at the telemetry threshold, or the rebuild repays within the expected remaining requests (at least 10, and about as many as the session has already made). It fires again when the reason changes, the removable amount doubles or pressure climbs into a higher ten-point band, and after Adaptive reminder repeat tool rounds while cleanup still pays. When the model's prices are known, the reminder states the measured cost. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule. periodic: A reminder is added every Context reminder interval completed assistant tool rounds (rounds, not individual tools), whether or not pressure has built up. Best for long runs where you want regular housekeeping prompts; choose Off or Adaptive if fixed prompts would feel like noise."
+        "description": "Optional model-facing reminders about context pressure, for the active main session only. They ride on the next model request after tool calls, never start a new inference, and are never sent while context edits are paused or when a telemetry, Policy cue or cleanup hint already covers the same batch. Separate from Todo reminders and from telemetry pulses. inherit: Use the value from the active preset; if the preset sets none, Off. off: No context reminders are added, even when the window fills or repeated cleanup would help. Todo reminders, telemetry pulses and Policy cues are unaffected. adaptive: A reminder is added only when at least 8k stale tokens (or 2% of the window, if larger) can be removed and the cleanup pays for its cache rebuild: the cache is cold (5 minutes by default, or 1 hour when OMP cache keepalive, long retention, or idle warming is active), pressure is at the telemetry threshold, or the rebuild repays within the expected remaining requests (10–100, counted since the last compaction). It fires again when the reason changes, the removable amount doubles or pressure climbs into a higher ten-point band, and after Adaptive reminder repeat tool rounds while cleanup still pays. When the model's prices are known, the reminder states the measured cost. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule. periodic: A reminder is added every Context reminder interval completed assistant tool rounds (rounds, not individual tools), whether or not pressure has built up. Best for long runs where you want regular housekeeping prompts; choose Off or Adaptive if fixed prompts would feel like noise."
       },
       "contextReminderInterval": {
         "type": "number",
@@ -270,10 +271,11 @@
         "values": [
           "inherit",
           "immediate",
-          "cache-aware"
+          "cache-aware",
+          "cold-only"
         ],
         "default": "inherit",
-        "description": "When the model's context edits reach the model, whether made with freehand_context or in the transcript file. An edit changes history from that point on, so the provider's prompt cache is rebuilt from there. inherit: Use the value from the active preset; if the preset sets none, Immediate. immediate: Every edit applies at the next request, as in FreeHand. cache-aware: While the cache is warm (same model, last request under 5 minutes ago), an edit is held unless it touches only the last ~8k tokens or its removed tokens repay the cache rebuild within the expected remaining requests: at least 10, and about as many as the session has already made. The rebuild uses the model's cache-write and cache-read prices when known. Held edits apply once the cache goes cold or they pay off."
+        "description": "When the model's context edits reach the model, whether made with freehand_context or in the transcript file. An edit changes history from that point on, so the provider's prompt cache is rebuilt from there. inherit: Use the value from the active preset; if the preset sets none, Immediate. immediate: Every edit applies at the next request, as in FreeHand. cache-aware: While the cache is warm (5 minutes by default, or 1 hour when OMP cache keepalive, long retention, or idle warming is active), an edit is held unless it touches only the last ~8k tokens or its removed tokens repay the cache rebuild within the expected remaining requests (10–100, counted since the last compaction). Also defers warm prefix mutations when OMP provider.appendOnlyContext is active unless under pressure or cold. Held edits apply once the cache goes cold or they pay off. cold-only: Holds all context edits while the prompt cache is warm unless context reaches the pressure threshold; applies them once the cache goes cold or after a model switch. Opt-in maximum prefix-cache purity on any provider."
       },
       "telemetryInterval": {
         "type": "number",
@@ -313,6 +315,16 @@
         ],
         "default": "inherit",
         "description": "Whether saved context edits (drops, shortenings, transcript edits) are applied to what the model is sent. inherit: Use the value from the active preset; if the preset sets none, Enabled. enabled: Saved edits are applied. paused: The model sees the original history; edits stay saved and apply again when re-enabled (/freehand edits resume)."
+      },
+      "mediaEdits": {
+        "type": "enum",
+        "values": [
+          "inherit",
+          "drop",
+          "off"
+        ],
+        "default": "inherit",
+        "description": "Whether image or snapcompacted visual tool results may be dropped to a reversible marker via freehand_context drop. Original images always remain in branch history for restore; inspect always surfaces non-text sizes either way. inherit: Use the value from the active preset; if the preset sets none, Drop. drop: Image and snapcompacted tool results are eligible for freehand_context drop (replacing them with a reversible marker while keeping raw images in branch history for restore). off: Only text-only tool results may be dropped; image and snapcompacted visual tool results remain read-only (still shown in inspect with nonTextBlocks and mediaBytes)."
       },
       "discovery": {
         "type": "enum",

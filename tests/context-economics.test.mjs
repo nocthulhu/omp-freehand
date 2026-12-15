@@ -4,10 +4,14 @@ import {
   adaptiveCleanupAlertKey,
   adaptiveCleanupThreshold,
   assessCleanupEconomics,
+  CACHE_LONG_WARM_MS,
+  CACHE_WARM_MS,
   cacheIsCold,
   cachePrices,
+  cacheWarmWindowMs,
   countRecordedRequests,
   expectedRemainingRequests,
+  MAX_HORIZON_REQUESTS,
   paybackPhrase,
   textTokens,
 } from "../src/context-economics.ts";
@@ -41,7 +45,7 @@ test("worked example: Opus-class prices, 259k stale tokens with a 329k tail", ()
     cost: OPUS,
     requestsSoFar: 1300,
   });
-  assert.equal(established.expectedRemainingRequests, 1300);
+  assert.equal(established.expectedRemainingRequests, 100);
   assert.equal(established.pays, true);
   assert.equal(established.reason, "pays-back");
 });
@@ -135,6 +139,43 @@ test("pressure, a small tail and payback each make cleanup pay; pressure wins th
   assert.equal(both.reason, "pressure");
 });
 
+test("append-only caching defers warm cleanups until the cache is cold or under pressure", () => {
+  const paying = assessCleanupEconomics({ removedTokens: 10_000, tailTokens: 10_000, cost: OPUS, requestsSoFar: 1000 });
+  assert.equal(paying.pays, true);
+  assert.equal(paying.reason, "pays-back");
+  const deferred = assessCleanupEconomics({
+    removedTokens: 10_000,
+    tailTokens: 10_000,
+    cost: OPUS,
+    requestsSoFar: 1000,
+    appendOnly: true,
+  });
+  assert.equal(deferred.pays, false);
+  assert.equal(deferred.reason, "not-yet");
+  const small = assessCleanupEconomics({ removedTokens: 1_000, tailTokens: 8_192, appendOnly: true });
+  assert.equal(small.pays, false, "tail-small is also deferred");
+  assert.equal(small.reason, "not-yet");
+  const cold = assessCleanupEconomics({
+    removedTokens: 10_000,
+    tailTokens: 10_000,
+    cost: OPUS,
+    cold: true,
+    appendOnly: true,
+  });
+  assert.equal(cold.pays, true);
+  assert.equal(cold.reason, "cold-cache");
+  const pressure = assessCleanupEconomics({
+    removedTokens: 10_000,
+    tailTokens: 10_000,
+    cost: OPUS,
+    pressure: 80,
+    pressureThreshold: 60,
+    appendOnly: true,
+  });
+  assert.equal(pressure.pays, true);
+  assert.equal(pressure.reason, "pressure");
+});
+
 test("cachePrices sanitizes invalid fields and falls back per field", () => {
   const sanitized = cachePrices({ input: 4, cacheRead: -1, cacheWrite: Number.NaN });
   assert.deepEqual(
@@ -161,12 +202,39 @@ test("warm cache means the same model within five minutes; anything unknown is c
   assert.equal(cacheIsCold({ ...warm, model: null, now: 1 }), true);
 });
 
-test("horizon: expected remaining requests are at least ten and track requests so far", () => {
+test("horizon: expected remaining requests are at least ten, track requests so far and cap at one hundred", () => {
   assert.equal(expectedRemainingRequests(undefined), 10);
   assert.equal(expectedRemainingRequests(3), 10);
-  assert.equal(expectedRemainingRequests(1300), 1300);
+  assert.equal(expectedRemainingRequests(1300), MAX_HORIZON_REQUESTS);
+  assert.equal(expectedRemainingRequests(4576), 100);
   assert.equal(expectedRemainingRequests(-5), 10);
   assert.equal(expectedRemainingRequests(Number.NaN), 10);
+});
+
+test("cache warm window follows retention, keepalive and idle warming settings", () => {
+  assert.equal(cacheWarmWindowMs(), CACHE_WARM_MS);
+  assert.equal(cacheWarmWindowMs({ cacheRetention: "none" }), 0);
+  assert.equal(cacheWarmWindowMs({ cacheRetention: "long" }), CACHE_LONG_WARM_MS);
+  assert.equal(cacheWarmWindowMs({ cacheRetention: "short" }), CACHE_WARM_MS);
+  assert.equal(cacheWarmWindowMs({ cacheRetention: "short", cacheWarming: "idle" }), CACHE_LONG_WARM_MS);
+  assert.equal(cacheWarmWindowMs({ cacheWarming: "idle" }), CACHE_LONG_WARM_MS);
+  assert.equal(
+    cacheWarmWindowMs({ model: "anthropic/claude-sonnet", anthropicCacheKeepalive: true }),
+    CACHE_LONG_WARM_MS,
+  );
+  assert.equal(
+    cacheWarmWindowMs({ model: "openai/gpt", anthropicCacheKeepalive: true }),
+    CACHE_WARM_MS,
+    "keepalive only extends Anthropic models",
+  );
+  assert.equal(cacheWarmWindowMs({ model: "anthropic/claude-sonnet" }), CACHE_WARM_MS);
+});
+
+test("cacheIsCold honors a warm window override and treats a zero window as always cold", () => {
+  const state = { model: "a/m", lastModel: "a/m", lastRequestAt: 0, now: 30 * 60 * 1000 };
+  assert.equal(cacheIsCold(state), true);
+  assert.equal(cacheIsCold({ ...state, warmWindowMs: CACHE_LONG_WARM_MS }), false);
+  assert.equal(cacheIsCold({ ...state, warmWindowMs: 0 }), true);
 });
 
 test("token estimate is ceil(UTF-8 bytes / 4); empty text is zero", () => {
@@ -221,6 +289,24 @@ test("countRecordedRequests counts assistant messages that carry a usage object"
   ];
   assert.equal(countRecordedRequests(branch), 2);
   assert.equal(countRecordedRequests(null), null);
+});
+
+test("countRecordedRequests resets after the latest compaction or rollover boundary", () => {
+  const assistant = (usage = {}) => ({ type: "message", message: { role: "assistant", usage } });
+  assert.equal(countRecordedRequests([assistant(), assistant(), { type: "compaction" }, assistant()]), 1);
+  assert.equal(
+    countRecordedRequests([
+      assistant(),
+      { type: "branch_summary" },
+      assistant(),
+      { type: "context_rollover" },
+      assistant(),
+      assistant(),
+    ]),
+    2,
+    "the latest boundary wins",
+  );
+  assert.equal(countRecordedRequests([assistant(), { type: "compaction" }, { type: "custom" }]), 0);
 });
 
 test("formatters: compact tokens, dollars, counts and payback phrases", () => {

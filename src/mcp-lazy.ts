@@ -1,8 +1,9 @@
-export type McpMode = "native" | "lazy";
+export type McpMode = "native" | "lazy" | "strict";
 
 export type McpToolRow = {
   name: string;
   description?: string;
+  mcpServerName?: unknown;
   sourceInfo?: { source?: unknown; server?: unknown; serverName?: unknown; id?: unknown };
 };
 
@@ -33,6 +34,9 @@ export function isMcpToolRow(row: unknown): row is McpToolRow {
 }
 
 export function extractMcpServer(row: McpToolRow): string {
+  const fromRow = nonEmptyTrimmed(row.mcpServerName);
+  if (fromRow !== undefined) return fromRow;
+
   const fromSourceInfo =
     nonEmptyTrimmed(row.sourceInfo?.server) ??
     nonEmptyTrimmed(row.sourceInfo?.serverName) ??
@@ -41,6 +45,9 @@ export function extractMcpServer(row: McpToolRow): string {
 
   const doubleUnderscore = /^mcp__([^_]+(?:_[^_]+)*)__/i.exec(row.name);
   if (doubleUnderscore) return doubleUnderscore[1];
+
+  const ompSingleSeparator = /^mcp__([a-z0-9-]+)_/i.exec(row.name);
+  if (ompSingleSeparator) return ompSingleSeparator[1];
 
   const singleUnderscore = /^mcp_([a-z0-9-]+)_/i.exec(row.name);
   if (singleUnderscore) return singleUnderscore[1];
@@ -89,13 +96,19 @@ export function groupMcpTools(
   return { servers, allMcpTools, toolToServer, deferred, enabled };
 }
 
-export function formatDeferredMcpHint(deferred: readonly McpServerGroup[], toolName: string): string {
+export function formatDeferredMcpHint(
+  deferred: readonly McpServerGroup[],
+  toolName: string,
+  invocationStyle: "tool" | "command" = "tool",
+): string {
   if (!deferred.length) return "";
   const parts = deferred
     .slice(0, 20)
     .map((g) => `${g.server} (${g.deferredCount} ${g.deferredCount === 1 ? "tool" : "tools"})`);
   if (deferred.length > 20) parts.push(`+${deferred.length - 20} more`);
-  return `Deferred MCP servers (enable when needed via ${toolName} action=mcp ids=["<server>"]): ${parts.join(", ")}.`;
+  const how =
+    invocationStyle === "command" ? `${toolName} mcp --id <server>` : `${toolName} action=mcp ids=["<server>"]`;
+  return `Deferred MCP servers (enable when needed via ${how}): ${parts.join(", ")}.`;
 }
 
 export function searchMcpServers(groups: readonly McpServerGroup[], queryRaw: unknown): McpServerGroup[] {

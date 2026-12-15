@@ -499,6 +499,61 @@ test("searchSkillCatalog prefers covering every query term and breaks ties towar
   );
 });
 
+function verunexFamilyCatalog() {
+  return [
+    {
+      name: "verunex-realization-verification",
+      description: "Realization verification workflow confirming implemented slices against acceptance criteria.",
+    },
+    {
+      name: "verunex-postgres-verification",
+      description: "Verification of database migrations with a disposable postgres instance.",
+    },
+    {
+      name: "verunex-parallel-slice-implementation",
+      description:
+        "Parallel slice implementation with shared-file coordination across agents and disposable postgres checks.",
+    },
+    {
+      name: "verunex-postgres-disposable-phase",
+      description: "Phase workflow provisioning a disposable postgres database for implementation testing.",
+    },
+    ...Array.from({ length: 65 }, (_, i) => ({
+      name: `verunex-family-${String(i).padStart(2, "0")}`,
+      description: "Shared family helper for generic workflows and housekeeping.",
+    })),
+  ];
+}
+
+test("searchSkillCatalog prunes broad family noise and ranks distinctive multi-token coverage first", () => {
+  const catalog = verunexFamilyCatalog();
+  assert.equal(searchSkillCatalog(catalog, "verunex").total, catalog.length, "single-token search is unchanged");
+
+  const found = searchSkillCatalog(catalog, "verunex realization verification");
+  assert.equal(found.results[0].name, "verunex-realization-verification");
+  const names = found.results.map((entry) => entry.name);
+  assert.ok(names.includes("verunex-postgres-verification"));
+  assert.ok(
+    names.indexOf("verunex-realization-verification") < names.indexOf("verunex-postgres-verification"),
+    "realization + verification outranks postgres + verification",
+  );
+  assert.ok(found.total < 10, `expected a tight result set, got ${found.total}`);
+  assert.ok(!names.some((name) => name.startsWith("verunex-family-")), "single-token family noise is pruned");
+});
+
+test("searchSkillCatalog keeps multi-token family queries tight", () => {
+  const catalog = verunexFamilyCatalog();
+  const found = searchSkillCatalog(catalog, "verunex phase implementation parallel slice postgres disposable");
+  assert.equal(found.results[0].name, "verunex-parallel-slice-implementation");
+  assert.ok(found.total <= 5, `expected a tight result set, got ${found.total}`);
+  assert.ok(
+    !found.results.some((entry) => entry.name.startsWith("verunex-family-")),
+    "family members matching only the shared prefix are pruned",
+  );
+  const names = found.results.map((entry) => entry.name);
+  assert.ok(names.includes("verunex-postgres-disposable-phase"));
+});
+
 // 4. prepareCatalog compact -----------------------------------------------------------
 
 test("prepareCatalog compact folds XML skills and returns every verified row with scope and family", (t) => {

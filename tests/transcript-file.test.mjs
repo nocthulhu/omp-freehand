@@ -738,9 +738,10 @@ test("cache-aware decision prices the rebuild with cacheWrite, extends the horiz
     ...priced,
     requestsSoFar: 500,
   });
-  assert.equal(longSession.apply, true, "500 requests of horizon repay the rebuild");
+  assert.equal(longSession.apply, true, "the capped 100-request horizon still repays the ~46-request rebuild");
   assert.equal(longSession.reason, "break-even");
-  assert.equal(longSession.expectedRemainingRequests, 500);
+  // MAX_HORIZON_REQUESTS = 100 caps the horizon even in very long sessions.
+  assert.equal(longSession.expectedRemainingRequests, 100);
   // No write premium: the rebuild is priced at the input price, which is cheaper than cacheWrite 6.25.
   const noPremium = cacheEditDecision({
     doc: doc(entries),
@@ -755,6 +756,89 @@ test("cache-aware decision prices the rebuild with cacheWrite, extends the horiz
   const unpriced = cacheEditDecision({ doc: doc(entries), changes: changes(edited), ...warm });
   assert.equal(unpriced.priceSource, "default");
   assert.equal(unpriced.expectedRemainingRequests, 10);
+});
+
+test("cache-aware decision honors a longer warm window and append-only context", () => {
+  const row = (id, body) => ({ id, role: "toolResult", group: `g:${id}`, editable: true, tool: "read", text: body });
+  const doc = (entries) => ({ version: 1, scope: "safe", instructions: "x", entries, hash: "" });
+  const changes = (extra) => ({
+    status: "changed",
+    toolEdits: [],
+    omitGroups: [],
+    restoreGroups: [],
+    notes: [],
+    textEdits: [],
+    notesChanged: false,
+    noteDrops: [],
+    ...extra,
+  });
+  const entries = [row("t1", "x".repeat(400))];
+  for (let index = 0; index < 10; index++) entries.push(row(`e${index}`, "y".repeat(20_000)));
+  const edited = { toolEdits: [{ id: "t1", replacement: "[FH t1; recall]\nshort" }] };
+  const base = { model: "anthropic/claude", lastModel: "anthropic/claude", lastRequestAt: 1_000 };
+  const tenMinutesLater = 1_000 + 10 * 60 * 1000;
+
+  // Default 5-minute window: ten minutes later the cache is cold, so the edit applies.
+  const expired = cacheEditDecision({
+    doc: doc(entries),
+    changes: changes(edited),
+    ...base,
+    now: tenMinutesLater,
+  });
+  assert.equal(expired.cold, true);
+  assert.equal(expired.reason, "cold-cache");
+  assert.equal(expired.apply, true);
+
+  // Keepalive-style 60-minute window: still warm at ten minutes, so the costly edit defers.
+  const keepalive = cacheEditDecision({
+    doc: doc(entries),
+    changes: changes(edited),
+    ...base,
+    now: tenMinutesLater,
+    warmWindowMs: 3_600_000,
+  });
+  assert.equal(keepalive.cold, false);
+  assert.equal(keepalive.apply, false);
+  assert.equal(keepalive.reason, "deferred");
+
+  // Append-only context defers warm prefix mutations when not under pressure, even
+  // when the edit would pay back within the horizon or the tail is small.
+  const payingEntries = [row("t1", "x".repeat(40_000)), row("e0", "y".repeat(80_000))];
+  const paying = { ...base, requestsSoFar: 500, now: 2_000 };
+  assert.equal(cacheEditDecision({ doc: doc(payingEntries), changes: changes(edited), ...paying }).apply, true);
+  const appendOnlyWarm = cacheEditDecision({
+    doc: doc(payingEntries),
+    changes: changes(edited),
+    ...paying,
+    appendOnly: true,
+  });
+  assert.equal(appendOnlyWarm.cold, false);
+  assert.equal(appendOnlyWarm.apply, false);
+  assert.equal(appendOnlyWarm.reason, "deferred");
+  const shortTail = [row("t1", "x".repeat(400)), row("e0", "y".repeat(400))];
+  assert.equal(
+    cacheEditDecision({
+      doc: doc(shortTail),
+      changes: changes(edited),
+      ...base,
+      now: 2_000,
+      appendOnly: true,
+    }).apply,
+    false,
+    "append-only also defers a small tail while warm",
+  );
+
+  // A cold cache has no warm prefix to break, so append-only allows the edit.
+  const appendOnlyCold = cacheEditDecision({
+    doc: doc(entries),
+    changes: changes(edited),
+    ...paying,
+    lastModel: "other/model",
+    appendOnly: true,
+  });
+  assert.equal(appendOnlyCold.cold, true);
+  assert.equal(appendOnlyCold.apply, true);
+  assert.equal(appendOnlyCold.reason, "cold-cache");
 });
 
 test("cache-aware tail excludes what the same batch removes, and keeps the replacement that is rewritten", () => {

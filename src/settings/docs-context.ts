@@ -56,7 +56,13 @@ export const contextDocs = {
         name: "Cache-aware",
         description: "Hold edits that cost more than they save",
         detail:
-          "While the cache is warm (same model, last request under 5 minutes ago), an edit is held unless it touches only the last ~8k tokens or its removed tokens repay the cache rebuild within the expected remaining requests: at least 10, and about as many as the session has already made. The rebuild uses the model's cache-write and cache-read prices when known. Held edits apply once the cache goes cold or they pay off.",
+          "While the cache is warm (5 minutes by default, or 1 hour when OMP cache keepalive, long retention, or idle warming is active), an edit is held unless it touches only the last ~8k tokens or its removed tokens repay the cache rebuild within the expected remaining requests (10–100, counted since the last compaction). Also defers warm prefix mutations when OMP provider.appendOnlyContext is active unless under pressure or cold. Held edits apply once the cache goes cold or they pay off.",
+      },
+      "cold-only": {
+        name: "Cold only",
+        description: "Never mutate a warm prefix cache",
+        detail:
+          "Holds all context edits while the prompt cache is warm unless context reaches the pressure threshold; applies them once the cache goes cold or after a model switch. Opt-in maximum prefix-cache purity on any provider.",
       },
     },
   },
@@ -71,6 +77,25 @@ export const contextDocs = {
         description: "Send original history",
         detail:
           "The model sees the original history; edits stay saved and apply again when re-enabled (/freehand edits resume).",
+      },
+    },
+  },
+  mediaEdits: {
+    label: "Media tool edits",
+    help: "Whether image or snapcompacted visual tool results may be dropped to a reversible marker via freehand_context drop. Original images always remain in branch history for restore; inspect always surfaces non-text sizes either way.",
+    choices: {
+      inherit: inherit("Drop"),
+      drop: {
+        name: "Drop",
+        description: "Allow dropping image/snapcompact tool results",
+        detail:
+          "Image and snapcompacted tool results are eligible for freehand_context drop (replacing them with a reversible marker while keeping raw images in branch history for restore).",
+      },
+      off: {
+        name: "Off",
+        description: "Text-only tool edits",
+        detail:
+          "Only text-only tool results may be dropped; image and snapcompacted visual tool results remain read-only (still shown in inspect with nonTextBlocks and mediaBytes).",
       },
     },
   },

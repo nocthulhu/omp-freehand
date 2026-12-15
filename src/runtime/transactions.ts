@@ -3,7 +3,7 @@ import { measureContextEdit, latestRecordedRequest } from "../resources.ts";
 import type { ContextEditMeasurement, RecordedRequest } from "../resources.ts";
 import { notifyUI } from "../ui.ts";
 import type { State } from "../common.ts";
-import { isResult, textOnly, readEdits, ASSISTANT_ID } from "../context.ts";
+import { isResult, isDroppableResult, readEdits, ASSISTANT_ID } from "../context.ts";
 import { readStructural, applyStructural } from "../transcript.ts";
 import type { AdoptResult } from "../transcript.ts";
 import {
@@ -53,7 +53,7 @@ export function createTransactions(R: BaseRuntime) {
       if (
         !isResult(m) ||
         ASSISTANT_ID.test(m.toolCallId) ||
-        !textOnly(m) ||
+        !isDroppableResult(m) ||
         !edits.has(m.toolCallId) ||
         ambiguous?.has(m.toolCallId)
       )

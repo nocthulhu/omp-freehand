@@ -70,6 +70,7 @@ type TurnHooksDeps = BaseRuntime &
     | "adaptiveAlertKeyOf"
     | "reminderPlan"
     | "claimReminders"
+    | "invocationStyleOf"
   > &
   Pick<ReturnType<typeof createMode>, "syncNative"> &
   Pick<
@@ -147,11 +148,11 @@ export function createTurnHooks(R: TurnHooksDeps) {
         if (res.status === "changed") {
           // cache-aware: defer an edit whose cache rebuild does not pay back within the
           // expected remaining requests. The model's file content stays untouched.
-          if (s.editTiming === "cache-aware" && res.changes) {
+          if ((s.editTiming === "cache-aware" || s.editTiming === "cold-only") && res.changes) {
             const decision = cacheEditDecision({
               doc: r.lastDoc,
               changes: res.changes,
-              ...cacheDecisionContext(ctx, r, branch),
+              ...cacheDecisionContext(ctx, r, branch, s),
             });
             if (!decision.apply) {
               r.deferred = true;
@@ -733,7 +734,10 @@ export function createTurnHooks(R: TurnHooksDeps) {
       return;
     }
     const effort = R.effortStatus(s, ctx);
-    const policy = `Context hygiene is the model's job: when a [Freehand context] reminder or an alerted [FH pulse] appears, clean stale tool output in one batch at a natural break, because stale tokens are re-read and billed on every request. Never drop constraints or evidence still needed. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context(action="inspect"). Use freehand_context(action="drop", ids=["<exact id>"]) only for strict stale IDs, freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") to keep useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
+    const invokeStyle = R.invocationStyleOf(s);
+    const policyTool = `Context hygiene is the model's job: when a [Freehand context] reminder or an alerted [FH pulse] appears, clean stale tool output in one batch at a natural break, because stale tokens are re-read and billed on every request. Never drop constraints or evidence still needed. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context(action="inspect"). Use freehand_context(action="drop", ids=["<exact id>"]) only for strict stale IDs, freehand_context(action="shorten", id="<exact id>", summary="<faithful summary>") to keep useful evidence, and freehand_context(action="recall", id="<exact id>") before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
+    const policyCommand = `Context hygiene is the model's job: when a [Freehand context] reminder or an alerted [FH pulse] appears, clean stale tool output in one batch at a natural break, because stale tokens are re-read and billed on every request. Never drop constraints or evidence still needed. Use help for operations. After a [FH pulse], if candidates are unclear, use freehand_context inspect. Use freehand_context drop --ids '["<exact id>"]' only for strict stale IDs, freehand_context shorten --id "<exact id>" --summary "<faithful summary>" to keep useful evidence, and freehand_context recall --id "<exact id>" before re-running a tool. A model switch leaves a cold cache; the same actions may help. Edits are reversible and may affect cache. Unknown usage is not zero. Preserve user/project constraints; delegate when useful.`;
+    const policy = invokeStyle === "command" ? policyCommand : policyTool;
     const fr = rt(s);
     if (s.contextAccess && s.contextAccess !== "tool") {
       // Edits made between prompts (by the model's last turn or the user) apply now;
@@ -776,9 +780,12 @@ export function createTurnHooks(R: TurnHooksDeps) {
     const toolVisible = s.contextAccess !== "file";
     const effortHint =
       toolVisible && effort.enabled && effort.allowed.length
-        ? ` Optional: freehand_context action=effort level=<${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.`
+        ? invokeStyle === "command"
+          ? ` Optional: freehand_context effort --level <${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.`
+          : ` Optional: freehand_context action=effort level=<${effort.allowed.join("|")}> adjusts the session reasoning level for subsequent requests; use only if useful.`
         : "";
-    const mcpHint = toolVisible && s.mcpMode === "lazy" ? formatDeferredMcpHint(R.mcpStatus(s).deferred, TOOL) : "";
+    const mcpStatus = toolVisible && (s.mcpMode === "lazy" || s.mcpMode === "strict") ? R.mcpStatus(s) : null;
+    const mcpHint = mcpStatus?.active ? formatDeferredMcpHint(mcpStatus.deferred, TOOL, invokeStyle) : "";
     // Cues own Freehand's guidance paragraph. With the transcript file as the only surface
     // it describes the file instead of freehand_context; cues=off sends no guidance.
     const transcriptAt = fr.localUrl ?? fr.path ?? "local://freehand-transcript.json";

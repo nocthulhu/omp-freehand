@@ -182,18 +182,27 @@ test("a cached skill catalog only recommends the context tool while it is availa
   assert.match(await prompt(), /freehand_context action=skills/);
 });
 
-test("descriptive presets expose the skill descriptions they replace with a search hint", async (t) => {
-  for (const preset of ["freehand-core", "freehand-omp"]) {
-    const h = await host(t, { config: { agents: `main=${preset}` } });
-    const prompt = await h.prep([stockPrompt]);
-    assert.match(prompt.systemPrompt.join("\n"), /freehand_context action=skills/);
-    const found = j(await h.execute({ action: "skills", query: "maintainability" }));
-    assert.equal(found.status, "prepared");
-    assert.equal(found.results[0].name, "review");
-    assert.match(found.results[0].description, /Reviews code changes/);
-    await h.prep(["unrecognized template"]);
-    assert.equal(j(await h.execute({ action: "skills" })).total, 0);
-  }
+test("descriptive freehand-core exposes the skill descriptions it replaces with a search hint", async (t) => {
+  const h = await host(t, { config: { agents: "main=freehand-core" } });
+  const prompt = await h.prep([stockPrompt]);
+  assert.match(prompt.systemPrompt.join("\n"), /freehand_context action=skills/);
+  const found = j(await h.execute({ action: "skills", query: "maintainability" }));
+  assert.equal(found.status, "prepared");
+  assert.equal(found.results[0].name, "review");
+  assert.match(found.results[0].description, /Reviews code changes/);
+  await h.prep(["unrecognized template"]);
+  assert.equal(j(await h.execute({ action: "skills" })).total, 0);
+});
+
+test("freehand-omp keeps the stock skill listing when the host registry is empty", async (t) => {
+  const h = await host(t, { config: { agents: "main=freehand-omp" } });
+  const prompt = (await h.prep([stockPrompt])).systemPrompt.join("\n");
+  assert.match(prompt, /- review: Reviews code changes/);
+  assert.doesNotMatch(prompt, /freehand_context action=skills/);
+  const found = j(await h.execute({ action: "skills", query: "maintainability" }));
+  assert.equal(found.status, "empty-skill-registry");
+  assert.equal(found.total, 0);
+  assert.deepEqual(found.results, []);
 });
 
 test("prepareCatalog keeps verified descriptions when the search tool is unavailable", () => {

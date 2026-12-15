@@ -1,5 +1,14 @@
 import { usageFrom, resourceLedger, treeResources, footer } from "../resources.ts";
-import { TOOL, ENTRY, BATCH_ENTRY, isEffort, liveReport, breakdown, allowedEfforts } from "../common.ts";
+import {
+  TOOL,
+  ENTRY,
+  BATCH_ENTRY,
+  isEffort,
+  liveReport,
+  breakdown,
+  allowedEfforts,
+  normalizeIdSelector,
+} from "../common.ts";
 import type { Edit, Result, State } from "../common.ts";
 import {
   isResult,
@@ -8,6 +17,11 @@ import {
   textOnly,
   readEdits,
   markerFor,
+  droppableEligible,
+  hasImageBlock,
+  nonTextBlockCount,
+  mediaBytesEstimate,
+  previewOf,
   ASSISTANT_ID,
   recordedAssistants,
   assistantAllowed,
@@ -81,7 +95,8 @@ export function createContextTool(R: ToolDeps) {
       }
       if (params.action === "mcp") {
         try {
-          if (params.id === undefined && params.ids === undefined) {
+          const sel = normalizeIdSelector(params.id, params.ids);
+          if (sel.ok && sel.kind === "none") {
             return R.reply(JSON.stringify(R.mcpStatus(s, params.query), null, 2));
           }
           return R.reply(JSON.stringify(await R.enableMcpServers(s, params, signal), null, 2));
@@ -196,7 +211,12 @@ export function createContextTool(R: ToolDeps) {
           ),
         );
       if (params.action === "skills") {
-        const found = searchSkillCatalog(s.catalog, params.query, offset, 12);
+        const hasQuery = typeof params.query === "string" && params.query.trim().length > 0;
+        const found = searchSkillCatalog(s.catalog, params.query, offset, hasQuery ? 8 : 12);
+        const results = found.results.map((row) => {
+          const desc = row.description;
+          return desc.length > 180 ? { ...row, description: desc.slice(0, 179).trimEnd() + "…" } : row;
+        });
         return R.reply(
           JSON.stringify(
             {
@@ -205,8 +225,8 @@ export function createContextTool(R: ToolDeps) {
               query: found.query,
               total: found.total,
               offset: found.offset,
-              results: found.results,
-              ...(found.families.length ? { families: found.families } : {}),
+              results,
+              ...(!hasQuery && found.families.length ? { families: found.families } : {}),
               note: "Only verified catalog entries from the main prompt. Skill descriptions are metadata; read the actual skill through the native read tool before use.",
             },
             null,
@@ -299,18 +319,68 @@ export function createContextTool(R: ToolDeps) {
     const handleInspectMeter = async (ec: FullExecCtx) => {
       const { s, ctx, params, signal, offset, branch, savedEdits, edits } = ec;
       if (params.action === "inspect" || params.action === "meter") {
-        const editableIds = new Set(s.editsPaused ? [] : eligible(s).map((m) => m.toolCallId));
-        const rows = s.active
-          .map((m) => ({
-            id: m.toolCallId,
-            tool: m.toolName,
-            chars: textOf(m).length,
-            visibleChars: edits.get(m.toolCallId)?.length ?? textOf(m).length,
-            edited: edits.has(m.toolCallId),
-            savedEdit: savedEdits.has(m.toolCallId),
-            editable: editableIds.has(m.toolCallId),
-          }))
-          .sort((a, b) => b.visibleChars - a.visibleChars);
+        const editableIds = new Set(s.editsPaused ? [] : droppableEligible(s).map((m) => m.toolCallId));
+        type Row = {
+          id: string;
+          tool: string;
+          chars: number;
+          visibleChars: number;
+          edited: boolean;
+          savedEdit: boolean;
+          editable: boolean;
+          preview: string;
+          nonTextBlocks?: number;
+          mediaBytes?: number;
+        };
+        const rows: Row[] = s.active
+          .map((m) => {
+            const text = textOf(m);
+            const editedText = edits.get(m.toolCallId);
+            const nonTextBlocks = nonTextBlockCount(m);
+            return {
+              id: m.toolCallId,
+              tool: m.toolName,
+              chars: text.length,
+              visibleChars: editedText?.length ?? text.length,
+              edited: edits.has(m.toolCallId),
+              savedEdit: savedEdits.has(m.toolCallId),
+              editable: editableIds.has(m.toolCallId),
+              preview: previewOf(editedText ?? text, 64),
+              ...(nonTextBlocks > 0
+                ? {
+                    nonTextBlocks,
+                    mediaBytes: edits.has(m.toolCallId) ? 0 : mediaBytesEstimate(m),
+                  }
+                : {}),
+            };
+          })
+          .sort((a, b) => b.visibleChars + (b.mediaBytes ?? 0) - (a.visibleChars + (a.mediaBytes ?? 0)));
+        const estimatedTextCharsRemoved = rows.reduce((n, r) => n + r.chars - r.visibleChars, 0);
+        if (params.action === "inspect")
+          return R.reply(
+            JSON.stringify(
+              {
+                profile: s.profile,
+                contextEdits: { mode: s.editsPaused ? "paused" : "active", saved: savedEdits.size },
+                context: await ctx.getContextUsage?.(),
+                reclaimable: await R.reclaimableReport(ctx, s, edits),
+                estimatedTextCharsRemoved,
+                assistantEdits: {
+                  enabled: assistantAllowed(s, ctx),
+                  saved: [...savedEdits.keys()].filter((id) => ASSISTANT_ID.test(id)).length,
+                },
+                total: rows.length,
+                offset,
+                pageSize: 25,
+                returned: rows.slice(offset, offset + 25).length,
+                nextOffset: offset + 25 < rows.length ? offset + 25 : null,
+                results: rows.slice(offset, offset + 25),
+                note: "Use action=meter for full prompt, effort, usage, and resource telemetry.",
+              },
+              null,
+              2,
+            ),
+          );
         return R.reply(
           JSON.stringify(
             {
@@ -321,14 +391,13 @@ export function createContextTool(R: ToolDeps) {
               effort: R.effortStatus(s, ctx),
               usage: usageFrom(branch),
               resources: resourceLedger(ctx),
-              ...(params.action === "meter"
-                ? { treeResources: treeResources(ctx, signal, offset), nativeContext: R.nativeContextStatus(s, ctx) }
-                : {}),
+              treeResources: treeResources(ctx, signal, offset),
+              nativeContext: R.nativeContextStatus(s, ctx),
               liveUsage: liveReport(s),
               elapsedSinceLoadSeconds: Math.round((Date.now() - s.started) / 1000),
               usageScope:
                 "usage is assistant-only on current branch; resources is the separate native indexed session ledger; treeResources is an alternative call-record view. Never add these views. Context is OMP's estimate, not exact post-edit wire tokens.",
-              estimatedTextCharsRemoved: rows.reduce((n, r) => n + r.chars - r.visibleChars, 0),
+              estimatedTextCharsRemoved,
               assistantEdits: {
                 enabled: assistantAllowed(s, ctx),
                 saved: [...savedEdits.keys()].filter((id) => ASSISTANT_ID.test(id)).length,
@@ -340,17 +409,6 @@ export function createContextTool(R: ToolDeps) {
                       )
                     : 0,
               },
-              ...(params.action === "inspect"
-                ? {
-                    reclaimable: await R.reclaimableReport(ctx, s, edits),
-                    total: rows.length,
-                    offset,
-                    pageSize: 25,
-                    returned: rows.slice(offset, offset + 25).length,
-                    nextOffset: offset + 25 < rows.length ? offset + 25 : null,
-                    results: rows.slice(offset, offset + 25),
-                  }
-                : {}),
             },
             null,
             2,
@@ -371,18 +429,19 @@ export function createContextTool(R: ToolDeps) {
         let ids: string[];
         if (params.action === "reset") ids = [...savedEdits.keys()];
         else {
-          const one = typeof params.id === "string" && params.id.trim() ? params.id : undefined;
-          const many = Array.isArray(params.ids) && params.ids.length ? params.ids : undefined;
-          if (
-            (one && many) ||
-            (!one && !many) ||
-            (many &&
-              (many.length > 100 ||
-                many.some((x) => typeof x !== "string" || !x.trim()) ||
-                new Set(many).size !== many.length))
-          )
-            return R.reply("Supply id or 1–100 distinct exact IDs, not both.");
-          ids = one ? [one] : many!;
+          const sel = normalizeIdSelector(params.id, params.ids);
+          if (!sel.ok || sel.kind === "none") return R.reply("Supply id or 1–100 distinct exact IDs, not both.");
+          if (sel.kind === "single") ids = [sel.id];
+          else {
+            const many = sel.ids;
+            if (
+              many.length > 100 ||
+              many.some((x) => typeof x !== "string" || !x.trim()) ||
+              new Set(many).size !== many.length
+            )
+              return R.reply("Supply id or 1–100 distinct exact IDs, not both.");
+            ids = many as string[];
+          }
           if (ids.some((id) => !savedEdits.has(id)))
             return R.reply("No edit for one or more selected IDs; nothing restored.");
         }
@@ -402,15 +461,16 @@ export function createContextTool(R: ToolDeps) {
       return UNHANDLED;
     };
     const handleBatchDrop = async (ec: FullExecCtx) => {
-      const { s, params, branch, savedEdits } = ec;
+      const { s, params, branch, savedEdits, edits } = ec;
       if (params.action === "drop" && Array.isArray(params.ids) && params.ids.length) {
-        if (params.id !== undefined) return R.reply("Supply id or ids, not both.");
+        const sel = normalizeIdSelector(params.id, params.ids);
+        if (!sel.ok) return R.reply("Supply id or ids, not both.");
         const ids = params.ids;
         if (ids.length > 100 || ids.some((x) => typeof x !== "string" || !x.trim()) || new Set(ids).size !== ids.length)
           return R.reply("Supply 1–100 distinct exact IDs.");
         // Apply every applicable ID in one journal entry; report the rest by reason.
         const active = new Map(s.active.map((m) => [m.toolCallId, m]));
-        const eligibleNow = new Set(eligible(s));
+        const droppableNow = new Set(droppableEligible(s));
         const resultCounts = new Map<string, number>();
         for (const e of branch.filter(isMessageEntry))
           resultCounts.set(e.message.toolCallId, (resultCounts.get(e.message.toolCallId) ?? 0) + 1);
@@ -419,19 +479,23 @@ export function createContextTool(R: ToolDeps) {
         let droppedTokens = 0;
         for (const id of ids) {
           const current = active.get(id);
-          const visible = current ? textOf(current) : "";
+          const isMedia = current ? !textOnly(current) && hasImageBlock(current) : false;
+          const currentVisible = edits.get(id) ?? (current ? textOf(current) : "");
+          const marker = markerFor(id);
           let skip: string | null = null;
           if (ASSISTANT_ID.test(id)) skip = "assistant";
-          else if (!current || !eligibleNow.has(current) || (resultCounts.get(id) ?? 0) > 1) skip = "not-eligible";
-          else if (savedEdits.has(id)) skip = "already-edited";
-          else if (visible.length <= 120) skip = "too-small";
-          else if (markerFor(id).length >= visible.length) skip = "would-not-reduce";
+          else if (!current || !droppableNow.has(current) || (resultCounts.get(id) ?? 0) > 1) skip = "not-eligible";
+          else if (savedEdits.has(id) && currentVisible === marker) skip = "already-edited";
+          else if (!isMedia && !savedEdits.has(id) && currentVisible.length <= 120) skip = "too-small";
+          else if (!isMedia && marker.length >= currentVisible.length) skip = "would-not-reduce";
+          else if (isMedia && savedEdits.has(id) && marker.length >= currentVisible.length) skip = "would-not-reduce";
           if (skip) {
             skipped[skip] = (skipped[skip] ?? 0) + 1;
             continue;
           }
           applicable.push(id);
-          droppedTokens += Math.max(0, textTokens(visible) - textTokens(markerFor(id)));
+          const mediaTokens = isMedia && !savedEdits.has(id) ? Math.ceil(mediaBytesEstimate(current!) / 4) : 0;
+          droppedTokens += Math.max(0, textTokens(currentVisible) - textTokens(marker)) + mediaTokens;
         }
         const label: Record<string, string> = {
           assistant: "assistant message",
@@ -458,9 +522,13 @@ export function createContextTool(R: ToolDeps) {
           for (const id of applicable) set.add(id);
           const dropped = `${applicable.length} ${applicable.length === 1 ? "result" : "results"}`;
           const skip = skippedCount ? `; skipped ${skippedCount}: ${skippedText}` : "";
-          return R.reply(
-            `Dropped ${dropped} (≈${formatTokenCount(droppedTokens)} tokens)${skip}.${s.editTiming === "cache-aware" ? " Edit timing is cache-aware, so the drop reaches the model once the cache is cold or it pays back its cache rebuild; the meter reports a held edit." : ""}`,
-          );
+          const timingNotice =
+            s.editTiming === "cache-aware"
+              ? " Edit timing is cache-aware, so the drop reaches the model once the cache is cold or it pays back its cache rebuild; the meter reports a held edit."
+              : s.editTiming === "cold-only"
+                ? " Edit timing is cold-only, so it reaches the model once the cache is cold or pressure reaches the threshold; the meter reports a held edit."
+                : "";
+          return R.reply(`Dropped ${dropped} (≈${formatTokenCount(droppedTokens)} tokens)${skip}.${timingNotice}`);
         } finally {
           s.transcriptBusy = false;
         }
@@ -468,8 +536,8 @@ export function createContextTool(R: ToolDeps) {
       return UNHANDLED;
     };
     const handleSingleEdit = async (ec: FullExecCtx) => {
-      const { s, ctx, params, offset, branch, edits } = ec;
-      const id = params.id;
+      const { s, ctx, params, offset, branch, savedEdits, edits } = ec;
+      const id = typeof params.id === "string" ? params.id.trim() : "";
       if (!id) return R.reply("Provide a tool result ID from inspect.");
       if (ASSISTANT_ID.test(id)) {
         const originals = recordedAssistants(branch);
@@ -502,7 +570,8 @@ export function createContextTool(R: ToolDeps) {
           );
         const current = s.assistantRows?.find((r) => r.id === id && r.fingerprint === row.fingerprint);
         if (!current) return R.reply("Choose an active eligible historical assistant message from assistant_inspect.");
-        if (params.ids?.length) return R.reply("Assistant shorten requires one exact id.");
+        if (Array.isArray(params.ids) && params.ids.length > 0)
+          return R.reply("Assistant shorten requires one exact id.");
         const summary = params.summary?.trim() ?? "";
         if (!summary) return R.reply("Provide a nonempty faithful summary.");
         const replacement = `${markerFor(id)}\n${summary}`;
@@ -539,13 +608,22 @@ export function createContextTool(R: ToolDeps) {
           `Original text: chars [${start}, ${end}) of ${full.length}; returned=${end - start}; nextOffset=${end < full.length ? end : "none"}; non-text blocks not returned.\n${full.slice(start, end)}`,
         );
       }
-      if (!current || !eligible(s).includes(current) || originals.length > 1)
-        return R.reply("Choose an active text-only tool result with an unambiguous ID.");
+      const currentEligible =
+        current !== undefined &&
+        (params.action === "drop" ? droppableEligible(s).includes(current) : eligible(s).includes(current));
+      if (!current || !currentEligible || originals.length > 1)
+        return R.reply(
+          params.action === "drop"
+            ? "Choose an active droppable tool result with an unambiguous ID."
+            : "Choose an active text-only tool result with an unambiguous ID.",
+        );
       const marker = markerFor(id);
       const summary = params.summary?.trim() ?? "";
       if (params.action === "shorten" && !summary) return R.reply("Provide a nonempty summary.");
       const replacement = params.action === "drop" ? marker : `${marker}\n${summary}`;
-      if (replacement.length >= (edits.get(id)?.length ?? textOf(current).length))
+      const isMediaDrop =
+        params.action === "drop" && !savedEdits.has(id) && !textOnly(current) && hasImageBlock(current);
+      if (!isMediaDrop && replacement.length >= (edits.get(id)?.length ?? textOf(current).length))
         return R.reply("Replacement would not reduce visible text.");
       s.transcriptBusy = true;
       try {
@@ -555,7 +633,9 @@ export function createContextTool(R: ToolDeps) {
         return R.reply(
           s.editTiming === "cache-aware"
             ? "Saved; raw history and tool pairing preserved. Edit timing is cache-aware, so it reaches the model once the cache is cold or the edit pays back its cache rebuild; the meter reports a held edit."
-            : "Saved for subsequent requests; raw history and tool pairing preserved.",
+            : s.editTiming === "cold-only"
+              ? "Saved; raw history and tool pairing preserved. Edit timing is cold-only, so it reaches the model once the cache is cold or pressure reaches the threshold; the meter reports a held edit."
+              : "Saved for subsequent requests; raw history and tool pairing preserved.",
         );
       } finally {
         s.transcriptBusy = false;

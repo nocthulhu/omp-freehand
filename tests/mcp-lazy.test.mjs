@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import path from "node:path";
 import { host, j } from "./helpers/freehand-host.mjs";
 import {
   extractMcpServer,
@@ -39,6 +40,27 @@ const lazyHost = (t, suffix = "") =>
     config: { customPresets: `probe=native+mcpMode:lazy${suffix}`, agents: "main=probe" },
     nativeTools: NATIVE_TOOLS,
     toolSources: TOOL_SOURCES,
+  });
+
+const mcpEvalNativeAdapter = () => ({
+  ompSetting: async (_ctx, key) => (key === "mcpEvalNamespaces" ? true : null),
+  sync: async () => ({ available: true, applied: [], cleared: [] }),
+  clear: async () => [],
+  isolate: async () => ({ restored: [], promptAffected: false }),
+  resolveTranscript: async (ctx) => ({
+    path: path.join(ctx.cwd ?? ".", "freehand-transcript.json"),
+    location: "temp",
+    address: "unused",
+    root: null,
+  }),
+});
+
+const evalMcpHost = (t, mode, { withEval = true } = {}) =>
+  host(t, {
+    config: { customPresets: `probe=native+mcpMode:${mode}`, agents: "main=probe" },
+    nativeTools: [...(withEval ? ["eval"] : []), ...NATIVE_TOOLS],
+    toolSources: TOOL_SOURCES,
+    nativeAdapter: mcpEvalNativeAdapter,
   });
 
 const promptText = async (h) => (await h.prep()).systemPrompt.join("\n");
@@ -110,6 +132,19 @@ test("extractMcpServer prefers sourceInfo server > serverName > id, then the too
   assert.equal(extractMcpServer({ name: "mcp" }), "mcp");
 });
 
+test("extractMcpServer prioritizes mcpServerName and parses OMP and Claude Code mcp__ names", () => {
+  assert.equal(
+    extractMcpServer({
+      name: "mcp__chrome_devtools_mcp_click",
+      mcpServerName: "chrome_devtools_mcp",
+      sourceInfo: { source: "mcp" },
+    }),
+    "chrome_devtools_mcp",
+  );
+  assert.equal(extractMcpServer({ name: "mcp__verunex_get_status", sourceInfo: { source: "mcp" } }), "verunex");
+  assert.equal(extractMcpServer({ name: "mcp__my_server__do_thing", sourceInfo: { source: "mcp" } }), "my_server");
+});
+
 test("groupMcpTools strictly excludes non-baseline tools and counts active vs deferred", () => {
   const long = "x".repeat(200);
   const rows = [
@@ -168,6 +203,10 @@ test("formatDeferredMcpHint is empty without deferred servers, singular/plural a
   assert.equal(
     formatDeferredMcpHint([mkGroup("github", 1)], "freehand_context"),
     'Deferred MCP servers (enable when needed via freehand_context action=mcp ids=["<server>"]): github (1 tool).',
+  );
+  assert.equal(
+    formatDeferredMcpHint([mkGroup("github", 1)], "freehand_context", "command"),
+    "Deferred MCP servers (enable when needed via freehand_context mcp --id <server>): github (1 tool).",
   );
   assert.match(
     formatDeferredMcpHint([mkGroup("github", 2), mkGroup("postgres", 1)], "freehand_context"),
@@ -411,4 +450,105 @@ test("a late-connecting MCP server is captured into the baseline and deferred; d
   assert.equal(status.totalTools, 4);
   assert.doesNotMatch(JSON.stringify(status), /slack/, "disconnected server leaves mcpStatus cleanly");
   for (const name of SLACK_TOOLS) assert(!h.selection.includes(name));
+});
+
+test("action=mcp empty strict-schema defaults return status and single selections enable cleanly", async (t) => {
+  const h = await lazyHost(t);
+  const status = j(await h.execute({ action: "mcp", id: "", ids: [], query: "", offset: 0, summary: "", level: "" }));
+  assert.equal(status.mode, "lazy");
+  assert.equal(status.active, true);
+  assert.deepEqual(deferredServers(status), ["github", "postgres"]);
+
+  const byId = j(await h.execute({ action: "mcp", id: "github", ids: [] }));
+  assert.equal(byId.changed, true);
+  assert.deepEqual(byId.addedTools, GITHUB_TOOLS);
+  for (const name of GITHUB_TOOLS) assert(h.selection.includes(name), `${name} enabled by id`);
+  for (const name of POSTGRES_TOOLS) assert(!h.selection.includes(name), `${name} stays deferred`);
+
+  const byIds = j(await h.execute({ action: "mcp", id: "", ids: ["postgres"] }));
+  assert.equal(byIds.changed, true);
+  assert.deepEqual(byIds.addedTools, POSTGRES_TOOLS);
+  for (const name of MCP_TOOLS) assert(h.selection.includes(name), `${name} enabled`);
+});
+
+test("mcpStatus.note advertises action=mcp ids selector", async (t) => {
+  const h = await lazyHost(t);
+  const status = j(await h.execute({ action: "mcp" }));
+  assert.match(status.note, /action=mcp, ids=\["<server>"\]/);
+  assert.doesNotMatch(status.note, /operation=enable/);
+});
+
+test("lazy mcpMode yields to OMP mcp.evalNamespaces when eval is active", async (t) => {
+  const h = await evalMcpHost(t, "lazy");
+  for (const name of MCP_TOOLS) assert(h.selection.includes(name), `${name} stays active under eval namespaces`);
+  assert(h.selection.includes("eval"), "eval stays active");
+
+  const status = j(await h.execute({ action: "mcp" }));
+  assert.equal(status.mode, "lazy");
+  assert.equal(status.active, false);
+  assert.match(status.note, /mcp\.evalNamespaces/);
+  assert.match(status.note, /mcpMode=strict/);
+
+  const prompt = (await h.prep(["base"])).systemPrompt.join("\n");
+  assert.doesNotMatch(prompt, /Deferred MCP servers/);
+});
+
+test("strict mcpMode withholds MCP tools even with mcp.evalNamespaces and eval active", async (t) => {
+  const h = await evalMcpHost(t, "strict");
+  for (const name of MCP_TOOLS) assert(!h.selection.includes(name), `${name} withheld under strict`);
+  assert(h.selection.includes("eval"), "eval stays active");
+
+  const status = j(await h.execute({ action: "mcp" }));
+  assert.equal(status.mode, "strict");
+  assert.equal(status.active, true);
+  assert.deepEqual(deferredServers(status), ["github", "postgres"]);
+
+  const prompt = (await h.prep(["base"])).systemPrompt.join("\n");
+  assert.match(
+    prompt,
+    /Deferred MCP servers \(enable when needed via freehand_context action=mcp ids=\["<server>"\]\): github \(2 tools\), postgres \(2 tools\)\./,
+  );
+
+  const enabled = j(await h.execute({ action: "mcp", ids: ["github"] }));
+  assert.equal(enabled.changed, true);
+  assert.deepEqual(enabled.addedTools, GITHUB_TOOLS);
+  for (const name of GITHUB_TOOLS) assert(h.selection.includes(name), `${name} enabled`);
+  for (const name of POSTGRES_TOOLS) assert(!h.selection.includes(name), `${name} stays deferred`);
+});
+
+test("/freehand mcp strict withholds MCP tools after lazy yielded to mcp.evalNamespaces", async (t) => {
+  const h = await evalMcpHost(t, "lazy");
+  for (const name of MCP_TOOLS) assert(h.selection.includes(name), `${name} active before switch`);
+
+  const strict = j(await h.run("mcp strict"));
+  assert.equal(strict.mode, "strict");
+  assert.equal(strict.active, true);
+  for (const name of MCP_TOOLS) assert(!h.selection.includes(name), `${name} withheld after mcp strict`);
+
+  const prompt = (await h.prep(["base"])).systemPrompt.join("\n");
+  assert.match(
+    prompt,
+    /Deferred MCP servers \(enable when needed via freehand_context action=mcp ids=\["<server>"\]\):/,
+  );
+
+  const enabled = j(await h.execute({ action: "mcp", ids: ["github"] }));
+  assert.equal(enabled.changed, true);
+  assert.deepEqual(enabled.addedTools, GITHUB_TOOLS);
+  for (const name of GITHUB_TOOLS) assert(h.selection.includes(name), `${name} enabled`);
+});
+
+test("lazy mcpMode still withholds MCP tools without eval even when mcp.evalNamespaces is true", async (t) => {
+  const h = await evalMcpHost(t, "lazy", { withEval: false });
+  assert(!h.selection.includes("eval"), "eval absent from native tools");
+  for (const name of MCP_TOOLS) assert(!h.selection.includes(name), `${name} withheld without eval`);
+
+  const status = j(await h.execute({ action: "mcp" }));
+  assert.equal(status.mode, "lazy");
+  assert.equal(status.active, true);
+
+  const prompt = (await h.prep(["base"])).systemPrompt.join("\n");
+  assert.match(
+    prompt,
+    /Deferred MCP servers \(enable when needed via freehand_context action=mcp ids=\["<server>"\]\):/,
+  );
 });

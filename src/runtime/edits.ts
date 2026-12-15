@@ -3,7 +3,8 @@ import { modelKey } from "../common.ts";
 import type { State } from "../common.ts";
 import { ASSISTANT_ID } from "../context.ts";
 import { buildTranscript, cacheEditDecision, emptyStructural } from "../transcript.ts";
-import { countRecordedRequests } from "../context-economics.ts";
+import { cacheWarmWindowMs, countRecordedRequests } from "../context-economics.ts";
+import type { OmpReadSettingKey } from "../native.ts";
 import type { BaseRuntime, FileRuntime, HookCtx } from "./context.ts";
 import type { createToolProfile } from "./profile.ts";
 
@@ -12,7 +13,7 @@ import type { createToolProfile } from "./profile.ts";
 export const OMP_NOTES_TOOLS = ["context_notes", "new_context", "read", "grep"];
 
 // The cost/model context both cache-aware edit sites decide from.
-export function cacheDecisionContext(ctx: HookCtx, r: FileRuntime, branch: readonly unknown[]) {
+export function cacheDecisionContext(ctx: HookCtx, r: FileRuntime, branch: readonly unknown[], s?: State) {
   return {
     model: modelKey(ctx),
     lastModel: r.lastRequestModel ?? null,
@@ -22,7 +23,32 @@ export function cacheDecisionContext(ctx: HookCtx, r: FileRuntime, branch: reado
     cacheReadCost: ctx.model?.cost?.cacheRead,
     cacheWriteCost: ctx.model?.cost?.cacheWrite,
     requestsSoFar: countRecordedRequests(branch),
+    warmWindowMs: s?.ompCacheWarmWindowMs,
+    appendOnly: s?.editTiming === "cold-only" || s?.ompAppendOnlyContext === true,
   };
+}
+
+// OMP's built-in append-only providers (packages/catalog/src/compat/rules.json).
+const APPEND_ONLY_AUTO_PROVIDERS: Record<string, true> = {
+  deepseek: true,
+  xiaomi: true,
+  sglang: true,
+  ollama: true,
+  "ollama-cloud": true,
+  "lm-studio": true,
+  "llama.cpp": true,
+  google: true,
+  "google-vertex": true,
+};
+
+export function isAppendOnlyActive(setting: unknown, model: string | null | undefined): boolean {
+  if (setting === "on") return true;
+  if (setting === "off") return false;
+  if (setting === "auto") {
+    const provider = (model ?? "").split("/")[0]?.toLowerCase() ?? "";
+    return APPEND_ONLY_AUTO_PROVIDERS[provider] === true || /\b(?:deepseek|xiaomi|sglang)\b/i.test(model ?? "");
+  }
+  return false;
 }
 
 type UsageEditsDeps = BaseRuntime & Pick<ReturnType<typeof createToolProfile>, "apply">;
@@ -105,31 +131,76 @@ export function createUsageEdits(R: UsageEditsDeps) {
     return null;
   }
 
-  async function readOmpNotes(ctx: HookCtx): Promise<boolean | null> {
+  async function readOmpSetting(ctx: HookCtx, key: OmpReadSettingKey, booleanOnly: boolean): Promise<unknown> {
     try {
-      return (await native.ompFlag?.(ctx, "compactionExperimentalContextManagement")) ?? null;
+      if (typeof native.ompSetting === "function") return await native.ompSetting(ctx, key);
+      if (booleanOnly && typeof native.ompFlag === "function") return await native.ompFlag(ctx, key);
     } catch {
-      return null;
+      /* unknown handle */
+    }
+    return null;
+  }
+  async function readOmpNotes(ctx: HookCtx): Promise<boolean | null> {
+    const value = await readOmpSetting(ctx, "compactionExperimentalContextManagement", true);
+    return typeof value === "boolean" ? value : null;
+  }
+  async function syncOmpSettings(s: State, ctx: HookCtx): Promise<void> {
+    try {
+      const notes = await readOmpSetting(ctx, "compactionExperimentalContextManagement", true);
+      if (typeof notes === "boolean") s.ompNotes = notes;
+      const evalNamespaces = await readOmpSetting(ctx, "mcpEvalNamespaces", true);
+      if (typeof evalNamespaces === "boolean") s.ompEvalNamespaces = evalNamespaces;
+      const toolsCommands = await readOmpSetting(ctx, "toolsCommands", true);
+      if (typeof toolsCommands === "boolean") s.ompToolsCommands = toolsCommands;
+      const snapcompact = await readOmpSetting(ctx, "snapcompactToolResults", true);
+      if (typeof snapcompact === "boolean") s.ompSnapcompactToolResults = snapcompact;
+      const [cacheRetention, cacheKeepalive, cacheWarming] = await Promise.all([
+        readOmpSetting(ctx, "providersCacheRetention", false),
+        readOmpSetting(ctx, "providersAnthropicCacheKeepalive", false),
+        readOmpSetting(ctx, "providersCacheWarming", false),
+      ]);
+      if (cacheRetention != null || cacheKeepalive != null || cacheWarming != null) {
+        s.ompCacheWarmWindowMs = cacheWarmWindowMs({
+          model: modelKey(ctx),
+          cacheRetention: typeof cacheRetention === "string" ? cacheRetention : null,
+          anthropicCacheKeepalive: typeof cacheKeepalive === "boolean" ? cacheKeepalive : null,
+          cacheWarming: typeof cacheWarming === "string" ? cacheWarming : null,
+        });
+      }
+      const appendOnly = await readOmpSetting(ctx, "providerAppendOnlyContext", false);
+      if (typeof appendOnly === "string") s.ompAppendOnlyContext = isAppendOnlyActive(appendOnly, modelKey(ctx));
+    } catch {
+      /* settings are advisory; never fail a hook */
     }
   }
   async function refreshOmpNotes(s: State, ctx: HookCtx) {
-    const on = await readOmpNotes(ctx);
-    if (on === null || on === s.ompNotes) return;
-    const before = s.ompNotes;
-    s.ompNotes = on;
-    // Other built-in profiles already retain these tools. Custom is an exact list.
-    if (s.profile === "bash" && OMP_NOTES_TOOLS.every((t) => s.original.includes(t))) {
-      try {
-        await R.apply(s, s.profile);
-      } catch (e) {
-        s.ompNotes = before;
-        notifyUI(ctx, `Freehand: tool selection unchanged after OMP notes setting changed: ${String(e)}`, "warning");
-      }
+    const prevNotes = s.ompNotes;
+    const prevEvalNs = s.ompEvalNamespaces;
+    await syncOmpSettings(s, ctx);
+    const notesChanged =
+      s.ompNotes !== undefined &&
+      s.ompNotes !== prevNotes &&
+      s.profile === "bash" &&
+      OMP_NOTES_TOOLS.every((t) => s.original.includes(t));
+    const evalChanged =
+      s.ompEvalNamespaces !== undefined &&
+      s.ompEvalNamespaces !== prevEvalNs &&
+      s.mcpMode === "lazy" &&
+      s.profile !== "off" &&
+      s.profile !== "custom";
+    if (!notesChanged && !evalChanged) return;
+    try {
+      await R.apply(s, s.profile);
+    } catch (e) {
+      s.ompNotes = prevNotes;
+      s.ompEvalNamespaces = prevEvalNs;
+      notifyUI(ctx, `Freehand: tool selection unchanged after OMP notes setting changed: ${String(e)}`, "warning");
     }
   }
-  // Edit timing owns when every context edit reaches the model. With cache-aware timing a
-  // new or changed freehand_context edit is held, like a transcript-file edit, until the
-  // cache is cold or the edit pays back its cache rebuild; immediate applies it at once.
+  // Edit timing owns when every context edit reaches the model. With cache-aware or
+  // cold-only timing a new or changed freehand_context edit is held, like a
+  // transcript-file edit, until the cache is cold or the edit pays back its cache
+  // rebuild; immediate applies it at once.
   function timedToolEdits(
     s: State,
     ctx: HookCtx,
@@ -143,7 +214,7 @@ export function createUsageEdits(R: UsageEditsDeps) {
       r.appliedToolEdits = out;
       return out;
     };
-    if (s.editTiming !== "cache-aware") return commit(edits);
+    if (s.editTiming !== "cache-aware" && s.editTiming !== "cold-only") return commit(edits);
     const pending = [...edits].filter(
       ([id, text]) => s.layout?.positions.has(id) && !s.ambiguousIds?.has(id) && previous?.get(id) !== text,
     );
@@ -178,15 +249,27 @@ export function createUsageEdits(R: UsageEditsDeps) {
           noteDrops: [],
           notesChanged: false,
         },
-        ...cacheDecisionContext(ctx, r, branch),
+        ...cacheDecisionContext(ctx, r, branch, s),
       });
     } catch {
       return commit(edits);
     }
     if (decision.apply) return commit(edits);
     const calls = Number.isFinite(decision.breakEvenCalls) ? Math.ceil(decision.breakEvenCalls) : "∞";
-    r.status = `freehand_context edit held (cache-aware edit timing, ~${calls} calls to break even)`;
+    r.status =
+      s.editTiming === "cold-only"
+        ? "freehand_context edit held (cold-only edit timing; waits for cold cache or pressure)"
+        : `freehand_context edit held (cache-aware edit timing, ~${calls} calls to break even)`;
     return commit(visible);
   }
-  return { usageReading, contextReading, reply, rejectionReason, readOmpNotes, refreshOmpNotes, timedToolEdits };
+  return {
+    usageReading,
+    contextReading,
+    reply,
+    rejectionReason,
+    readOmpNotes,
+    refreshOmpNotes,
+    syncOmpSettings,
+    timedToolEdits,
+  };
 }

@@ -162,9 +162,17 @@ export function createRouting(R: RoutingDeps) {
         lastModel: r.lastRequestModel ?? null,
         lastRequestAt: r.lastRequestAt,
         now: Date.now(),
+        warmWindowMs: s.ompCacheWarmWindowMs,
       })
     );
   };
+  function invocationStyleOf(s: State): "tool" | "command" {
+    return s.ompToolsCommands === true &&
+      R.registeredLoadMode === "discoverable" &&
+      pi.getActiveTools().includes("bash")
+      ? "command"
+      : "tool";
+  }
   const pulseOptions = (ctx: (AgentContext & { model?: HookCtx["model"] }) | undefined, s: State) => ({
     coldCache: !!s.coldCachePending,
     cacheCold: cacheColdNow(ctx, s),
@@ -221,6 +229,7 @@ export function createRouting(R: RoutingDeps) {
     const { effective, contextMode } = plan;
     let adaptiveAlertKey: string | null = null;
     let details: FreehandContextReminderDetails | undefined;
+    const invocationStyle = invocationStyleOf(s);
     if (contextMode === "adaptive") {
       const obs = observation ?? (await observePulse(ctx, s, pulseOptions(ctx, s)));
       const contextWindow = finite(obs.context?.contextWindow);
@@ -243,7 +252,7 @@ export function createRouting(R: RoutingDeps) {
           contextMode === "adaptive" ? "adaptive" : "periodic",
           s.contextAccess,
           pi.getActiveTools().includes(TOOL),
-          details,
+          { ...(details ?? {}), invocationStyle },
         ),
       );
     return texts.length ? texts.join("\n") : undefined;
@@ -263,6 +272,7 @@ export function createRouting(R: RoutingDeps) {
     reminderState,
     reminderSettingsFor,
     cacheColdNow,
+    invocationStyleOf,
     pulseOptions,
     adaptiveAlertKeyOf,
     economicsReport,

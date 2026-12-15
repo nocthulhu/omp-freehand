@@ -14,6 +14,10 @@ type CacheEditInputs = {
   cacheWriteCost?: number | null;
   /** Provider requests already made; sets the payback horizon. Unknown -> 10. */
   requestsSoFar?: number | null;
+  /** Overrides the cache warm window for this decision. */
+  warmWindowMs?: number | null;
+  /** Treat cache edits as append-only context; skips breakage when not cold. */
+  appendOnly?: boolean;
 };
 type CacheEditDecision = {
   apply: boolean;
@@ -119,6 +123,7 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
     lastModel: input.lastModel,
     lastRequestAt: input.lastRequestAt,
     now: input.now,
+    warmWindowMs: input.warmWindowMs,
   });
   const economics = assessCleanupEconomics({
     removedTokens,
@@ -126,6 +131,7 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
     prices,
     cold,
     requestsSoFar: input.requestsSoFar,
+    appendOnly: input.appendOnly,
   });
   const reason: CacheEditDecision["reason"] =
     economics.reason === "cold-cache"

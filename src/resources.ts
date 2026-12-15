@@ -579,6 +579,7 @@ export function cleanupEconomicsOf(
     requestsSoFar: countRecordedRequests(branchOf(ctx)),
     pressure: options.pressure,
     pressureThreshold: s.uiPrefs?.pressureThreshold ?? 60,
+    appendOnly: s.editTiming === "cold-only" || s.ompAppendOnlyContext === true,
   });
 }
 function branchOf(ctx: any): readonly unknown[] | null {

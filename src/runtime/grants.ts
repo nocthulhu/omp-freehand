@@ -8,6 +8,7 @@ import {
   modelKey,
   effortChoices,
   allowedEfforts,
+  normalizeIdSelector,
 } from "../common.ts";
 import type { State } from "../common.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
@@ -123,7 +124,9 @@ export function createGrants(R: BaseRuntime) {
     signal?: AbortSignal,
   ) {
     if (signal?.aborted) return { changed: false, reason: "Cancelled" };
-    if (params.id === undefined && params.ids === undefined) return dynamicStatus(s, ctx);
+    const sel = normalizeIdSelector(params.id, params.ids);
+    if (!sel.ok) throw new Error("Use id or ids, not both");
+    if (sel.kind === "none") return dynamicStatus(s, ctx);
     if (s.dynamicBusy) return { changed: false, reason: "Tool selection is busy" };
     const state = dynamicStatus(s, ctx);
     if (!state.enabled)
@@ -134,8 +137,7 @@ export function createGrants(R: BaseRuntime) {
         ...state,
       };
     const g = s.dynamicGrant!;
-    const names = validateCustomTools(params.ids === undefined ? [params.id] : params.ids);
-    if (params.id !== undefined && params.ids !== undefined) throw new Error("Use id or ids, not both");
+    const names = validateCustomTools(sel.kind === "single" ? [sel.id] : sel.ids);
     const available = registeredNames();
     const missing = names.filter((t) => !g.names.includes(t) || !s.original.includes(t) || !available.has(t));
     if (missing.length)
@@ -246,7 +248,6 @@ export function createGrants(R: BaseRuntime) {
   }
   function mcpStatus(s: State, queryRaw?: unknown): McpStatus {
     const query = typeof queryRaw === "string" ? queryRaw.trim() : "";
-    const active = s.mcpMode === "lazy" && s.profile !== "off" && s.profile !== "custom" && s.contextAccess !== "file";
     let allTools: unknown[] | undefined;
     let activeTools: unknown[] | undefined;
     try {
@@ -263,6 +264,19 @@ export function createGrants(R: BaseRuntime) {
     } catch {
       /* fail closed below */
     }
+    const hasEval = (activeTools?.includes("eval") ?? false) || s.original.includes("eval");
+    const evalNamespacesBypass =
+      s.mcpMode === "lazy" &&
+      s.ompEvalNamespaces === true &&
+      hasEval &&
+      s.profile !== "off" &&
+      s.profile !== "custom" &&
+      s.contextAccess !== "file";
+    const active =
+      (s.mcpMode === "strict" || (s.mcpMode === "lazy" && !evalNamespacesBypass)) &&
+      s.profile !== "off" &&
+      s.profile !== "custom" &&
+      s.contextAccess !== "file";
     if (!allTools || !activeTools)
       return {
         mode: s.mcpMode,
@@ -286,8 +300,10 @@ export function createGrants(R: BaseRuntime) {
       totalServers: snap.servers.size,
       totalTools: snap.allMcpTools.size,
       note: active
-        ? "Lazy MCP loading active: deferred servers are in the native baseline but withheld from the active selection until enabled for this session (action=mcp, operation=enable)."
-        : "Lazy MCP loading is off or unavailable for this session; listed servers reflect the current native active selection.",
+        ? 'Lazy MCP loading active: deferred servers are in the native baseline but withheld from the active selection until enabled for this session (action=mcp, ids=["<server>"]).'
+        : evalNamespacesBypass
+          ? "OMP mcp.evalNamespaces is active with eval enabled; MCP tools are already off the top-level schema. Use mcpMode=strict to withhold MCP servers from eval namespaces too."
+          : "Lazy MCP loading is off or unavailable for this session; listed servers reflect the current native active selection.",
     };
   }
   async function enableMcpServers(
@@ -296,9 +312,10 @@ export function createGrants(R: BaseRuntime) {
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     if (signal?.aborted) return { changed: false, reason: "Cancelled" };
-    if (params.id !== undefined && params.ids !== undefined) throw new Error("Use id or ids, not both");
-    const raw: unknown = params.ids ?? [params.id];
-    if (!Array.isArray(raw) || !raw.length) throw new Error("MCP servers must be 1-32 exact server names");
+    const sel = normalizeIdSelector(params.id, params.ids);
+    if (!sel.ok) throw new Error("Use id or ids, not both");
+    if (sel.kind === "none") throw new Error("MCP servers must be 1-32 exact server names");
+    const raw: unknown[] = sel.kind === "single" ? [sel.id] : sel.ids;
     const requested: string[] = [];
     for (const value of raw) {
       if (typeof value !== "string" || !value.trim()) throw new Error("MCP servers must be 1-32 exact server names");
@@ -319,7 +336,27 @@ export function createGrants(R: BaseRuntime) {
     } catch {
       return { changed: false, reason: "Native tool registry unavailable", ...mcpStatus(s) };
     }
-    if (s.mcpMode !== "lazy" || s.profile === "off" || s.profile === "custom" || s.contextAccess === "file")
+    const hasEval = before.includes("eval") || s.original.includes("eval");
+    const evalNamespacesBypass =
+      s.mcpMode === "lazy" &&
+      s.ompEvalNamespaces === true &&
+      hasEval &&
+      s.profile !== "off" &&
+      s.profile !== "custom" &&
+      s.contextAccess !== "file";
+    if (evalNamespacesBypass)
+      return {
+        changed: false,
+        reason:
+          "OMP mcp.evalNamespaces is active with eval enabled; MCP tools are already available as eval namespaces. Use mcpMode=strict to gate servers.",
+        ...mcpStatus(s),
+      };
+    if (
+      (s.mcpMode !== "lazy" && s.mcpMode !== "strict") ||
+      s.profile === "off" ||
+      s.profile === "custom" ||
+      s.contextAccess === "file"
+    )
       return {
         changed: false,
         reason: "Lazy MCP loading is off or unavailable for this session.",

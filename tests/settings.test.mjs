@@ -111,6 +111,28 @@ test("schema accepts every new value and rejects malformed values", () => {
   });
   assert.equal(resolvePreferences({ skillMode: "compact" }).skillMode, "compact");
   assert.equal(resolvePreferences({ mcpMode: "lazy" }).mcpMode, "lazy");
+  assert.deepEqual(validateNativePreferences({ mcpMode: "strict" }).preferences, { mcpMode: "strict" });
+  assert.equal(resolvePreferences({ mcpMode: "strict" }).mcpMode, "strict");
+  assert.deepEqual(validateNativePreferences({ editTiming: "cold-only" }).preferences, {
+    editTiming: "cold-only",
+  });
+  assert.equal(resolvePreferences({ editTiming: "cold-only" }).editTiming, "cold-only");
+  for (const mediaEdits of ["drop", "off"]) {
+    assert.deepEqual(validateNativePreferences({ mediaEdits }).preferences, { mediaEdits });
+    assert.equal(resolvePreferences({ mediaEdits }).mediaEdits, mediaEdits);
+  }
+  assert.deepEqual(validateNativePreferences({ mediaEdits: "bogus" }).ignored, ["mediaEdits"]);
+  assert.deepEqual(validateNativePreferences({ mediaEdits: "bogus" }).preferences, {});
+  const parsedTiming = parseCustomPresets("mine=balanced+editTiming:cold-only+mediaEdits:off");
+  assert.equal(parsedTiming.get("mine").base, "balanced");
+  assert.deepEqual(parsedTiming.get("mine").overrides, { editTiming: "cold-only", mediaEdits: "off" });
+  assert.ok("error" in parseCustomPresets("mine=guided+mediaEdits:bogus"));
+  const routedTiming = resolvedPresetPreferences(
+    { customPresets: "mine=balanced+editTiming:cold-only+mediaEdits:off" },
+    { preset: "mine", source: "agent", rule: "main" },
+  );
+  assert.equal(resolvePreferences(routedTiming).editTiming, "cold-only");
+  assert.equal(resolvePreferences(routedTiming).mediaEdits, "off");
 });
 test("presets freehand and freehand-core map to the documented runtime shape", () => {
   const unchained = resolvePreferences({ preset: "unchained" });
@@ -178,7 +200,7 @@ test("freehand-omp, headless, lite and worker resolve to their stated settings a
   const resolved = (preset) => resolvePreferences({ preset });
   const freehandOmp = resolved("freehand-omp");
   assert.equal(freehandOmp.profile, "context");
-  assert.equal(freehandOmp.promptMode, "descriptive");
+  assert.equal(freehandOmp.promptMode, "freehand");
   assert.equal(freehandOmp.skillMode, "compact");
   assert.equal(freehandOmp.mcpMode, "lazy");
   assert.equal(freehandOmp.memoryMode, "native");
@@ -255,6 +277,7 @@ test("resolveModeSettings has documented defaults, explicit values and preset va
     meter: false,
     meterStyle: "percent",
     editTiming: "immediate",
+    mediaEdits: "drop",
     contextAccess: "tool",
     transcriptScope: "safe",
     compactionMode: "native",
@@ -281,6 +304,7 @@ test("resolveModeSettings has documented defaults, explicit values and preset va
       meter: true,
       meterStyle: "percent",
       editTiming: "immediate",
+      mediaEdits: "drop",
       contextAccess: "file",
       transcriptScope: "full",
       compactionMode: "last-resort",
@@ -534,7 +558,7 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
     ],
     [
       "freehand-omp",
-      "descriptive",
+      "freehand",
       "native",
       "compact",
       "native",
@@ -700,7 +724,7 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "native",
       "adaptive",
       "percent",
-      "immediate",
+      "cache-aware",
       "tool",
       "safe",
       "native",
@@ -936,7 +960,9 @@ test("settings form renders documented fields and omits the removed model-bindin
   assert.deepEqual(selectValues(html, "bashOutput"), ["inherit", "native", "raw"]);
   assert.deepEqual(selectValues(html, "autoPrune"), ["inherit", "native", "off"]);
   assert.deepEqual(selectValues(html, "meterStyle"), ["inherit", "freehand", "percent"]);
-  assert.deepEqual(selectValues(html, "editTiming"), ["inherit", "immediate", "cache-aware"]);
+  assert.deepEqual(selectValues(html, "editTiming"), ["inherit", "immediate", "cache-aware", "cold-only"]);
+  assert.deepEqual(selectValues(html, "mediaEdits"), ["inherit", "drop", "off"]);
+  assert.deepEqual(selectValues(html, "mcpMode"), ["inherit", "native", "lazy", "strict"]);
   assert(selectValues(html, "telemetry").includes("meter"));
   const reserve = numberInput(html, "compactionReserve");
   assert.equal(reserve.type, "number");

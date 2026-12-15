@@ -410,7 +410,11 @@ function explainChecks(active: ExplainActive, unexplained: boolean): string[] {
     checks.push(
       `Check that Bash covers file operations. OMP-native delegation and session tools are kept when available; use /freehand tools to see the actual selection.${active.contextAccess === "file" ? " With Transcript file access, check that bash alone can reach the transcript file." : ""}`,
     );
-  if (active.editTiming === "cache-aware" && !active.editsPaused && active.contextAccess !== "tool")
+  if (
+    (active.editTiming === "cache-aware" || active.editTiming === "cold-only") &&
+    !active.editsPaused &&
+    active.contextAccess !== "tool"
+  )
     checks.push(
       "Check for held transcript edits: while the cache is warm, cache-aware timing can hold an edit, so an expected transcript edit may not have reached the model yet.",
     );

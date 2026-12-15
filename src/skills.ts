@@ -548,13 +548,21 @@ export function searchSkillCatalog(
   const totalDocs = catalog.length;
   const idf = (term: string): number => Math.log(1 + (totalDocs + 1) / ((documentFrequency.get(term) ?? 0) + 1));
 
-  const scored: Array<{ row: CatalogSkillRow; index: number; score: number }> = [];
+  type Candidate = {
+    row: CatalogSkillRow;
+    index: number;
+    score: number;
+    exactOrPrefixName: boolean;
+    matchedTokens: Set<string>;
+  };
+  const candidates: Candidate[] = [];
   for (const entry of prepared) {
     let score = 0;
+    const exactOrPrefixName = entry.nameLower === query || entry.nameLower.startsWith(query);
     if (entry.nameLower === query) score += 20;
     else if (entry.nameLower.startsWith(query)) score += 10;
 
-    let matchedTokens = 0;
+    const matchedTokens = new Set<string>();
     for (const queryToken of queryTokens) {
       const queryStem = stemToken(queryToken);
       const weight = idf(queryToken);
@@ -573,15 +581,53 @@ export function searchSkillCatalog(
         score += 1.2 * weight;
         matched = true;
       }
-      if (matched) matchedTokens++;
+      if (matched) matchedTokens.add(queryToken);
     }
 
-    if (queryTokens.length >= 2 && matchedTokens === queryTokens.length) score += 3;
     if (score > 0 && entry.row.scope === "project") score += 0.5;
-    if (score > 0) scored.push({ row: entry.row, index: entry.index, score });
+    if (score > 0) {
+      candidates.push({ row: entry.row, index: entry.index, score, exactOrPrefixName, matchedTokens });
+    }
   }
-  scored.sort((a, b) => b.score - a.score || a.index - b.index);
-  const matched = scored.map((entry) => entry.row);
+
+  const tokenMatchCounts = new Map<string, number>();
+  for (const candidate of candidates) {
+    for (const token of candidate.matchedTokens) {
+      tokenMatchCounts.set(token, (tokenMatchCounts.get(token) ?? 0) + 1);
+    }
+  }
+  const ubiquityThreshold = Math.max(3, Math.floor(totalDocs * 0.4));
+
+  for (const candidate of candidates) {
+    const matchedCount = candidate.matchedTokens.size;
+    let matchedDistinctive = 0;
+    for (const token of candidate.matchedTokens) {
+      if ((tokenMatchCounts.get(token) ?? 0) <= ubiquityThreshold) matchedDistinctive++;
+    }
+    if (queryTokens.length >= 2) {
+      candidate.score += 4 * (matchedCount / queryTokens.length);
+      candidate.score += 2.5 * matchedDistinctive;
+      if (matchedDistinctive >= 2) candidate.score += 2;
+      if (matchedCount === queryTokens.length) candidate.score += 3;
+    }
+  }
+
+  const hasMultiTokenMatch = candidates.some((candidate) => candidate.matchedTokens.size >= 2);
+  let filtered = candidates;
+  if (queryTokens.length >= 2 && hasMultiTokenMatch) {
+    filtered = candidates.filter((candidate) => {
+      const matchedCount = candidate.matchedTokens.size;
+      if (matchedCount >= 2 || candidate.exactOrPrefixName) return true;
+      if (matchedCount !== 1) return true;
+      // Drop single-token noise when genuine multi-token matches exist.
+      if (queryTokens.length >= 3) return false;
+      const onlyToken = candidate.matchedTokens.values().next().value as string;
+      return (tokenMatchCounts.get(onlyToken) ?? 0) <= ubiquityThreshold;
+    });
+  }
+
+  filtered.sort((a, b) => b.score - a.score || a.index - b.index);
+  const matched = filtered.map((entry) => entry.row);
   return {
     query,
     total: matched.length,

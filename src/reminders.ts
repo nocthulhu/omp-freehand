@@ -128,6 +128,7 @@ export type FreehandContextReminderDetails = {
   economics?: CleanupEconomics | null;
   contextTokens?: number | null;
   contextWindow?: number | null;
+  invocationStyle?: "tool" | "command";
 };
 // Periodic reminders keep their generic wording. An adaptive reminder states the
 // measured cleanup economics; the generic wording covers only unmeasured cases.
@@ -138,13 +139,16 @@ export function freehandContextReminderText(
   details?: FreehandContextReminderDetails | null,
 ): string {
   const fileReview = contextAccess === "file" || (contextAccess === "both" && !toolAvailable);
+  const isCommand = details?.invocationStyle === "command";
   const economics = kind === "adaptive" ? (details?.economics ?? null) : null;
   if (!economics) {
     const reason = kind === "adaptive" ? "Large prior outputs" : "Periodic check";
     const review = fileReview
       ? "review the transcript file"
       : toolAvailable
-        ? 'review freehand_context(action="inspect")'
+        ? isCommand
+          ? "review freehand_context inspect"
+          : 'review freehand_context(action="inspect")'
         : "review prior results";
     return `[Freehand context] ${reason}. Optional: ${review}. Trim only stale output; preserve constraints and useful evidence.`;
   }
@@ -155,7 +159,9 @@ export function freehandContextReminderText(
   const review = fileReview
     ? "Review the transcript file and drop or shorten stale results there in one batch"
     : toolAvailable
-      ? 'Review freehand_context(action="inspect") and drop or shorten stale results in one batch'
+      ? isCommand
+        ? "Review freehand_context inspect and drop or shorten stale results in one batch"
+        : 'Review freehand_context(action="inspect") and drop or shorten stale results in one batch'
       : "Review prior results and drop or shorten stale results in one batch";
   return `${head} ${economicsSentence(economics, priced)} ${review}; keep constraints and evidence.`;
 }

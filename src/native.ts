@@ -19,6 +19,17 @@ export type TtsrMode = "native" | "off";
 export type IntentTracingMode = "native" | "off";
 export type BashOutputMode = "native" | "raw";
 export type AutoPruneMode = "native" | "off";
+export type OmpReadSettingKey =
+  | "compactionExperimentalContextManagement"
+  | "mcpEvalNamespaces"
+  | "providersAnthropicCacheKeepalive"
+  | "providersCacheRetention"
+  | "providersCacheWarming"
+  | "providerAppendOnlyContext"
+  | "toolsCommands"
+  | "snapcompactToolResults"
+  | "bashInterceptorEnabled"
+  | "toolInterceptorEnabled";
 
 export type PromptTemplateBinding = { pattern: string; path: string };
 
@@ -65,7 +76,9 @@ export type NativeAdapter = {
   isolate(ctx: NativeContext): Promise<{ restored: string[]; promptAffected: boolean }>;
   resolveTranscript(ctx: NativeContext, sessionId: string): Promise<TranscriptLocation>;
   /** Read-only view of an OMP feature flag Freehand must respect; null when unknown. */
-  ompFlag?(ctx: NativeContext, key: "compactionExperimentalContextManagement"): Promise<boolean | null>;
+  ompFlag?(ctx: NativeContext, key: OmpReadSettingKey): Promise<boolean | null>;
+  /** Read-only view of any OMP setting Freehand must respect; null when unknown. */
+  ompSetting?(ctx: NativeContext, key: OmpReadSettingKey): Promise<unknown>;
 };
 
 // Subagents can share their parent's local:// root, so each in-scope subagent
@@ -127,6 +140,15 @@ export type HostHandles = {
   todoReminders?: AnyHandle;
   systemPromptTemplates?: AnyHandle;
   compactionExperimentalContextManagement?: AnyHandle;
+  mcpEvalNamespaces?: AnyHandle;
+  providersAnthropicCacheKeepalive?: AnyHandle;
+  providersCacheRetention?: AnyHandle;
+  providersCacheWarming?: AnyHandle;
+  providerAppendOnlyContext?: AnyHandle;
+  toolsCommands?: AnyHandle;
+  snapcompactToolResults?: AnyHandle;
+  bashInterceptorEnabled?: AnyHandle;
+  toolInterceptorEnabled?: AnyHandle;
   resolveLocalRoot?: (
     options: { getArtifactsDir?: () => string | null; getSessionId?: () => string | null },
     platform?: string,
@@ -642,23 +664,31 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
     };
   };
 
-  // Freehand never overrides these flags; it only adapts its own tool selection to them.
-  const ompFlag = async (
-    ctx: NativeContext,
-    key: "compactionExperimentalContextManagement",
-  ): Promise<boolean | null> => {
+  // Freehand never overrides these settings; it only reads them to adapt its behavior.
+  const ompSetting = async (ctx: NativeContext, key: OmpReadSettingKey): Promise<unknown> => {
     const h = await ensure();
     if (!h) return null;
-    const settings = settingsFor(h, ctx);
+    let settings: ScopedSettings | null | undefined;
+    try {
+      settings = settingsFor(h, ctx);
+    } catch {
+      return null;
+    }
     const handle = h[key];
     if (!settings || !handle || typeof handle.get !== "function") return null;
     try {
       const value = handle.get(settings);
-      return typeof value === "boolean" ? value : null;
+      return value === undefined ? null : value;
     } catch {
       return null;
     }
   };
 
-  return { sync, clear, isolate, resolveTranscript, ompFlag };
+  // Backward-compatible boolean flag view over the same read-only registry access.
+  const ompFlag = async (ctx: NativeContext, key: OmpReadSettingKey): Promise<boolean | null> => {
+    const value = await ompSetting(ctx, key);
+    return typeof value === "boolean" ? value : null;
+  };
+
+  return { sync, clear, isolate, resolveTranscript, ompFlag, ompSetting };
 }

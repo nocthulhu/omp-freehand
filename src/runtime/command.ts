@@ -389,7 +389,7 @@ export function createFreehandCommand(R: CommandDeps) {
     if (cmd === "status")
       return notifyUI(
         ctx,
-        `Freehand ${VERSION}: ${s.profile}; preset=${s.preset ?? "stock"}; agents=${formatAgentScope(R.effectiveAgentScope(s.nativeSettings?.preferences))}; models=${R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource ?? "default"}${s.presetRule ? ` (${s.presetRule})` : ""}; prompt=${s.promptMode}; promptRouting=${R.promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders ?? "native"}; ttsr=${s.ttsr ?? "native"}; tracing=${s.intentTracing ?? "native"}; bashOutput=${s.bashOutput ?? "native"}; autoPrune=${s.autoPrune ?? "native"}; meterStyle=${s.meterStyle ?? "percent"}; editTiming=${s.editTiming ?? "immediate"}; compaction=${s.compactionMode ?? "native"}; memory=${s.memoryMode}; mcp=${s.mcpMode}; telemetry=${R.telemetryMode(s)}; effort=${R.effortStatus(s, ctx).ceiling ?? "off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused ? "paused" : "active"}; assistant=${assistantAllowed(s, ctx) ? "on" : "off"}; transcript=${s.transcript ? "open" : "none"}; file=${rt(s).pathKind ?? (s.contextAccess === "tool" ? "off" : "pending")}; tools=${pi.getActiveTools().join(", ")}`,
+        `Freehand ${VERSION}: ${s.profile}; preset=${s.preset ?? "stock"}; agents=${formatAgentScope(R.effectiveAgentScope(s.nativeSettings?.preferences))}; models=${R.modelRulesLabel(R.effectiveModelRules(s.nativeSettings?.preferences))}; presetSource=${s.presetSource ?? "default"}${s.presetRule ? ` (${s.presetRule})` : ""}; prompt=${s.promptMode}; promptRouting=${R.promptRouting(s)}; skills=${s.skillMode}; reminders=${s.reminders ?? "native"}; ttsr=${s.ttsr ?? "native"}; tracing=${s.intentTracing ?? "native"}; bashOutput=${s.bashOutput ?? "native"}; autoPrune=${s.autoPrune ?? "native"}; meterStyle=${s.meterStyle ?? "percent"}; editTiming=${s.editTiming ?? "immediate"}; compaction=${s.compactionMode ?? "native"}; memory=${s.memoryMode}; mcp=${s.mcpMode}; mediaEdits=${s.mediaEdits ?? "drop"}; telemetry=${R.telemetryMode(s)}; effort=${R.effortStatus(s, ctx).ceiling ?? "off"}; observedTurns=${s.observedTurns}; preparedBatches=${s.telemetryPrepared}; edits=${readEdits(ctx.sessionManager.getBranch()).size}; overlay=${s.editsPaused ? "paused" : "active"}; assistant=${assistantAllowed(s, ctx) ? "on" : "off"}; transcript=${s.transcript ? "open" : "none"}; file=${rt(s).pathKind ?? (s.contextAccess === "tool" ? "off" : "pending")}; tools=${pi.getActiveTools().join(", ")}`,
         "info",
       );
     if (typeof ctx?.waitForIdle === "function") await ctx.waitForIdle();
@@ -420,6 +420,7 @@ export function createFreehandCommand(R: CommandDeps) {
               autoPrune: s.autoPrune ?? "native",
               meterStyle: s.meterStyle ?? "percent",
               editTiming: s.editTiming ?? "immediate",
+              mediaEdits: s.mediaEdits ?? "drop",
               compaction: {
                 mode: s.compactionMode ?? "native",
                 reserve: s.compactionReserve ?? 95,
@@ -436,7 +437,7 @@ export function createFreehandCommand(R: CommandDeps) {
               "Plugin settings snapshot; restart or explicit reload after edits.",
               "Session-only native overrides are listed in nativeOverrides and restored on plugin off/shutdown.",
               "FreeHand compaction uses a fixed contextWindow-16384 token threshold and pins providers.cacheWarmingStrategy=keepalive; last-resort keeps the percent reserve; both disable idle compaction.",
-              "autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; presets keep it native.",
+              "autoPrune=off disables OMP's cache-aware stale-read and useless-result pruning; most presets keep it native (unchained turns it off).",
               "Descriptive mode writes freehand-system-prompt.md in the transcript root and registers one exact provider/model pattern; a missing host registry falls back to per-turn filtering.",
               "Native Shake public editing API is not integrated.",
               "Provider and child usage can be absent.",
@@ -554,10 +555,11 @@ export function createFreehandCommand(R: CommandDeps) {
           doc: "skillMode",
         },
         "Memory exposure": { prefix: "memory", values: ["native", "lean"], doc: "memoryMode" },
-        "MCP loading": { prefix: "mcp", values: ["native", "lazy"], doc: "mcpMode" },
+        "MCP loading": { prefix: "mcp", values: ["native", "lazy", "strict"], doc: "mcpMode" },
         Telemetry: { prefix: "telemetry", values: ["manual", "auto", "adaptive", "ui", "meter"], doc: "telemetry" },
         "Meter style": { prefix: "meterStyle", values: ["freehand", "percent"], doc: "meterStyle" },
-        "Edit timing": { prefix: "editTiming", values: ["immediate", "cache-aware"], doc: "editTiming" },
+        "Edit timing": { prefix: "editTiming", values: ["immediate", "cache-aware", "cold-only"], doc: "editTiming" },
+        "Media edits": { prefix: "mediaEdits", values: ["drop", "off"], doc: "mediaEdits" },
         Cues: { prefix: "cues", values: ["on", "off"], doc: "cues" },
         Reminders: { prefix: "reminders", values: ["native", "off"], doc: "reminders" },
         TTSR: { prefix: "ttsr", values: ["native", "off"], doc: "ttsr" },
@@ -1089,9 +1091,9 @@ export function createFreehandCommand(R: CommandDeps) {
       return notifyUI(ctx, JSON.stringify(R.memoryStatus(s), null, 2), "info");
     }
     if (cmd === "mcp" || cmd === "mcp status") return notifyUI(ctx, JSON.stringify(R.mcpStatus(s), null, 2), "info");
-    if (cmd === "mcp native" || cmd === "mcp lazy") {
+    if (cmd === "mcp native" || cmd === "mcp lazy" || cmd === "mcp strict") {
       const previous = s.mcpMode;
-      s.mcpMode = cmd.endsWith("lazy") ? "lazy" : "native";
+      s.mcpMode = cmd.endsWith("strict") ? "strict" : cmd.endsWith("lazy") ? "lazy" : "native";
       try {
         if (s.profile !== "off") await R.apply(s, s.profile);
       } catch (e) {
@@ -1376,12 +1378,26 @@ export function createFreehandCommand(R: CommandDeps) {
     if (cmd === "edittiming" || cmd === "edittiming status")
       return notifyUI(
         ctx,
-        `Freehand edit timing: ${s.editTiming ?? "immediate"}. immediate applies saved edits before the next request; cache-aware defers them to a cache-safe boundary.`,
+        `Freehand edit timing: ${s.editTiming ?? "immediate"}. immediate applies saved edits before the next request; cache-aware defers them to a cache-safe boundary; cold-only defers them until the cache is cold.`,
         "info",
       );
-    if (cmd === "edittiming immediate" || cmd === "edittiming cache-aware") {
-      s.editTiming = cmd.endsWith("cache-aware") ? "cache-aware" : "immediate";
+    if (cmd === "edittiming immediate" || cmd === "edittiming cache-aware" || cmd === "edittiming cold-only") {
+      s.editTiming = cmd.endsWith("cold-only")
+        ? "cold-only"
+        : cmd.endsWith("cache-aware")
+          ? "cache-aware"
+          : "immediate";
       return notifyUI(ctx, `Freehand edit timing: ${s.editTiming}. Applies to subsequent requests.`, "info");
+    }
+    if (cmd === "mediaedits" || cmd === "mediaedits status")
+      return notifyUI(
+        ctx,
+        `Freehand media edits: ${s.mediaEdits ?? "drop"}. drop discards saved media edits; off disables media editing.`,
+        "info",
+      );
+    if (cmd === "mediaedits drop" || cmd === "mediaedits off") {
+      s.mediaEdits = cmd.endsWith("off") ? "off" : "drop";
+      return notifyUI(ctx, `Freehand media edits: ${s.mediaEdits}. Applies to subsequent requests.`, "info");
     }
     return UNHANDLED;
   };
@@ -1436,7 +1452,7 @@ export function createFreehandCommand(R: CommandDeps) {
     }
     notifyUI(
       ctx,
-      "Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom [names] | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills native | skills compact | skills catalog | skills full | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | completion | completion set <JSON argv> | completion off | effort off | effort <ceiling> | memory | memory native | memory lean | mcp | mcp native | mcp lazy | mcp status | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain",
+      "Usage: /freehand (settings) · /freehand menu | agents [main|all|names] | status | off | context | hybrid | tools | tools native | tools hybrid | tools bash | tools custom [names] | dynamic status | dynamic allow <names> | dynamic off | telemetry auto | telemetry manual | telemetry adaptive | skills native | skills compact | skills catalog | skills full | skills off | reminders native/off | ttsr native/off | intentTracing native/off | bashOutput native/raw | autoPrune native/off | meterStyle freehand/percent | editTiming immediate/cache-aware/cold-only | mediaEdits drop/off | prompt raw | prompt freehand | prompt minimal | prompt normal | prompt | meter details | transcript edit | transcript range [<firstGroup> <lastGroup>] | transcript rollback (review & confirm) | completion | completion set <JSON argv> | completion off | effort off | effort <ceiling> | memory | memory native | memory lean | mcp | mcp native | mcp lazy | mcp strict | mcp status | pulse | discovery | resources | resources tree | compaction | interventions | breakdown | edits status | edits pause | edits resume | assistant status | assistant on | assistant off | reset | settings | presets | guide | explain",
       "warning",
     );
   };

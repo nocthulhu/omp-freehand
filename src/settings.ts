@@ -86,6 +86,7 @@ export type {
   CueMode,
   EditTiming,
   IntentTracingMode,
+  MediaEditsMode,
   MeterStyle,
   RemindersMode,
   ResolvedModeSettings,

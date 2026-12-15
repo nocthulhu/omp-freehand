@@ -101,6 +101,7 @@ export const PRESETS = {
   "freehand-omp": {
     ...PURE_FREEHAND,
     profile: "context",
+    promptMode: "freehand",
     contextAccess: "both",
     skillMode: "compact",
     mcpMode: "lazy",
@@ -153,6 +154,7 @@ export const PRESETS = {
     memoryMode: "native",
     autoTelemetry: false,
     telemetry: "adaptive",
+    editTiming: "cache-aware",
     progressUpdates: "on",
     contextReminders: "adaptive",
     contextReminderRepeat: 12,

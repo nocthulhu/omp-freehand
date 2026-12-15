@@ -267,7 +267,7 @@ test("a role-config target explains its preset source and Full OMP choice", () =
       contextAccess: "tool",
       compactionMode: "native",
       telemetry: "adaptive",
-      editTiming: "immediate",
+      editTiming: "cache-aware",
       editsPaused: false,
       promptRouting: "per-turn replacement (promptMode=normal)",
     },

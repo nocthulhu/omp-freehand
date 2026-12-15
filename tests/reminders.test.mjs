@@ -6,7 +6,9 @@ import {
   observeFreehandAssistantMessage,
   claimFreehandReminders,
   freehandProgressDue,
+  freehandContextReminderText,
 } from "../src/reminders.ts";
+import { assessCleanupEconomics } from "../src/context-economics.ts";
 
 const settings = (over = {}) => ({
   progressUpdates: "on",
@@ -217,4 +219,35 @@ test("zero disables adaptive repeats, not first alerts or changes", () => {
       i === 0 || i === 131 ? true : undefined,
     );
   }
+});
+test("command invocation style uses freehand_context inspect wording for adaptive and periodic reminders", () => {
+  const economics = assessCleanupEconomics({ removedTokens: 5_000, tailTokens: 10_000 });
+  assert.equal(
+    freehandContextReminderText("periodic", "tool", true, { invocationStyle: "command" }),
+    "[Freehand context] Periodic check. Optional: review freehand_context inspect. Trim only stale output; preserve constraints and useful evidence.",
+  );
+  assert.equal(
+    freehandContextReminderText("adaptive", "tool", true, { invocationStyle: "command" }),
+    "[Freehand context] Large prior outputs. Optional: review freehand_context inspect. Trim only stale output; preserve constraints and useful evidence.",
+  );
+  assert.match(
+    freehandContextReminderText("adaptive", "tool", true, { economics, invocationStyle: "command" }),
+    /Review freehand_context inspect and drop or shorten stale results in one batch/,
+  );
+});
+
+test('default tool invocation style keeps freehand_context(action="inspect") wording', () => {
+  const economics = assessCleanupEconomics({ removedTokens: 5_000, tailTokens: 10_000 });
+  assert.equal(
+    freehandContextReminderText("periodic", "tool", true),
+    '[Freehand context] Periodic check. Optional: review freehand_context(action="inspect"). Trim only stale output; preserve constraints and useful evidence.',
+  );
+  assert.equal(
+    freehandContextReminderText("adaptive", "tool", true),
+    '[Freehand context] Large prior outputs. Optional: review freehand_context(action="inspect"). Trim only stale output; preserve constraints and useful evidence.',
+  );
+  assert.match(
+    freehandContextReminderText("adaptive", "tool", true, { economics }),
+    /Review freehand_context\(action="inspect"\) and drop or shorten stale results in one batch/,
+  );
 });

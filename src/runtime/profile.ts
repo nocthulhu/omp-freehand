@@ -16,8 +16,11 @@ const EXTERNAL_SOURCES = new Set(["mcp", "extension", "sdk"]);
 
 type RegistryInfo = { names: Set<string>; external: Set<string>; mcp: Map<string, string> };
 
-function lazyMcpActive(s: State, profile: Profile): boolean {
-  return s.mcpMode === "lazy" && profile !== "off" && profile !== "custom" && s.contextAccess !== "file";
+function lazyMcpActive(s: State, profile: Profile, toolsWithEval?: readonly string[]): boolean {
+  if (profile === "off" || profile === "custom" || s.contextAccess === "file") return false;
+  if (s.mcpMode === "strict") return true;
+  if (s.mcpMode === "lazy") return !(s.ompEvalNamespaces === true && (toolsWithEval ?? s.original).includes("eval"));
+  return false;
 }
 
 export interface ToolProfile {
@@ -64,7 +67,7 @@ export function createToolProfile(R: BaseRuntime): ToolProfile {
   // custom menu in this session keeps working.
   function syncBaseline(s: State, active: string[], reg: RegistryInfo | undefined): string[] {
     let base: string[];
-    const lazyNow = lazyMcpActive(s, s.profile);
+    const lazyNow = lazyMcpActive(s, s.profile, [...s.original, ...active]);
     // Transitioning back from lazy (mcpMode flipped/cleared before apply):
     // tools Freehand withheld are in s.original + the registry but absent
     // from the last applied selection. Preserve them so apply can restore
@@ -161,7 +164,7 @@ export function createToolProfile(R: BaseRuntime): ToolProfile {
     // Lazy MCP: withhold deferred MCP tools (servers not enabled this
     // session) from every profile. Enabled servers keep their tools.
     // Prune remembered servers to those still in the live registry.
-    const lazyActive = lazyMcpActive(s, profile);
+    const lazyActive = lazyMcpActive(s, profile, native);
     let lazyEnabled: Set<string> | undefined;
     if (lazyActive) {
       if (registry) {

@@ -28,10 +28,12 @@ export type CachePrices = {
 type CostLike = { input?: unknown; cacheRead?: unknown; cacheWrite?: unknown } | null | undefined;
 
 export const CACHE_WARM_MS = 5 * 60 * 1000;
+export const CACHE_LONG_WARM_MS = 60 * 60 * 1000;
 const CACHE_TAIL_TOKENS = 8192;
 // Smallest stale-token count that is worth an interruption, before the window share applies.
 export const CLEANUP_MIN_TOKENS = 8000;
 const MIN_HORIZON_REQUESTS = 10;
+export const MAX_HORIZON_REQUESTS = 100;
 // Relative units for an unpriced model: Anthropic's 5-minute cache, conservative.
 const DEFAULT_CACHE_PRICES = { input: 1, cacheRead: 0.1, cacheWrite: 1.25 };
 
@@ -57,16 +59,41 @@ export function cachePrices(cost?: CostLike): CachePrices {
   return { input, cacheRead, cacheWrite, source: "model", ratio: cacheRead / input };
 }
 
-/** Cold unless the same model made a request within the last five minutes. */
-export function cacheIsCold(state: {
-  model: string | null | undefined;
-  lastModel: string | null | undefined;
-  lastRequestAt: number | null | undefined;
-  now: number;
-}): boolean {
+/** Cold unless the same model made a request within the cache warm window. */
+export function cacheIsCold(
+  state: {
+    model: string | null | undefined;
+    lastModel: string | null | undefined;
+    lastRequestAt: number | null | undefined;
+    now: number;
+    warmWindowMs?: number | null;
+  },
+  warmWindowMs?: number | null,
+): boolean {
   if (!state.model || !state.lastModel || state.lastModel !== state.model) return true;
   if (typeof state.lastRequestAt !== "number" || !Number.isFinite(state.lastRequestAt)) return true;
-  return !(state.now - state.lastRequestAt <= CACHE_WARM_MS);
+  const configured = warmWindowMs !== undefined ? warmWindowMs : state.warmWindowMs;
+  if (configured === 0) return true;
+  const windowMs =
+    typeof configured === "number" && Number.isFinite(configured) && configured > 0 ? configured : CACHE_WARM_MS;
+  return !(state.now - state.lastRequestAt <= windowMs);
+}
+
+/** How long the provider keeps a prompt cache warm under the given settings. */
+export function cacheWarmWindowMs(opts?: {
+  model?: string | null;
+  cacheRetention?: string | null;
+  anthropicCacheKeepalive?: boolean | null;
+  cacheWarming?: string | null;
+}): number {
+  const cacheRetention = opts?.cacheRetention;
+  if (cacheRetention === "none") return 0;
+  if (cacheRetention === "long") return CACHE_LONG_WARM_MS;
+  if (cacheRetention === "short") return opts?.cacheWarming === "idle" ? CACHE_LONG_WARM_MS : CACHE_WARM_MS;
+  if (opts?.cacheWarming === "idle") return CACHE_LONG_WARM_MS;
+  if (opts?.anthropicCacheKeepalive === true && /(?:^|\/)anthropic\b|\bclaude\b/i.test(opts?.model ?? ""))
+    return CACHE_LONG_WARM_MS;
+  return CACHE_WARM_MS;
 }
 
 /** Token estimate shared by the whole plugin: ceil(UTF-8 bytes / 4). */
@@ -74,10 +101,10 @@ export function textTokens(text: string | null | undefined): number {
   return typeof text === "string" && text.length ? Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 4)) : 0;
 }
 
-/** Copernican horizon: about as many requests remain as have been made, and at least ten. */
+/** Copernican horizon: about as many requests remain as have been made, at least ten and at most one hundred. */
 export function expectedRemainingRequests(requestsSoFar?: number | null): number {
   const requests = nonNegativeOrNull(requestsSoFar);
-  return Math.max(MIN_HORIZON_REQUESTS, requests === null ? 0 : Math.floor(requests));
+  return Math.min(MAX_HORIZON_REQUESTS, Math.max(MIN_HORIZON_REQUESTS, requests === null ? 0 : Math.floor(requests)));
 }
 
 export type CleanupEconomicsReason = "cold-cache" | "pressure" | "pays-back" | "tail-small" | "not-yet";
@@ -110,6 +137,8 @@ export type CleanupEconomicsInput = {
   cost?: CostLike;
   cold?: boolean;
   requestsSoFar?: number | null;
+  /** True when the provider's cache is append-only: any prefix edit breaks it. */
+  appendOnly?: boolean;
   /** Percent of the context window in use. */
   pressure?: number | null;
   /** Percent threshold; zero or absent disables the pressure rule. */
@@ -139,8 +168,8 @@ export function assessCleanupEconomics(input: CleanupEconomicsInput): CleanupEco
   const underPressure = pressure !== null && pressureThreshold !== null && pressure >= pressureThreshold;
   const paysBack = breakEvenRequests <= expected;
   const smallTail = tailTokens <= CACHE_TAIL_TOKENS;
-  const pays = cold || smallTail || underPressure || paysBack;
-  const reason: CleanupEconomicsReason = cold
+  let pays = cold || smallTail || underPressure || paysBack;
+  let reason: CleanupEconomicsReason = cold
     ? "cold-cache"
     : underPressure
       ? "pressure"
@@ -149,6 +178,10 @@ export function assessCleanupEconomics(input: CleanupEconomicsInput): CleanupEco
         : smallTail
           ? "tail-small"
           : "not-yet";
+  if (input.appendOnly === true && !cold && !underPressure) {
+    pays = false;
+    reason = "not-yet";
+  }
   return {
     removedTokens,
     tailTokens,
@@ -195,11 +228,18 @@ export function adaptiveCleanupAlertKey(
   return `${economics.reason}:${cleanupSizeBucket(economics.removedTokens)}${pressureBand}`;
 }
 
-/** Provider requests already made: assistant messages that carry a usage object. Null when the branch is unknown. */
+/** Provider requests since the latest compaction/rollover: assistant messages that carry a usage object. Null when the branch is unknown. */
 export function countRecordedRequests(branch: readonly unknown[] | null | undefined): number | null {
   if (!Array.isArray(branch)) return null;
+  let start = 0;
+  for (let index = 0; index < branch.length; index++) {
+    const record = branch[index] as { type?: unknown } | null | undefined;
+    if (record?.type === "compaction" || record?.type === "branch_summary" || record?.type === "context_rollover")
+      start = index + 1;
+  }
   let count = 0;
-  for (const entry of branch) {
+  for (let index = start; index < branch.length; index++) {
+    const entry = branch[index];
     const record = entry as { type?: unknown; message?: { role?: unknown; usage?: unknown } } | null | undefined;
     if (
       record?.type === "message" &&

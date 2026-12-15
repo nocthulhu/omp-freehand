@@ -11,6 +11,7 @@ import {
   modelKey,
   finite,
   normalizeUsage,
+  normalizeIdSelector,
 } from "./common.ts";
 import type { Edit, Result, TranscriptRow, AssistantRow, State } from "./common.ts";
 import { transcriptTransactionParts } from "./transcript-journal.ts";
@@ -68,6 +69,34 @@ export function searchRecordedText(full: string, queryRaw: string, offset: numbe
 }
 export function textOnly(m: Result): boolean {
   return m.content.length > 0 && m.content.every((b) => !!b && (b as { type?: string }).type === "text");
+}
+export function hasImageBlock(m: Result): boolean {
+  return m.content.some((b) => (b as { type?: string } | null)?.type === "image");
+}
+export function nonTextBlockCount(m: Result): number {
+  return m.content.filter((b) => (b as { type?: string } | null)?.type !== "text").length;
+}
+export function mediaBytesEstimate(m: Result): number {
+  let bytes = 0;
+  for (const b of m.content) {
+    const block = b as { type?: string; data?: unknown } | null;
+    if (block?.type === "text") continue;
+    if (block?.type === "image") {
+      bytes += typeof block.data === "string" ? block.data.length : 0;
+      continue;
+    }
+    const json = JSON.stringify(b);
+    if (typeof json === "string") bytes += Buffer.byteLength(json, "utf8");
+  }
+  return bytes;
+}
+export function isDroppableResult(m: Result): boolean {
+  return m.content.length > 0 && (textOnly(m) || hasImageBlock(m));
+}
+export function previewOf(text: string, maxChars = 64): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= maxChars) return collapsed;
+  return `${collapsed.slice(0, Math.max(0, maxChars - 1))}…`;
 }
 function applyRecordedEdit(edits: Map<string, string>, e: any) {
   if (e.type !== "custom") return;
@@ -594,6 +623,18 @@ export function eligible(s: State) {
       !s.ambiguousIds?.has(m.toolCallId),
   );
 }
+export function droppableEligible(s: State): Result[] {
+  const counts = new Map<string, number>();
+  for (const m of s.active) counts.set(m.toolCallId, (counts.get(m.toolCallId) ?? 0) + 1);
+  const allowMedia = s.mediaEdits !== "off";
+  return s.active.filter(
+    (m) =>
+      !ASSISTANT_ID.test(m.toolCallId) &&
+      (allowMedia ? isDroppableResult(m) : textOnly(m)) &&
+      counts.get(m.toolCallId) === 1 &&
+      !s.ambiguousIds?.has(m.toolCallId),
+  );
+}
 // Discovery deliberately stays on the current ancestor branch. No disk scan,
 // other branches, user messages, reasoning blocks, or new inference requests.
 export function archivedResults(
@@ -756,25 +797,21 @@ export function historySearch(branch: readonly any[], queryRaw: unknown, offset:
 // permission checks and reads. No filesystem access or tool execution here.
 // The host uses numeric spill IDs (local://N.log); do not construct other paths.
 export function outputDiscovery(s: State, branch: readonly any[], id: unknown, ids: unknown, signal?: AbortSignal) {
-  if (
-    typeof id !== "string" ||
-    !id.trim() ||
-    id.length > 256 ||
-    ASSISTANT_ID.test(id) ||
-    (Array.isArray(ids) && ids.length)
-  )
+  const selector = normalizeIdSelector(id, ids);
+  if (!selector.ok || selector.kind !== "single" || selector.id.length > 256 || ASSISTANT_ID.test(selector.id))
     return { status: "invalid-selection", note: "Supply one exact recorded tool result id from inspect or archive." };
+  const target = selector.id;
   const recorded: Result[] = [];
   for (const e of branch) {
     if (signal?.aborted) return { status: "cancelled" };
-    if (e.type === "message" && isResult(e.message) && e.message.toolCallId === id) recorded.push(e.message);
+    if (e.type === "message" && isResult(e.message) && e.message.toolCallId === target) recorded.push(e.message);
   }
   if (recorded.length !== 1)
     return {
       status: recorded.length ? "ambiguous" : "not-recorded",
       note: "A unique result on the current branch is required. No other sessions or files are searched.",
     };
-  if (s.ambiguousIds?.has(id)) return { status: "ambiguous" };
+  if (s.ambiguousIds?.has(target)) return { status: "ambiguous" };
   const m = recorded[0];
   const details = m.details as any,
     meta = details?.meta;
@@ -890,7 +927,7 @@ export function outputDiscovery(s: State, branch: readonly any[], id: unknown, i
   }));
   return {
     status: artifacts.length ? "references-found" : "no-references-found",
-    id,
+    id: target,
     tool: m.toolName,
     recordedTextChars: m.content.reduce<number>(
       (sum, b: any) => sum + (b?.type === "text" && typeof b.text === "string" ? b.text.length : 0),
@@ -938,11 +975,18 @@ export function cacheAwareness(
   id: unknown,
   ids: unknown,
 ) {
-  const one = typeof id === "string" && id.length ? id : undefined;
-  const many = Array.isArray(ids) && ids.length ? ids : undefined;
-  if ((one && many) || (many && (many.length > 25 || many.some((x) => typeof x !== "string" || !x.length))))
+  const selector = normalizeIdSelector(id, ids);
+  if (
+    !selector.ok ||
+    (selector.kind === "many" &&
+      (selector.ids.length > 25 || selector.ids.some((x) => typeof x !== "string" || !x.trim())))
+  )
     return { status: "invalid-selection", note: "Supply id or 1–25 exact IDs, not both." };
-  const selected = [...new Set<string>(one ? [one] : (many ?? []))];
+  const selected = [
+    ...new Set<string>(
+      selector.kind === "single" ? [selector.id] : selector.kind === "many" ? (selector.ids as string[]) : [],
+    ),
+  ];
   const key = modelKey(ctx),
     samples: { input: number; cacheRead: number; cacheWrite: number }[] = [];
   for (let i = branch.length - 1; i >= 0 && samples.length < 8 && key; i--) {
@@ -1141,16 +1185,15 @@ export function exportTranscript(s: State, edits: Map<string, string>, id?: stri
   if (s.transcript) throw new Error("A transcript workspace already exists. Apply or discard it first.");
   const list = eligible(s);
   // Some provider adapters materialize unused optional fields as empty defaults.
-  // Normalize only empty selectors; never derive export scope from query/offset.
-  const single = id == null || (typeof id === "string" && !id.trim()) ? undefined : id;
-  const multiple = ids == null || (Array.isArray(ids) && ids.length === 0) ? undefined : ids;
-  if (single !== undefined && multiple !== undefined) throw new Error("Use either id or ids, not both.");
-  const selected = multiple ?? (single !== undefined ? [single] : []);
+  // Normalize empty/whitespace-only selectors; never derive export scope from query/offset.
+  const selector = normalizeIdSelector(id, ids);
+  if (!selector.ok) throw new Error("Use either id or ids, not both.");
+  const selectedRaw = selector.kind === "single" ? [selector.id] : selector.kind === "many" ? selector.ids : [];
+  const selected = selectedRaw.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
   if (
-    !Array.isArray(selected) ||
+    selected.length !== selectedRaw.length ||
     !selected.length ||
     selected.length > MAX_TRANSCRIPT_ROWS ||
-    selected.some((v) => typeof v !== "string" || !v.trim()) ||
     new Set(selected).size !== selected.length
   )
     throw new Error("Select 1–25 distinct exact result IDs from inspect using id or ids. No implicit bulk export.");

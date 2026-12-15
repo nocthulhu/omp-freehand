@@ -417,3 +417,47 @@ test("reminders: a cold cache after a model switch says cleanup needs no rebuild
   assert.match(out.additionalContext, /Cache is cold now: cleanup needs no rebuild\./);
   assert.equal(out.additionalContext.match(/\[Freehand context\]/g).length, 1);
 });
+
+test("reminders: CLI invocation syntax follows toolsCommands with discoverable registration", async (t) => {
+  const adapter = (toolsCommands) => () => ({
+    async sync() {
+      return { available: true, applied: [], cleared: [] };
+    },
+    async clear() {
+      return [];
+    },
+    async resolveTranscript() {
+      return { path: "unused", location: "temp", address: "unused", root: null };
+    },
+    async ompSetting(_ctx, key) {
+      return key === "toolsCommands" ? toolsCommands : null;
+    },
+  });
+  const config = {
+    discovery: "discoverable",
+    customPresets: "fx=guided+telemetry:manual+progressUpdates:off+contextReminders:periodic+contextReminderInterval:1",
+    agents: "main=fx",
+  };
+  const command = await host(t, { config, nativeAdapter: adapter(true) });
+  assert.ok(command.selection.includes("bash"), "bash is active");
+  const commandPrompt = (await command.prep(["base"])).systemPrompt.join("\n");
+  assert.match(commandPrompt, /freehand_context inspect/);
+  assert.doesNotMatch(commandPrompt, /freehand_context\(action="inspect"\)/);
+  command.events.turn_start({ turnIndex: 0 }, command.ctx);
+  silentReply(command, "inv1");
+  const commandReminder = await command.toolResult({ toolName: "read" });
+  assert.match(commandReminder.additionalContext, /\[Freehand context\] /);
+  assert.match(commandReminder.additionalContext, /review freehand_context inspect/);
+  assert.doesNotMatch(commandReminder.additionalContext, /freehand_context\(action="inspect"\)/);
+
+  const tool = await host(t, { config, nativeAdapter: adapter(false) });
+  const toolPrompt = (await tool.prep(["base"])).systemPrompt.join("\n");
+  assert.match(toolPrompt, /freehand_context\(action="inspect"\)/);
+  assert.doesNotMatch(toolPrompt, /freehand_context inspect/);
+  tool.events.turn_start({ turnIndex: 0 }, tool.ctx);
+  silentReply(tool, "inv2");
+  const toolReminder = await tool.toolResult({ toolName: "read" });
+  assert.match(toolReminder.additionalContext, /\[Freehand context\] /);
+  assert.match(toolReminder.additionalContext, /review freehand_context\(action="inspect"\)/);
+  assert.doesNotMatch(toolReminder.additionalContext, /freehand_context inspect/);
+});

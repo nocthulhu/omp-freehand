@@ -212,3 +212,144 @@ test("edit timing also governs freehand_context edits: cache-aware holds a costl
     }
   }
 });
+
+test("strict-schema empty defaults do not break drop, restore, or dynamic tools", async (t) => {
+  const h = await host(t);
+  h.observe();
+  const batch = await h.execute({
+    action: "drop",
+    id: "",
+    ids: ["a"],
+    query: "",
+    offset: 0,
+    summary: "",
+    level: "",
+  });
+  assert.doesNotMatch(batch, /not both/);
+  assert.match(batch, /^Dropped 1 result \(≈\d+ tokens\)\.$/);
+  assert.equal(readEdits(h.branch).get("a"), "[FH a; recall]");
+  assert.match(await h.execute({ action: "drop", id: "b", ids: [] }), /Saved for subsequent requests/);
+  assert.equal(readEdits(h.branch).get("b"), "[FH b; recall]");
+  assert.match(await h.execute({ action: "restore", id: "", ids: ["a"] }), /^Cleared 1 edits on current branch/);
+  assert.equal(readEdits(h.branch).has("a"), false);
+  assert.equal(readEdits(h.branch).get("b"), "[FH b; recall]");
+  const status = j(await h.execute({ action: "tools", id: "", ids: [] }));
+  assert.equal(status.enabled, false);
+  assert.equal(typeof status.note, "string");
+});
+
+test("inspect is lean with bounded row previews while meter keeps full telemetry", async (t) => {
+  const h = await host(t);
+  h.observe();
+  const lean = j(await h.execute({ action: "inspect" }));
+  assert.equal(lean.profile, "context");
+  assert.equal(lean.contextEdits.mode, "active");
+  assert.equal(lean.context.tokens, 1234);
+  assert.equal(lean.reclaimable.eligibleCount, 3);
+  assert.equal(typeof lean.note, "string");
+  assert.ok(lean.note.length > 0);
+  assert.equal(lean.results.length, 3);
+  for (const row of lean.results) {
+    assert.equal(typeof row.preview, "string");
+    assert.ok(row.preview.length > 0, `row ${row.id} has a preview`);
+    assert.ok(row.preview.length <= 64, `row ${row.id} preview is bounded`);
+  }
+  for (const key of ["prompt", "effort", "usage", "resources", "liveUsage", "usageScope"])
+    assert.equal(Object.hasOwn(lean, key), false, `inspect omits ${key}`);
+  const meter = j(await h.execute({ action: "meter" }));
+  for (const key of ["prompt", "effort", "usage", "resources", "liveUsage", "usageScope"])
+    assert.ok(Object.hasOwn(meter, key), `meter includes ${key}`);
+});
+
+test("batch drop replaces a shortened overlay with the marker and then skips it as already edited", async (t) => {
+  const h = await host(t);
+  h.observe();
+  const summary = "S".repeat(60);
+  assert.match(await h.execute({ action: "shorten", id: "a", summary }), /Saved/);
+  assert.match(await h.execute({ action: "drop", ids: ["a"] }), /^Dropped 1 result \(≈\d+ tokens\)\.$/);
+  const marker = "[FH a; recall]";
+  assert.ok(marker.length < summary.length);
+  const out = h.observe();
+  assert.deepEqual(out.messages.find((m) => m.toolCallId === "a").content, [{ type: "text", text: marker }]);
+  assert.match(await h.execute({ action: "drop", ids: ["a"] }), /^Nothing dropped; skipped 1: 1 already edited\.$/);
+  assert.equal(readEdits(h.branch).get("a"), marker);
+});
+
+test("snapcompact image tool results are inspectable, droppable, restorable, and single-droppable", async (t) => {
+  const h = await host(t);
+  const imageContent = [
+    { type: "text", text: "[Tool result text: compacted PNG frame(s)]" },
+    { type: "image", data: "A".repeat(4000), mimeType: "image/png" },
+  ];
+  h.branch.push({
+    id: "img1",
+    type: "message",
+    message: { role: "toolResult", toolCallId: "img1", toolName: "read", content: imageContent },
+  });
+  h.observe();
+  const insp = j(await h.execute({ action: "inspect" }));
+  const row = insp.results.find((r) => r.id === "img1");
+  assert.ok(row, "inspect lists the image result");
+  assert.equal(row.editable, true);
+  assert.equal(row.nonTextBlocks, 1);
+  assert.equal(row.mediaBytes, 4000);
+  assert.equal(insp.results[0].id, "img1", "image result sorts above smaller text rows");
+  assert.match(await h.execute({ action: "drop", ids: ["img1"] }), /^Dropped 1 result/);
+  const dropped = h.observe();
+  assert.deepEqual(dropped.messages.find((m) => m.toolCallId === "img1").content, [
+    { type: "text", text: "[FH img1; recall]" },
+  ]);
+  assert.match(await h.execute({ action: "restore", id: "img1" }), /^Cleared 1 edits on current branch/);
+  const afterRestore = h.observe();
+  const restoredMessages = afterRestore?.messages ?? h.branch.filter((e) => e.type === "message").map((e) => e.message);
+  assert.deepEqual(restoredMessages.find((m) => m.toolCallId === "img1").content, imageContent);
+  assert.match(await h.execute({ action: "drop", id: "img1" }), /Saved for subsequent requests/);
+  assert.equal(readEdits(h.branch).get("img1"), "[FH img1; recall]");
+});
+
+test("mediaEdits off keeps visual results inspectable but undroppable until /freehand mediaEdits drop", async (t) => {
+  const imageContent = () => [
+    { type: "text", text: "[Tool result text: compacted PNG frame(s)]" },
+    { type: "image", data: "A".repeat(4000), mimeType: "image/png" },
+  ];
+  const addImage = (h, id) =>
+    h.branch.push({
+      id,
+      type: "message",
+      message: { role: "toolResult", toolCallId: id, toolName: "read", content: imageContent() },
+    });
+  const off = await host(t, { config: { agents: "main=native", mediaEdits: "off" } });
+  addImage(off, "img1");
+  off.observe();
+  const insp = j(await off.execute({ action: "inspect" }));
+  const row = insp.results.find((r) => r.id === "img1");
+  assert.ok(row, "inspect still lists the image result while mediaEdits is off");
+  assert.equal(row.editable, false);
+  assert.equal(row.nonTextBlocks, 1);
+  assert.equal(row.mediaBytes, 4000);
+  assert.match(await off.execute({ action: "drop", ids: ["img1"] }), /^Nothing dropped; skipped 1: 1 not eligible\.$/);
+  assert.match(await off.execute({ action: "drop", id: "img1" }), /Choose an active droppable tool result/);
+  assert.equal(readEdits(off.branch).size, 0, "refused media drops append nothing");
+  assert.match(await off.run("mediaEdits drop"), /Freehand media edits: drop/);
+  const afterDrop = j(await off.execute({ action: "inspect" })).results.find((r) => r.id === "img1");
+  assert.equal(afterDrop.editable, true);
+  assert.equal(afterDrop.nonTextBlocks, 1);
+  assert.equal(afterDrop.mediaBytes, 4000);
+  assert.match(await off.execute({ action: "drop", id: "img1" }), /Saved for subsequent requests/);
+  assert.equal(readEdits(off.branch).get("img1"), "[FH img1; recall]");
+
+  const viaCommand = await host(t);
+  addImage(viaCommand, "img2");
+  viaCommand.observe();
+  assert.match(await viaCommand.run("mediaEdits off"), /Freehand media edits: off/);
+  const offRow = j(await viaCommand.execute({ action: "inspect" })).results.find((r) => r.id === "img2");
+  assert.equal(offRow.editable, false);
+  assert.match(
+    await viaCommand.execute({ action: "drop", ids: ["img2"] }),
+    /^Nothing dropped; skipped 1: 1 not eligible\.$/,
+  );
+  assert.match(await viaCommand.execute({ action: "drop", id: "img2" }), /Choose an active droppable tool result/);
+  assert.equal(readEdits(viaCommand.branch).size, 0);
+  assert.match(await viaCommand.run("mediaEdits drop"), /Freehand media edits: drop/);
+  assert.equal(j(await viaCommand.execute({ action: "inspect" })).results.find((r) => r.id === "img2").editable, true);
+});

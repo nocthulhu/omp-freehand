@@ -147,7 +147,7 @@ const SETTING_SECTIONS = [
   {
     name: "Context editing",
     summary: "context access, transcript scope, tool discovery, timing and policy cues",
-    keys: ["contextAccess", "transcriptScope", "discovery", "contextEditing", "editTiming", "cues"],
+    keys: ["contextAccess", "transcriptScope", "discovery", "contextEditing", "mediaEdits", "editTiming", "cues"],
   },
   {
     name: "Compaction",

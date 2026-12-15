@@ -94,7 +94,7 @@ export const compactionDocs = {
         name: "Adaptive",
         description: "Remind only when cleanup pays",
         detail:
-          "A reminder is added only when at least 8k stale tokens (or 2% of the window, if larger) can be removed and the cleanup pays for its cache rebuild: the cache is cold, pressure is at the telemetry threshold, or the rebuild repays within the expected remaining requests (at least 10, and about as many as the session has already made). It fires again when the reason changes, the removable amount doubles or pressure climbs into a higher ten-point band, and after Adaptive reminder repeat tool rounds while cleanup still pays. When the model's prices are known, the reminder states the measured cost. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule.",
+          "A reminder is added only when at least 8k stale tokens (or 2% of the window, if larger) can be removed and the cleanup pays for its cache rebuild: the cache is cold (5 minutes by default, or 1 hour when OMP cache keepalive, long retention, or idle warming is active), pressure is at the telemetry threshold, or the rebuild repays within the expected remaining requests (10–100, counted since the last compaction). It fires again when the reason changes, the removable amount doubles or pressure climbs into a higher ten-point band, and after Adaptive reminder repeat tool rounds while cleanup still pays. When the model's prices are known, the reminder states the measured cost. Best when you want a prompt to trim context only as trimming becomes worthwhile, not on a fixed schedule.",
       },
       periodic: {
         name: "Periodic",

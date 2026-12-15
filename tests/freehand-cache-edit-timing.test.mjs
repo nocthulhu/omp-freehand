@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { host, msg } from "./helpers/freehand-host.mjs";
+import { host, msg, result } from "./helpers/freehand-host.mjs";
+
+// Mock native adapter exposing the OMP settings that widen the cache window and
+// declare append-only context.
+const cacheSettingsAdapter = () => ({
+  async sync() {
+    return { available: true, applied: [], cleared: [] };
+  },
+  async clear() {
+    return [];
+  },
+  async resolveTranscript() {
+    return { path: "unused", location: "temp", address: "unused", root: null };
+  },
+  async ompSetting(_ctx, key) {
+    if (key === "providerAppendOnlyContext") return "on";
+    if (key === "providersAnthropicCacheKeepalive") return true;
+    return null;
+  },
+});
 
 const WARM_MS = 5 * 60 * 1000;
 
@@ -83,4 +102,117 @@ test("a new costly edit after a cold-applied edit is held warm again", async (t)
     !dropped(await h.observe(), "b"),
     "the cold-applied request re-warms the stamp, so the next costly edit holds",
   );
+});
+
+test("cache-aware timing honors append-only and keepalive warmth; a model switch releases the edit and immediate timing applies at once", async (t) => {
+  const clock = fakeClock(t);
+  const aware = await host(t, {
+    defer: true,
+    config: { agents: "main=native", editTiming: "cache-aware" },
+    nativeAdapter: cacheSettingsAdapter,
+  });
+  aware.ctx.model = { ...aware.ctx.model, provider: "anthropic", id: "claude-test" };
+  await aware.events.session_start({}, aware.ctx);
+  aware.branch.push(msg("u3", "user", "long follow-up " + "Z".repeat(60000)));
+  await aware.observe();
+  await aware.execute({ action: "drop", ids: ["a"] });
+  assert.ok(!dropped(await aware.observe(), "a"), "held while warm (append-only context)");
+  clock.advance(10 * 60 * 1000);
+  await aware.prep();
+  assert.ok(
+    !dropped(await aware.observe(), "a"),
+    "still warm at 10 minutes: keepalive extends the cache window past 5 minutes",
+  );
+  aware.ctx.model = { ...aware.ctx.model, id: "other-model" };
+  await aware.prep();
+  assert.ok(dropped(await aware.observe(), "a"), "model switch makes the cache cold and releases the held edit");
+
+  const immediate = await host(t, {
+    defer: true,
+    config: { agents: "main=native", editTiming: "immediate" },
+    nativeAdapter: cacheSettingsAdapter,
+  });
+  immediate.ctx.model = { ...immediate.ctx.model, provider: "anthropic", id: "claude-test" };
+  await immediate.events.session_start({}, immediate.ctx);
+  immediate.branch.push(msg("u3", "user", "long follow-up " + "Z".repeat(60000)));
+  await immediate.observe();
+  await immediate.execute({ action: "drop", ids: ["a"] });
+  assert.ok(dropped(await immediate.observe(), "a"), "immediate timing applies the edit at once");
+});
+
+const autoAppendOnlyAdapter = () => ({
+  async sync() {
+    return { available: true, applied: [], cleared: [] };
+  },
+  async clear() {
+    return [];
+  },
+  async resolveTranscript() {
+    return { path: "unused", location: "temp", address: "unused", root: null };
+  },
+  async ompSetting(_ctx, key) {
+    if (key === "providerAppendOnlyContext") return "auto";
+    return null;
+  },
+});
+
+async function payingHost(t, timing) {
+  const h = await host(t, { config: { agents: "main=native", editTiming: timing } });
+  h.branch.push({
+    id: "big",
+    type: "message",
+    message: result("big", "bash", "P".repeat(100000)),
+  });
+  h.branch.push(msg("u3", "user", "long follow-up " + "Z".repeat(60000)));
+  return h;
+}
+
+test("cold-only timing holds a paying warm edit and releases it on a model switch", async (t) => {
+  const aware = await payingHost(t, "cache-aware");
+  await aware.observe();
+  await aware.execute({ action: "drop", ids: ["big"] });
+  assert.ok(dropped(await aware.observe(), "big"), "the edit pays back within the horizon under cache-aware timing");
+
+  const coldOnly = await payingHost(t, "cold-only");
+  await coldOnly.observe();
+  const reply = await coldOnly.execute({ action: "drop", ids: ["big"] });
+  assert.match(reply, /cold-only/);
+  assert.ok(!dropped(await coldOnly.observe(), "big"), "cold-only holds the paying edit while the cache is warm");
+  coldOnly.ctx.model = { ...coldOnly.ctx.model, id: "other-model" };
+  assert.ok(dropped(await coldOnly.observe(), "big"), "a model switch makes the cache cold and releases the held edit");
+});
+
+test("providerAppendOnlyContext auto matches Anthropic and DeepSeek providers for warm edits", async (t) => {
+  const autoHost = async (provider, id) => {
+    const h = await host(t, {
+      defer: true,
+      config: { agents: "main=native", editTiming: "cache-aware" },
+      nativeAdapter: autoAppendOnlyAdapter,
+    });
+    h.ctx.model = { ...h.ctx.model, provider, id };
+    await h.events.session_start({}, h.ctx);
+    h.branch.push({
+      id: "big",
+      type: "message",
+      message: result("big", "bash", "P".repeat(100000)),
+    });
+    h.branch.push(msg("u3", "user", "long follow-up " + "Z".repeat(60000)));
+    await h.observe();
+    await h.execute({ action: "drop", ids: ["big"] });
+    return h;
+  };
+
+  const anthropic = await autoHost("anthropic", "claude-opus-5-5");
+  assert.ok(
+    dropped(await anthropic.observe(), "big"),
+    "auto does not treat Anthropic as append-only, so the paying warm edit applies",
+  );
+
+  const deepseek = await autoHost("deepseek", "deepseek-v4.1");
+  assert.ok(
+    !dropped(await deepseek.observe(), "big"),
+    "auto treats DeepSeek as append-only and holds the paying warm edit",
+  );
+  deepseek.ctx.model = { ...deepseek.ctx.model, id: "other-model" };
+  assert.ok(dropped(await deepseek.observe(), "big"), "cold cache releases the append-only held edit");
 });

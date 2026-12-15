@@ -25,6 +25,7 @@ export function createMode(R: BaseRuntime) {
     s.autoPrune = mode.autoPrune;
     s.meterStyle = mode.meterStyle;
     s.editTiming = mode.editTiming;
+    s.mediaEdits = mode.mediaEdits;
   }
   // Build the descriptive template before any native override write. Its model
   // pattern is the full `provider/id` OMP matches against (formatModelString),

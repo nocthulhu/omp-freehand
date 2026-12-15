@@ -100,7 +100,7 @@ export const promptDocs = {
   },
   mcpMode: {
     label: "MCP loading",
-    help: "Whether top-level MCP server tools load upfront or stay deferred behind a compact server index until enabled via freehand_context action=mcp. When Context access hides freehand_context, MCP tools stay native so none are stranded.",
+    help: "Whether top-level MCP server tools load upfront or stay deferred behind a compact server index until enabled via freehand_context action=mcp. Lazy yields to OMP's own MCP deferral when eval is active; Strict always defers. When Context access hides freehand_context, MCP tools stay native so none are stranded.",
     choices: {
       inherit: inherit("Native"),
       native: {
@@ -112,7 +112,13 @@ export const promptDocs = {
         name: "Lazy",
         description: "Defer MCP schemas until needed",
         detail:
-          "Holds top-level MCP server tools off the active tool list, advertises deferred servers in one line, and lets the model enable servers on demand via freehand_context action=mcp.",
+          "Defers top-level MCP tool schemas until enabled via freehand_context action=mcp, advertising deferred servers in one line. Yields to OMP mcp.evalNamespaces when eval is active, since OMP already keeps MCP tools off the top-level schema.",
+      },
+      strict: {
+        name: "Strict",
+        description: "Always defer MCP servers",
+        detail:
+          "Withholds MCP server tools from the active tool list until enabled via freehand_context action=mcp, even when OMP mcp.evalNamespaces is active.",
       },
     },
   },

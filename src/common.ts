@@ -14,6 +14,7 @@ import type {
   AutoPruneMode,
   MeterStyle,
   EditTiming,
+  MediaEditsMode,
 } from "./settings.ts";
 import type { PromptCache } from "./perf.ts";
 import type { SkillScope } from "./skills.ts";
@@ -62,6 +63,21 @@ export function validateCustomTools(value: unknown): string[] {
   if (value.some((t) => /[?*]/.test(t)))
     throw new Error("Wildcards are not supported; choose exact native tool names.");
   return [...new Set(value as string[])];
+}
+// Shared strict-schema selector normalization: empty/whitespace-only `id` and
+// empty `ids` are absent. Callers validate every `ids` element before use.
+export type NormalizedIdSelector =
+  | { ok: true; kind: "none" }
+  | { ok: true; kind: "single"; id: string }
+  | { ok: true; kind: "many"; ids: unknown[] }
+  | { ok: false; reason: "both" };
+export function normalizeIdSelector(id: unknown, ids: unknown): NormalizedIdSelector {
+  const one = typeof id === "string" && id.trim().length > 0 ? id.trim() : undefined;
+  const many = Array.isArray(ids) && ids.length > 0 ? ids : undefined;
+  if (one !== undefined && many !== undefined) return { ok: false, reason: "both" };
+  if (one !== undefined) return { ok: true, kind: "single", id: one };
+  if (many !== undefined) return { ok: true, kind: "many", ids: many };
+  return { ok: true, kind: "none" };
 }
 export type Edit = { id: string; replacement: string | null };
 export type Result = {
@@ -183,6 +199,11 @@ export type DynamicGrant = { model: string; names: string[]; added: Set<string>;
 export type InterventionEvent = "ttsr_triggered" | "todo_reminder" | "auto_compaction_start" | "auto_retry_start";
 export type State = {
   ompNotes?: boolean;
+  ompEvalNamespaces?: boolean;
+  ompCacheWarmWindowMs?: number;
+  ompAppendOnlyContext?: boolean;
+  ompToolsCommands?: boolean;
+  ompSnapcompactToolResults?: boolean;
   preset?: string;
   presetLabel?: string;
   presetSource?: PresetTarget["source"];
@@ -251,6 +272,7 @@ export type State = {
   meter?: boolean;
   meterStyle?: MeterStyle;
   editTiming?: EditTiming;
+  mediaEdits?: MediaEditsMode;
   contextAccess?: ContextAccess;
   transcriptScope?: TranscriptScope;
   compactionMode?: CompactionMode;

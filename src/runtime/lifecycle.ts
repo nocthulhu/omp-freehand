@@ -28,7 +28,7 @@ import type { createTransactions } from "./transactions.ts";
 type LifecycleDeps = BaseRuntime &
   Pick<ReturnType<typeof createRouting>, "targetPreset" | "setActivePreset" | "presetPreferences" | "reminderState"> &
   Pick<ReturnType<typeof createMode>, "applyMode" | "syncNative" | "clearNative"> &
-  Pick<ReturnType<typeof createUsageEdits>, "readOmpNotes"> &
+  Pick<ReturnType<typeof createUsageEdits>, "readOmpNotes" | "syncOmpSettings"> &
   Pick<ToolProfile, "apply" | "syncBaseline"> &
   Pick<ReturnType<typeof createContextTool>, "register"> &
   Pick<ReturnType<typeof createTransactions>, "reviewRecoveredTransaction" | "refreshRawAfterCompaction">;
@@ -87,7 +87,7 @@ export function createLifecycle(R: LifecycleDeps) {
     s.promptMode = selected.promptMode as State["promptMode"];
     s.skillMode = selected.skillMode as State["skillMode"];
     s.mcpMode = selected.mcpMode as State["mcpMode"];
-    if (s.mcpMode !== "lazy") s.lazyMcpEnabled = undefined;
+    if (s.mcpMode !== "lazy" && s.mcpMode !== "strict") s.lazyMcpEnabled = undefined;
     s.autoTelemetry = selected.autoTelemetry;
     if (s.uiPrefs.uiTelemetry) s.autoTelemetry = false;
     R.applyMode(s, selected);
@@ -114,7 +114,7 @@ export function createLifecycle(R: LifecycleDeps) {
     if (s.meter && typeof pref.telemetryInterval !== "number") s.uiPrefs = { ...s.uiPrefs, telemetryInterval: 1 };
     s.customTools = undefined;
     if (targetProfile === "off") s.effortGrant = undefined;
-    s.ompNotes = (await R.readOmpNotes(ctx)) ?? undefined;
+    await R.syncOmpSettings(s, ctx);
     try {
       await R.apply(s, targetProfile);
     } catch (e) {

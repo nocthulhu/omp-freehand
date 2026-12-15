@@ -23,12 +23,14 @@ export type ResolvedReminderSettings = {
   contextReminderRepeat: number;
 };
 export type MeterStyle = "freehand" | "percent";
-export type EditTiming = "immediate" | "cache-aware";
+export type EditTiming = "immediate" | "cache-aware" | "cold-only";
+export type MediaEditsMode = "drop" | "off";
 export type ResolvedModeSettings = {
   cues: CueMode;
   meter: boolean;
   meterStyle: MeterStyle;
   editTiming: EditTiming;
+  mediaEdits: MediaEditsMode;
   contextAccess: ContextAccess;
   transcriptScope: TranscriptScope;
   compactionMode: CompactionMode;
@@ -111,18 +113,23 @@ export function resolveModeSettings(p: PresetPreferences): ResolvedModeSettings 
           ? "freehand"
           : "percent";
   const editTiming: EditTiming =
-    p.editTiming === "cache-aware"
-      ? "cache-aware"
-      : p.editTiming === "immediate"
-        ? "immediate"
-        : b.editTiming === "cache-aware"
-          ? "cache-aware"
-          : "immediate";
+    p.editTiming === "immediate" || p.editTiming === "cache-aware" || p.editTiming === "cold-only"
+      ? p.editTiming
+      : b.editTiming === "immediate" || b.editTiming === "cache-aware" || b.editTiming === "cold-only"
+        ? b.editTiming
+        : "immediate";
+  const mediaEdits: MediaEditsMode =
+    p.mediaEdits === "drop" || p.mediaEdits === "off"
+      ? p.mediaEdits
+      : b.mediaEdits === "drop" || b.mediaEdits === "off"
+        ? b.mediaEdits
+        : "drop";
   return {
     cues,
     meter,
     meterStyle,
     editTiming,
+    mediaEdits,
     contextAccess,
     transcriptScope,
     compactionMode,
@@ -193,6 +200,7 @@ export const DEFAULT_UI = {
   meter: false,
   meterStyle: "percent" as MeterStyle,
   editTiming: "immediate" as EditTiming,
+  mediaEdits: "drop" as MediaEditsMode,
   contextAccess: "tool" as ContextAccess,
   transcriptScope: "safe" as TranscriptScope,
   compactionMode: "native" as CompactionMode,
@@ -254,6 +262,7 @@ export function effectiveSettingValue(prefs: PresetPreferences, key: NativeSetti
     case "bashOutput":
     case "autoPrune":
     case "meterStyle":
+    case "mediaEdits":
     case "editTiming":
       return mode[key];
     case "telemetryInterval":
@@ -303,9 +312,16 @@ export const SETTING_PARAMETERS: Partial<
     when: (p) => effectiveSettingValue(p, "contextAccess") !== "file",
     needs: "Context access is freehand_context or Both",
   },
+  mediaEdits: {
+    owner: "contextAccess",
+    when: (p) => effectiveSettingValue(p, "contextAccess") !== "file",
+    needs: "Only used while Context access exposes freehand_context (Tool or Tool + file).",
+  },
   mcpMode: {
     owner: "contextAccess",
-    when: (p) => effectiveSettingValue(p, "mcpMode") !== "lazy" || effectiveSettingValue(p, "contextAccess") !== "file",
+    when: (p) =>
+      (effectiveSettingValue(p, "mcpMode") !== "lazy" && effectiveSettingValue(p, "mcpMode") !== "strict") ||
+      effectiveSettingValue(p, "contextAccess") !== "file",
     needs: "Context access is freehand_context or Both",
   },
   progressUpdates: {

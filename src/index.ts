@@ -55,6 +55,33 @@ const handles = {
   get compactionExperimentalContextManagement() {
     return typeof lookup === "function" ? lookup("compaction.experimentalContextManagement") : undefined;
   },
+  get mcpEvalNamespaces() {
+    return typeof lookup === "function" ? lookup("mcp.evalNamespaces") : undefined;
+  },
+  get providersAnthropicCacheKeepalive() {
+    return typeof lookup === "function" ? lookup("providers.anthropic.cacheKeepalive") : undefined;
+  },
+  get providersCacheRetention() {
+    return typeof lookup === "function" ? lookup("providers.cacheRetention") : undefined;
+  },
+  get providersCacheWarming() {
+    return typeof lookup === "function" ? lookup("providers.cacheWarming") : undefined;
+  },
+  get providerAppendOnlyContext() {
+    return typeof lookup === "function" ? lookup("provider.appendOnlyContext") : undefined;
+  },
+  get toolsCommands() {
+    return typeof lookup === "function" ? lookup("tools.commands") : undefined;
+  },
+  get snapcompactToolResults() {
+    return typeof lookup === "function" ? lookup("snapcompact.toolResults") : undefined;
+  },
+  get bashInterceptorEnabled() {
+    return typeof lookup === "function" ? lookup("bashInterceptor.enabled") : undefined;
+  },
+  get toolInterceptorEnabled() {
+    return typeof lookup === "function" ? lookup("toolInterceptor.enabled") : undefined;
+  },
   resolveLocalRoot,
 } as unknown as HostHandles;
 type InventoryHost = {

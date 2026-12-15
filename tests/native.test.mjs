@@ -39,6 +39,16 @@ function fakeHost({ values = {} } = {}) {
     skillful: handle("skillful"),
     todoReminders: handle("todo.reminders"),
     systemPromptTemplates: handle("systemPromptTemplates"),
+    compactionExperimentalContextManagement: handle("compaction.experimentalContextManagement"),
+    mcpEvalNamespaces: handle("mcp.evalNamespaces"),
+    providersAnthropicCacheKeepalive: handle("providers.anthropic.cacheKeepalive"),
+    providersCacheRetention: handle("providers.cacheRetention"),
+    providersCacheWarming: handle("providers.cacheWarming"),
+    providerAppendOnlyContext: handle("provider.appendOnlyContext"),
+    toolsCommands: handle("tools.commands"),
+    snapcompactToolResults: handle("snapcompact.toolResults"),
+    bashInterceptorEnabled: handle("bashInterceptor.enabled"),
+    toolInterceptorEnabled: handle("toolInterceptor.enabled"),
   };
   return { calls, handles, get: (id) => overrides.get(id) };
 }
@@ -519,4 +529,48 @@ test("transcript resolution uses the artifacts local root and falls back to temp
   const temp = await adapter.resolveTranscript({ cwd: "/tmp", sessionManager: { getSessionId: () => "s" } }, "s");
   assert.equal(temp.location, "temp");
   assert.match(temp.path, /omp-freehand/);
+});
+
+test("ompSetting and ompFlag read boolean settings without mutating them", async () => {
+  const host = fakeHost({ values: { "mcp.evalNamespaces": true, "bashInterceptor.enabled": false } });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  assert.equal(await adapter.ompSetting(ctx, "mcpEvalNamespaces"), true);
+  assert.equal(await adapter.ompFlag(ctx, "mcpEvalNamespaces"), true);
+  assert.equal(await adapter.ompSetting(ctx, "bashInterceptorEnabled"), false);
+  assert.equal(await adapter.ompFlag(ctx, "bashInterceptorEnabled"), false);
+  assert.deepEqual(host.calls, [], "reads never override host settings");
+});
+
+test("ompSetting reads string enum settings and ompFlag filters non-booleans to null", async () => {
+  const host = fakeHost({
+    values: {
+      "providers.cacheRetention": "session",
+      "provider.appendOnlyContext": "auto",
+      "tools.commands": { bash: true },
+    },
+  });
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  assert.equal(await adapter.ompSetting(ctx, "providersCacheRetention"), "session");
+  assert.equal(await adapter.ompSetting(ctx, "providerAppendOnlyContext"), "auto");
+  assert.deepEqual(await adapter.ompSetting(ctx, "toolsCommands"), { bash: true });
+  assert.equal(await adapter.ompFlag(ctx, "providersCacheRetention"), null);
+  assert.equal(await adapter.ompFlag(ctx, "providerAppendOnlyContext"), null);
+  assert.deepEqual(host.calls, [], "reads never override host settings");
+});
+
+test("ompSetting and ompFlag return null for missing or throwing handles", async () => {
+  const host = fakeHost({ values: { "providers.cacheRetention": "full" } });
+  delete host.handles.mcpEvalNamespaces;
+  host.handles.providersCacheRetention.get = () => {
+    throw new Error("cannot read setting");
+  };
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  assert.equal(await adapter.ompSetting(ctx, "mcpEvalNamespaces"), null);
+  assert.equal(await adapter.ompFlag(ctx, "mcpEvalNamespaces"), null);
+  assert.equal(await adapter.ompSetting(ctx, "providersCacheRetention"), null);
+  assert.equal(await adapter.ompFlag(ctx, "providersCacheRetention"), null);
+
+  const noHost = createNativeAdapter({ loadHost: async () => null });
+  assert.equal(await noHost.ompSetting(ctx, "providersCacheWarming"), null);
+  assert.equal(await noHost.ompFlag(ctx, "providersCacheWarming"), null);
 });
