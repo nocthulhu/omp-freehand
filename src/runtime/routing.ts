@@ -209,8 +209,7 @@ export function createRouting(R: RoutingDeps) {
     const settings = reminderSettingsFor(s);
     const main = isMainAgent(ctx);
     const progressOn = settings.progressUpdates === "on" && main && uiAvailable(ctx);
-    const contextMode =
-      settings.contextReminders !== "off" && main && !s.editsPaused ? settings.contextReminders : "off";
+    const contextMode = settings.contextReminders !== "off" && !s.editsPaused ? settings.contextReminders : "off";
     if (!progressOn && contextMode === "off") return undefined;
     return {
       effective: { ...settings, progressUpdates: progressOn ? "on" : "off", contextReminders: contextMode },

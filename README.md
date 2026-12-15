@@ -83,13 +83,13 @@ Thirteen built-ins, ordered from pure Freehand to stock OMP. `off` sits outside 
 | `autonomous` | OMP tools with the Freehand prompt, adaptive telemetry and periodic cleanup reminders, for long unattended work with a person checking in. |
 | `headless` | Non-interactive runs (CI, scripts): no UI telemetry, cost-gated context reminders. |
 | `lite` | Small or cheap models: minimal prompt, core tools, periodic cleanup reminders. |
-| `worker` | Subagents: minimal prompt, OMP tools, quiet. |
+| `worker` | Subagents: minimal prompt, OMP tools, cost-gated cleanup reminders. |
 | `balanced` | Everyday interactive default: minimal prompt, telemetry, progress and context reminders. |
 | `guided` | OMP's normal prompt plus Freehand cues, progress updates and reminders. |
 | `native` | OMP's normal prompt; Freehand tools available, widget telemetry, cost-gated cleanup reminders. |
 | `stock` | OMP untouched: no Freehand hooks, prompt edits or tool overrides. |
 
-Presets are capability tradeoffs to choose by what you want in a session, not rankings for any particular model. Reminder defaults follow the preset table in `/freehand guide`: progress updates are on for `freehand`, `freehand-core`, `freehand-omp`, `balanced` and `guided`, and off for the rest. Context reminders are adaptive for those five plus `headless`, `raw` and `native`, periodic for `autonomous` and `lite`, and off for the rest.
+Presets are capability tradeoffs to choose by what you want in a session, not rankings for any particular model. Reminder defaults follow the preset table in `/freehand guide`: progress updates are on for `freehand`, `freehand-core`, `freehand-omp`, `balanced` and `guided`, and off for the rest. Context reminders are adaptive for those five plus `headless`, `raw`, `native` and `worker`, periodic for `autonomous` and `lite`, and off for the rest.
 
 ### How presets are built
 
@@ -110,8 +110,8 @@ Every setting in a preset follows one rule based on the preset's place on the Fr
 | Meter style | `freehand` where telemetry is meter; `percent` everywhere else. |
 | Edit timing | `cache-aware` on Freehand + OMP Tools, for long unattended and headless runs, on Balanced and on Guided; `immediate` everywhere else (`cold-only` is opt-in). |
 | Progress updates | On where a person watches an interactive session (Pure Freehand, Freehand + Basic Tools, Freehand + OMP Tools, Balanced, Guided); off everywhere else. Silent thresholds stay at the defaults. |
-| Context reminders | `adaptive` in every main-session preset; `periodic` for long unattended runs (every 16 rounds) and small models (every 8 rounds); off on Unchained, Subagent Worker, Full OMP and Off. |
-| Adaptive reminder repeat | Every 12 tool rounds on the Freehand rungs and Guided, 16 on Balanced and headless runs, 24 on Raw, 32 on Native, while cleanup still pays. `0` (no repeat) elsewhere. |
+| Context reminders | `adaptive` in every main-session preset and on `worker`; `periodic` for long unattended runs (every 16 rounds) and small models (every 8 rounds); off on Unchained, Full OMP and Off. |
+| Adaptive reminder repeat | Every 12 tool rounds on the Freehand rungs and Guided, 16 on Balanced, headless runs and Worker, 24 on Raw, 32 on Native, while cleanup still pays. `0` (no repeat) elsewhere. |
 | All other settings | Schema defaults in every preset: project context kept, context edits enabled, media edits `drop`, essential discovery, pulse interval 8, pressure threshold 60, status bar on. |
 
 A preset sets tool access, prompt style, memory and telemetry. Fields a preset leaves open come from your saved feature settings, and you can override any of them for a model, role or session. `bash` and `hybrid` tool access trim only OMP's built-in tools: tools from MCP servers and other plugins stay available.
@@ -148,7 +148,7 @@ When a cleanup alert arrives, `freehand` asks the model to trim stale tool resul
 
 The meter (`telemetry=meter`) writes one neutral line per interval (turns, context use, tokens and cost when known) through OMP's native `tool_result` channel; it never adds advice. `cues=off` removes Freehand's policy line and any advice in pulses. Telemetry modes are `manual`, `auto`, `adaptive` (a cue only on a trigger: pressure, a cold-cache model switch, or a cleanup that pays back), `ui` (widget only, nothing model-facing) and `meter`.
 
-Progress updates remind the main interactive session after a silent stretch (default: 5 consecutive silent responses or 60 seconds with at least one, up to 3 per user request; visible assistant text resets the counts). Context reminders are separate: `adaptive` as above, or `periodic` (the `autonomous` and `lite` preset defaults; every 16 completed assistant tool rounds, or 8 under `lite`). Both are passive: attached to the next existing request, with no new model call and no early stop. Neither runs in `stock`/`off` sessions, headless sessions, or subagents.
+Progress updates remind the main interactive session after a silent stretch (default: 5 consecutive silent responses or 60 seconds with at least one, up to 3 per user request; visible assistant text resets the counts); they never run in headless sessions or subagents. Context reminders are separate and run in any agent (main session or subagent) whose resolved preset enables them: `adaptive` as above, or `periodic` (the `autonomous` and `lite` preset defaults; every 16 completed assistant tool rounds, or 8 under `lite`). Both are passive: attached to the next existing request, with no new model call and no early stop. Neither runs in `stock`/`off` sessions.
 
 Compaction stays OMP's; Freehand only picks the trigger. `native` leaves OMP's settings alone. `freehand` sets a session-only fixed threshold of context window minus 16384 tokens. `last-resort` lets OMP compact at `compactionReserve` percent. Manual `/compact` and overflow recovery are native in all modes.
 

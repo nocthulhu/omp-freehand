@@ -81,7 +81,7 @@ export const compactionDocs = {
   },
   contextReminders: {
     label: "Context reminders",
-    help: "Optional model-facing reminders about context pressure, for the active main session only. They ride on the next model request after tool calls, never start a new inference, and are never sent while context edits are paused or when a telemetry, Policy cue or cleanup hint already covers the same batch. Separate from Todo reminders and from telemetry pulses.",
+    help: "Optional model-facing reminders about context pressure for whichever agent (main session or subagent) has them enabled by its resolved preset. They ride on the next model request after tool calls, never start a new inference, and are never sent while context edits are paused or when a telemetry, Policy cue or cleanup hint already covers the same batch. Separate from Todo reminders and from telemetry pulses.",
     choices: {
       inherit: inherit("Off"),
       off: {

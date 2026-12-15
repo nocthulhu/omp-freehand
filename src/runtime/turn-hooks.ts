@@ -235,9 +235,10 @@ export function createTurnHooks(R: TurnHooksDeps) {
   // next tool_result additionalContext only.
   pi.on("assistant_message", (event: { message?: AssistantEventMessage | null }, ctx) => {
     const s = get(ctx);
-    if (!s || s.profile === "off" || !isMainAgent(ctx)) return;
+    if (!s || s.profile === "off") return;
+    const main = isMainAgent(ctx);
     const settings = R.reminderSettingsFor(s);
-    if (settings.progressUpdates === "off" && settings.contextReminders === "off") return;
+    if ((settings.progressUpdates === "off" || !main) && settings.contextReminders === "off") return;
     const message = event.message;
     if (!message || message.role !== "assistant") return;
     if (message.stopReason === "error" || message.stopReason === "aborted") return;

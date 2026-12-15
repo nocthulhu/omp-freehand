@@ -237,7 +237,8 @@ test("freehand-omp, headless, lite and worker resolve to their stated settings a
   assert.equal(resolveModeSettings({ preset: "worker" }).contextAccess, "tool");
   assert.equal(resolveModeSettings({ preset: "worker" }).compactionMode, "native");
   assert.equal(resolveReminderSettings({ preset: "worker" }).progressUpdates, "off");
-  assert.equal(resolveReminderSettings({ preset: "worker" }).contextReminders, "off");
+  assert.equal(resolveReminderSettings({ preset: "worker" }).contextReminders, "adaptive");
+  assert.equal(resolveReminderSettings({ preset: "worker" }).contextReminderRepeat, 16);
   for (const base of ["freehand-omp", "headless", "lite", "worker"]) {
     assert.equal(parseCustomPresets(`mine=${base}`).get("mine").base, base, base);
     assert.ok("error" in parseCustomPresets(`${base}=freehand`), `${base} is a reserved custom name`);
@@ -328,11 +329,21 @@ test("reminder settings follow the preset matrix, explicit overrides, bounds and
     assert.equal(resolveReminderSettings({ preset }).progressUpdates, "on", preset);
   for (const preset of ["unchained", "raw", "autonomous", "headless", "lite", "worker", "native", "off", "stock"])
     assert.equal(resolveReminderSettings({ preset }).progressUpdates, "off", preset);
-  for (const preset of ["freehand", "freehand-core", "freehand-omp", "raw", "headless", "balanced", "guided", "native"])
+  for (const preset of [
+    "freehand",
+    "freehand-core",
+    "freehand-omp",
+    "raw",
+    "headless",
+    "worker",
+    "balanced",
+    "guided",
+    "native",
+  ])
     assert.equal(resolveReminderSettings({ preset }).contextReminders, "adaptive", preset);
   for (const preset of ["autonomous", "lite"])
     assert.equal(resolveReminderSettings({ preset }).contextReminders, "periodic", preset);
-  for (const preset of ["unchained", "worker", "off", "stock", "inherit"])
+  for (const preset of ["unchained", "off", "stock", "inherit"])
     assert.equal(resolveReminderSettings({ preset }).contextReminders, "off", preset);
   assert.equal(PRESETS.freehand.progressUpdates, "on");
   assert.equal(PRESETS.unchained.progressUpdates, "off");
@@ -344,7 +355,7 @@ test("reminder settings follow the preset matrix, explicit overrides, bounds and
   assert.equal(PRESETS.unchained.contextReminders, "off");
   assert.equal(PRESETS.lite.contextReminders, "periodic");
   assert.equal(PRESETS.autonomous.contextReminders, "periodic");
-  assert.equal(presetBaseValue("worker", "contextReminders"), "off");
+  assert.equal(presetBaseValue("worker", "contextReminders"), "adaptive");
   assert.equal(presetBaseValue("guided", "progressUpdates"), "on");
   assert.equal(presetBaseValue("guided", "contextReminders"), "adaptive");
   assert.equal(presetBaseValue("unchained", "progressUpdates"), "off");
@@ -425,7 +436,7 @@ test("reminder settings follow the preset matrix, explicit overrides, bounds and
     unchained: 0,
     autonomous: 0,
     lite: 0,
-    worker: 0,
+    worker: 16,
     stock: 0,
     off: 0,
   };
@@ -647,7 +658,7 @@ test("built-in presets pin every varying axis of the resolved matrix", () => {
       "safe",
       "native",
       "off",
-      "off",
+      "adaptive",
       16,
     ],
     [

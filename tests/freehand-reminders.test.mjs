@@ -4,7 +4,6 @@ import path from "node:path";
 import freehand from "../src/core.ts";
 import {
   text,
-  call,
   result,
   msg,
   usage,
@@ -197,12 +196,11 @@ test("reminders: paused edits suppress context reminders until resumed", async (
 });
 
 test("reminders: progress needs the main interactive UI; subagents and stock get none", async (t) => {
-  const headless = await host(t, {
-    config: {
-      customPresets: "fx=guided+telemetry:manual+contextReminders:off+progressSilentTurns:1",
-      agents: "main=fx",
-    },
-  });
+  const config = {
+    customPresets: "fx=guided+telemetry:manual+contextReminders:off+progressSilentTurns:1",
+    agents: "main=fx,task=fx",
+  };
+  const headless = await host(t, { config });
   await headless.prep();
   headless.events.turn_start({ turnIndex: 0 }, headless.ctx);
   silentReply(headless, "h1");
@@ -211,15 +209,23 @@ test("reminders: progress needs the main interactive UI; subagents and stock get
     undefined,
     "headless main receives no progress reminder",
   );
-  const subCtx = { ...headless.ctx, agent: { kind: "sub", name: "worker" } };
-  headless.events.assistant_message(
-    { message: { id: "s1", role: "assistant", content: [call("s1-t", "read")] } },
-    subCtx,
-  );
+  const sub = await host(t, { ui: true, agent: { kind: "sub", name: "task" }, config });
+  await sub.prep();
+  sub.events.turn_start({ turnIndex: 0 }, sub.ctx);
+  silentReply(sub, "s1");
   assert.equal(
-    await headless.events.tool_result({ toolName: "read" }, subCtx),
+    await sub.toolResult({ toolName: "read" }),
     undefined,
-    "subagent results carry no reminder",
+    "a subagent receives no progress reminder even with a UI and progressUpdates on",
+  );
+  const main = await host(t, { ui: true, config });
+  await main.prep();
+  main.events.turn_start({ turnIndex: 0 }, main.ctx);
+  silentReply(main, "m1");
+  assert.match(
+    (await main.toolResult({ toolName: "read" })).additionalContext,
+    /\[Freehand progress\] /,
+    "the main interactive agent still receives progress reminders",
   );
   const stock = await host(t, { config: { agents: "main=stock", progressSilentTurns: 1 } });
   silentReply(stock, "k1");
@@ -416,6 +422,50 @@ test("reminders: a cold cache after a model switch says cleanup needs no rebuild
   const out = await h.toolResult({ toolName: "read" });
   assert.match(out.additionalContext, /Cache is cold now: cleanup needs no rebuild\./);
   assert.equal(out.additionalContext.match(/\[Freehand context\]/g).length, 1);
+});
+
+test("reminders: a subagent routed to the worker preset gets adaptive context reminders and accrues tool rounds", async (t) => {
+  const h = await host(t, {
+    agent: { kind: "sub", name: "task" },
+    config: { agents: "main=native,task=worker" },
+  });
+  // ~10k stale tokens, then a 60k-token tail that is not a candidate: at default prices the warm rebuild takes ~70 requests to repay.
+  h.branch.push(
+    { id: "r4", type: "message", message: result("big1", "read", "X".repeat(40_000)) },
+    msg("u9", "user", "T".repeat(240_000)),
+  );
+  h.observe();
+  await h.prep();
+  h.ctx.getContextUsage = () => ({ tokens: 100_000, contextWindow: 200_000 });
+  assert.equal(
+    await h.toolResult({ toolName: "read" }),
+    undefined,
+    "a ten-request horizon does not justify the rebuild",
+  );
+  for (let i = 0; i < 90; i++)
+    h.branch.push({
+      id: `a${i}`,
+      type: "message",
+      message: { role: "assistant", content: [text("ok")], usage: usage() },
+    });
+  h.observe();
+  const out = await h.toolResult({ toolName: "read" });
+  assert.equal(out.additionalContext.match(/\[Freehand context\]/g).length, 1);
+  assert.match(
+    out.additionalContext,
+    /^\[Freehand context\] ≈[\d.]+k tokens of stale output \(\d+% of context\) are re-read on every request at typical cache prices\. Cleanup costs a one-time cache rebuild and pays back after ≈\d+ requests; this session has made ≈90\. Review /,
+  );
+  for (let i = 0; i < 16; i++) {
+    h.events.turn_start({ turnIndex: i + 1 }, h.ctx);
+    silentReply(h, `w${i}`);
+  }
+  h.events.turn_start({ turnIndex: 17 }, h.ctx);
+  const repeated = await h.toolResult({ toolName: "read" });
+  assert.equal(
+    repeated.additionalContext.match(/\[Freehand context\]/g).length,
+    1,
+    "sixteen tool rounds from the subagent re-arm the same adaptive alert",
+  );
 });
 
 test("reminders: CLI invocation syntax follows toolsCommands with discoverable registration", async (t) => {

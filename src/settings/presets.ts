@@ -122,6 +122,8 @@ export const PRESETS = {
     memoryMode: "lean",
     autoTelemetry: false,
     cues: "off",
+    contextReminders: "adaptive",
+    contextReminderRepeat: 16,
   },
   guided: {
     profile: "context",

@@ -344,7 +344,7 @@ test("explain shows progress off and adaptive context reminders for native and r
 
 test("saved reminder fields fill the preset's unset reminder fields in explain, with their cadence", () => {
   const text = explainConfiguration({
-    target: { preset: "worker", source: "session" },
+    target: { preset: "autonomous", source: "session" },
     preferences: {
       progressUpdates: "on",
       progressSilentTurns: 7,
@@ -473,15 +473,15 @@ test("preset reminder fields win over saved ones; a saved cadence fills a field 
 test("adaptive context reminders show their repeat interval in the policy text", () => {
   const text = explainConfiguration({
     target: { preset: "worker", source: "session" },
-    preferences: { contextReminders: "adaptive", contextReminderRepeat: 3 },
+    preferences: {},
     active: freehandBash,
   });
   assert.match(
     text,
-    /^- Reminders \(context\): Context reminders Adaptive:.*\bRepeats every 3 tool rounds while cleanup is still available\./m,
+    /^- Reminders \(context\): Context reminders Adaptive:.*\bRepeats every 16 tool rounds while cleanup is still available\./m,
   );
   const off = explainConfiguration({
-    target: { preset: "worker", source: "session" },
+    target: { preset: "unchained", source: "session" },
     preferences: { contextReminders: "off", contextReminderRepeat: 3 },
     active: freehandBash,
   });
@@ -499,20 +499,21 @@ test("a saved adaptive repeat differs from the preset only while adaptive remind
     editsPaused: false,
     promptRouting: "per-turn replacement (promptMode=minimal)",
   };
+  const customPresets = "adaptive-reminders=autonomous+contextReminders:adaptive";
   const adaptive = explainConfiguration({
-    target: { preset: "worker", source: "session" },
-    preferences: { contextReminders: "adaptive", contextReminderRepeat: 4 },
+    target: { preset: "adaptive-reminders", source: "session" },
+    preferences: { customPresets, contextReminders: "adaptive", contextReminderRepeat: 4 },
     active,
   });
   assert.match(
     adaptive,
-    /^- Adaptive reminder repeat: 4 instead of 0\. Saved contextReminderRepeat=4 fills a field the Subagent Worker preset leaves unset\.$/m,
+    /^- Adaptive reminder repeat: 4 instead of 0\. Saved contextReminderRepeat=4 fills a field the adaptive-reminders \(custom\) preset leaves unset\.$/m,
   );
   const periodic = explainConfiguration({
-    target: { preset: "worker", source: "session" },
+    target: { preset: "autonomous", source: "session" },
     preferences: { contextReminders: "periodic", contextReminderRepeat: 4 },
     active,
   });
-  assert.match(periodic, /^- Context reminders: Periodic instead of Off\./m);
+  assert.match(periodic, /^- Reminders \(context\): Context reminders Periodic: every 16 tool rounds\.$/m);
   assert.doesNotMatch(periodic, /^- Adaptive reminder repeat:/m);
 });

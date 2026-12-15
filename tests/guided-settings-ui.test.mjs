@@ -406,6 +406,7 @@ test("the preset confirmation states the reminder policy and cadence for every b
     "freehand-omp",
     "raw",
     "headless",
+    "worker",
     "guided",
     "balanced",
     "native",
