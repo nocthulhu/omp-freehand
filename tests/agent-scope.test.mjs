@@ -464,7 +464,7 @@ test("a model rule switches a running session between stock and Freehand at the 
   await h.before({ systemPrompt: ["stock"] });
   assert.ok(h.tools.freehand_context);
   assert.deepEqual(h.selection, ["bash", "task", "wait", "yield"]);
-  assert.match(await h.run("status"), /^Freehand 1\.0\.5: bash; preset=freehand;/);
+  assert.match(await h.run("status"), /^Freehand 1\.0\.6: bash; preset=freehand;/);
   assert.match(
     h.notifications.map((n) => n.message).join("\n"),
     /preset freehand \(model\) for anthropic\/claude-opus-5.5/,
@@ -483,10 +483,10 @@ test("agent presets give main and a subagent different presets", async (t) => {
   const config = { agents: "main=freehand,task=freehand-core,scout=stock" };
   const main = makeHarness(t, { agent: { kind: "main" }, sessionId: "p-main", config });
   await main.start();
-  assert.match(await main.run("status"), /^Freehand 1\.0\.5: bash; preset=freehand;/);
+  assert.match(await main.run("status"), /^Freehand 1\.0\.6: bash; preset=freehand;/);
   const task = makeHarness(t, { agent: { kind: "sub", name: "task" }, sessionId: "p-task", config });
   await task.start();
-  assert.match(await task.run("status"), /^Freehand 1\.0\.5: hybrid; preset=freehand-core;/);
+  assert.match(await task.run("status"), /^Freehand 1\.0\.6: hybrid; preset=freehand-core;/);
   const scout = makeHarness(t, { agent: { kind: "sub", name: "scout" }, sessionId: "p-scout", config });
   await scout.start();
   assert.equal(scout.tools.freehand_context, undefined);
@@ -533,7 +533,7 @@ test("models and agents commands override saved rules until reset", async (t) =>
   assert.match(await h.run("models bad"), /models unchanged/);
   assert.match(await h.run("models reset"), /Freehand models: none \(saved settings\)/);
   await h.before({ systemPrompt: ["base"] });
-  assert.match(await h.run("status"), /^Freehand 1\.0\.5: context; preset=native;/);
+  assert.match(await h.run("status"), /^Freehand 1\.0\.6: context; preset=native;/);
   assert.match(await h.run("agents reset"), /Freehand agents: main=native \(saved settings\)/);
 });
 
@@ -551,7 +551,7 @@ test("custom preset and assigned model role route using their own fields, and re
   const doctor = JSON.parse(await h.run("doctor"));
   assert.deepEqual(
     [doctor.version, doctor.preset, doctor.presetSource, doctor.presetRule],
-    ["1.0.5", "quiet", "model", "@smol"],
+    ["1.0.6", "quiet", "model", "@smol"],
   );
   assert.equal(doctor.freehandMode.compaction.mode, "native");
   assert.deepEqual(h.selection, ["bash", "task", "wait", "yield"]);
@@ -606,7 +606,7 @@ test("specific preset leaves unrelated settings in force without overriding tool
   await h.start();
   assert.deepEqual(h.selection, h.native);
   const status = await h.run("status");
-  assert.match(status, /^Freehand 1\.0\.5: off; preset=balanced;/);
+  assert.match(status, /^Freehand 1\.0\.6: off; preset=balanced;/);
   assert.match(status, /prompt=minimal/);
   assert.match(status, /editTiming=cache-aware/);
   const base = ["native prompt"];
