@@ -32,7 +32,7 @@ test("headless startup: native selection, no dialogs/widgets, no precompact hook
   await h.run("");
   assert.equal(h.dialogs.length, 0);
   assert.equal(h.widgets.length, 0);
-  assert.match(h.notifications.at(-1).x, /^Freehand 1\.0\.6:/);
+  assert.match(h.notifications.at(-1).x, /^Freehand 1\.0\.7:/);
 });
 
 test("subagent cannot initialize or invoke Freehand", async (t) => {

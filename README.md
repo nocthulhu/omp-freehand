@@ -16,7 +16,7 @@ omp plugin list
 omp plugin doctor
 ```
 
-Pin a release with `github:nocthulhu/omp-freehand#v1.0.6`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
+Pin a release with `github:nocthulhu/omp-freehand#v1.0.7`. Run the same install command again to update. To uninstall, run `omp plugin uninstall omp-freehand`.
 
 ### OMP Marketplace
 
