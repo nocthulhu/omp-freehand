@@ -68,6 +68,31 @@ function withoutEconomicsScope<T extends { economics?: unknown }>(report: T) {
   return { ...report, economics: rest };
 }
 
+// Keep candidate rows below OMP Spotlight's line and output clipping thresholds.
+// The shell still receives one JSON document; each normal result has its own line.
+const INSPECT_PAGE_CHARS = 3_700;
+const INSPECT_LINE_CHARS = 380;
+
+function inspectJsonPage(meta: { total: number; offset: number }, rows: Iterable<unknown>): string {
+  const header = JSON.stringify(meta, null, 1).slice(0, -2);
+  const footer = (returned: number, nextOffset: number | null) =>
+    `,\n "returned":${returned},\n "nextOffset":${nextOffset},\n "results":[\n`;
+  const end = "\n ]\n}";
+  const widestNextOffset = meta.total >= 1_000 ? meta.total : null;
+  let chars = header.length + footer(meta.total, widestNextOffset).length + end.length;
+  const lines: string[] = [];
+  for (const row of rows) {
+    const json = JSON.stringify(row);
+    const line = json.length <= INSPECT_LINE_CHARS ? `  ${json}` : `  ${JSON.stringify(row, null, 1)}`;
+    const cost = line.length + (lines.length ? 2 : 0);
+    if (lines.length && chars + cost > INSPECT_PAGE_CHARS) break;
+    lines.push(line);
+    chars += cost;
+  }
+  const endOffset = meta.offset + lines.length;
+  return header + footer(lines.length, endOffset < meta.total ? endOffset : null) + lines.join(",\n") + end;
+}
+
 export function createContextTool(R: ToolDeps) {
   const pi = R.pi;
   const z = R.z;
@@ -86,6 +111,12 @@ export function createContextTool(R: ToolDeps) {
     entry.type === "message" &&
     "message" in entry &&
     isResult(entry.message);
+  function resultIds(active: readonly Result[], branch: readonly unknown[], extra?: Iterable<string>): string[] {
+    const ids = new Set(extra);
+    for (const m of active) ids.add(m.toolCallId);
+    for (const entry of branch) if (isMessageEntry(entry)) ids.add(entry.message.toolCallId);
+    return [...ids];
+  }
   function register(mode: "essential" | "discoverable") {
     if (R.registered) return;
     // Detect a previously loaded Freehand when OMP exposes its native inventory.
@@ -349,22 +380,25 @@ export function createContextTool(R: ToolDeps) {
             Number.isFinite(params.pageSize) && params.pageSize! > 0 ? Math.floor(params.pageSize!) : null;
           const pageSize =
             requestedPageSize === null ? (compact ? 15 : 25) : Math.min(50, Math.max(1, requestedPageSize));
-          const activeIds = s.active.map((m) => m.toolCallId);
-          const inspectRows = rows.map((r) => {
-            const shortId = shortIdOf(r.id, activeIds);
-            return {
-              id: r.id,
-              ...(shortId !== r.id ? { shortId } : {}),
-              tool: r.tool,
-              chars: r.chars,
-              ...(r.visibleChars !== r.chars ? { visibleChars: r.visibleChars } : {}),
-              ...(r.edited ? { edited: true } : {}),
-              ...(r.savedEdit ? { savedEdit: true } : {}),
-              ...(r.editable ? {} : { editable: false }),
-              preview: r.preview,
-              ...(r.nonTextBlocks !== undefined ? { nonTextBlocks: r.nonTextBlocks, mediaBytes: r.mediaBytes } : {}),
-            };
-          });
+          // A handle printed here must also work for actions that look beyond active context.
+          const ids = resultIds(s.active, branch, savedEdits.keys());
+          function* inspectRows() {
+            for (const r of rows.slice(offset, offset + pageSize)) {
+              const shortId = shortIdOf(r.id, ids);
+              yield {
+                id: r.id,
+                ...(shortId !== r.id ? { shortId } : {}),
+                tool: r.tool,
+                chars: r.chars,
+                ...(r.visibleChars !== r.chars ? { visibleChars: r.visibleChars } : {}),
+                ...(r.edited ? { edited: true } : {}),
+                ...(r.savedEdit ? { savedEdit: true } : {}),
+                ...(r.editable ? {} : { editable: false }),
+                preview: r.preview,
+                ...(r.nonTextBlocks !== undefined ? { nonTextBlocks: r.nonTextBlocks, mediaBytes: r.mediaBytes } : {}),
+              };
+            }
+          }
           const rawReport = await R.reclaimableReport(ctx, s, edits);
           const reclaimable = compact
             ? {
@@ -376,7 +410,6 @@ export function createContextTool(R: ToolDeps) {
             : withoutEconomicsScope(rawReport);
           const savedAssistant = [...savedEdits.keys()].filter((id) => ASSISTANT_ID.test(id)).length;
           const assistantEnabled = assistantAllowed(s, ctx);
-          const pageRows = inspectRows.slice(offset, offset + pageSize);
           const payload = {
             profile: s.profile,
             contextEdits: { mode: s.editsPaused ? "paused" : "active", saved: savedEdits.size },
@@ -389,12 +422,9 @@ export function createContextTool(R: ToolDeps) {
             total: rows.length,
             offset,
             pageSize,
-            returned: pageRows.length,
-            nextOffset: offset + pageSize < rows.length ? offset + pageSize : null,
-            results: pageRows,
             note: "Use action=meter for full prompt, effort, usage, and resource telemetry.",
           };
-          return R.reply(JSON.stringify(payload));
+          return R.reply(inspectJsonPage(payload, inspectRows()));
         }
         return R.reply(
           JSON.stringify(
@@ -446,13 +476,7 @@ export function createContextTool(R: ToolDeps) {
         else {
           const sel = normalizeIdSelector(params.id, params.ids);
           if (!sel.ok || sel.kind === "none") return R.reply("Supply id or 1–100 distinct exact IDs, not both.");
-          const restoreCandidates = [
-            ...new Set([
-              ...savedEdits.keys(),
-              ...s.active.map((m) => m.toolCallId),
-              ...branch.filter(isMessageEntry).map((e) => e.message.toolCallId),
-            ]),
-          ];
+          const restoreCandidates = resultIds(s.active, branch, savedEdits.keys());
           if (sel.kind === "single") {
             const resolved = resolveToolCallId(sel.id, restoreCandidates);
             if (!resolved.ok) {
@@ -641,13 +665,7 @@ export function createContextTool(R: ToolDeps) {
           s.transcriptBusy = false;
         }
       }
-      const resultIds = [
-        ...new Set([
-          ...s.active.map((m) => m.toolCallId),
-          ...branch.filter(isMessageEntry).map((e) => e.message.toolCallId),
-        ]),
-      ];
-      const resolved = resolveToolCallId(id, resultIds);
+      const resolved = resolveToolCallId(id, resultIds(s.active, branch));
       if (!resolved.ok && resolved.reason === "ambiguous")
         return R.reply("Ambiguous ID prefix; supply a longer prefix or full ID from inspect.");
       if (resolved.ok) id = resolved.id;
@@ -709,7 +727,7 @@ export function createContextTool(R: ToolDeps) {
       label: "Freehand Context",
       loadMode: R.registeredLoadMode,
       description:
-        'Freehand context controls; keeping stale output trimmed is the model\'s job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. The actions work as CLI subcommands (freehand_context inspect --level compact; freehand_context drop --ids <id|shortId>...) or as native tool parameters (action with id/ids/summary). inspect writes compact JSON to stdout: results[] rows carry id, optional shortId, tool, chars, optional mediaBytes, preview, plus reclaimable; pipe stdout to jq, not awk, even when the host display compacts it. Use pageSize (1–50; default 25, 15 with level="compact"). After a [FH pulse] inspect when candidates are unclear; drop only strict stale IDs (1–100 per batch), shorten to keep useful evidence, and recall before re-running a tool. drop/shorten/recall/restore accept full IDs or unambiguous shortId prefixes (>=6 chars). history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.',
+        'Freehand context controls; keeping stale output trimmed is the model\'s job, in one batch when a [Freehand context] reminder or alerted [FH pulse] appears. The actions work as CLI subcommands (freehand_context inspect --level compact; freehand_context drop --ids <id|shortId>...) or as native tool parameters (action with id/ids/summary). inspect writes JSON to stdout: results[] rows carry id, optional shortId, tool, chars, optional mediaBytes, preview, plus reclaimable; pipe stdout to jq, not awk, even when the host display compacts it. pageSize caps rows (1–50; default 25, 15 with level="compact"); use nextOffset for the next page. After a [FH pulse] inspect when candidates are unclear; drop only strict stale IDs (1–100 per batch), shorten to keep useful evidence, and recall before re-running a tool. drop/shorten/recall/restore accept full IDs or unambiguous shortId prefixes (>=6 chars). history/groups locate old results; output/archive/cache recover records; restore/reset reverse edits. pulse/meter report resources; models/effort/tools expose capabilities. help (query=topic or action) has details, including batch edits. Edits may affect cache; unknown usage is not zero. Preserve user/project constraints; delegate when useful.',
       parameters: z.object({
         action: z.enum([
           "inspect",

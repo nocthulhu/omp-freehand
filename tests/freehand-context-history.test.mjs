@@ -496,7 +496,7 @@ test("ambiguous prefixes are rejected for single edits and export, and skipped w
   assert.match(exportOut, /Transcript operation failed: Error: Ambiguous ID prefix/);
 });
 
-test("inspect emits compact JSON with pageSize/level=compact controls, shortIds, and omitted default fields", async (t) => {
+test("inspect emits lean JSON with pageSize/level=compact controls, shortIds, and omitted default fields", async (t) => {
   const h = await host(t);
   const idA = openaiId("eab100c051684c979941c7dc0b90649d");
   const idB = openaiId("fbb100c051684c979941c7dc0b90649d");
@@ -507,10 +507,6 @@ test("inspect emits compact JSON with pageSize/level=compact controls, shortIds,
 
   const raw = await h.execute({ action: "inspect" });
   const lean = j(raw);
-  assert.equal(raw, JSON.stringify(lean), "inspect uses compact JSON without pretty indentation");
-  assert.equal(raw.includes("\n"), false);
-  const pretty = JSON.stringify(lean, null, 2);
-  assert.ok(pretty.length > raw.length * 1.1, "compact JSON is significantly smaller than pretty JSON");
   assert.equal(lean.pageSize, 25);
   assert.equal(lean.returned, 5);
   assert.equal(lean.total, 5);
@@ -592,4 +588,75 @@ test("inspect emits compact JSON with pageSize/level=compact controls, shortIds,
   assert.equal(Object.hasOwn(mediaRow, "savedEdit"), false);
   assert.equal(mediaRow.nonTextBlocks, 1);
   assert.ok(mediaRow.mediaBytes > 0);
+});
+
+test("inspect pages long rows within the model-visible text budget without dropping candidates", async (t) => {
+  const h = await host(t);
+  const ids = Array.from({ length: 50 }, (_, i) => openaiId(i.toString(16).padStart(2, "0").padEnd(32, "a")));
+  for (const id of ids) pushLongResult(h, id, 'Quoted "\\"' + "\\".repeat(64) + " output".repeat(80));
+  h.branch.push(msg("u-inspect-budget", "user", "continue"));
+  h.observe();
+
+  for (const level of ["compact", undefined]) {
+    const first = await h.execute({ action: "inspect", level, pageSize: 50 });
+    const expectedTotal = j(first).total;
+    const seen = [];
+    let offset = 0;
+    do {
+      const raw = offset === 0 ? first : await h.execute({ action: "inspect", level, pageSize: 50, offset });
+      const page = j(raw);
+      const lines = raw.split("\n");
+      assert.ok(raw.length <= 3_700);
+      assert.ok(lines.every((line) => line.length < 400));
+      assert.equal(page.offset, offset);
+      assert.equal(page.pageSize, 50);
+      assert.equal(page.returned, page.results.length);
+      assert.ok(page.returned > 0 && page.returned < 50);
+      for (const row of page.results) {
+        assert.ok(lines.some((line) => line.includes(`"id":"${row.id}"`) && line.includes('"preview":')));
+        seen.push(row.id);
+      }
+      const end = offset + page.returned;
+      assert.equal(page.nextOffset, end < expectedTotal ? end : null);
+      offset = page.nextOffset;
+    } while (offset !== null);
+    assert.equal(seen.length, expectedTotal);
+    assert.equal(new Set(seen).size, expectedTotal);
+    assert.deepEqual(
+      seen.filter((id) => ids.includes(id)),
+      ids,
+    );
+    const beyond = j(await h.execute({ action: "inspect", level, offset: expectedTotal + 1 }));
+    assert.deepEqual(beyond.results, []);
+    assert.equal(beyond.nextOffset, null);
+  }
+});
+
+test("inspect short IDs do not resolve to inactive results on the recorded branch", async (t) => {
+  const h = await host(t);
+  const activeId = openaiId("eab100c051684c979941c7dc0b90649d");
+  const prefix = activeId.slice(0, 12);
+  const archivedIds = [prefix, openaiId("eab100c051614c979941c7dc0b90649d")];
+  for (const id of archivedIds) pushLongResult(h, id, "Archived result " + "B".repeat(500));
+  pushLongResult(h, activeId, "Live result " + "A".repeat(500));
+  h.branch.push(msg("u-with-history", "user", "follow-up after compaction"));
+  await h.events.context(
+    {
+      messages: h.branch
+        .filter((entry) => entry.type === "message" && !archivedIds.includes(entry.message.toolCallId))
+        .map((entry) => entry.message),
+    },
+    h.ctx,
+  );
+
+  const { results } = j(await h.execute({ action: "inspect", level: "compact" }));
+  assert.ok(results.every((row) => !archivedIds.includes(row.id)));
+  const { shortId } = results.find((row) => row.id === activeId);
+  assert.ok(shortId.length < activeId.length);
+  assert.match(await h.execute({ action: "recall", id: shortId }), /Live result/);
+  assert.match(await h.execute({ action: "shorten", id: shortId, summary: "live summary" }), /Saved/);
+  assert.deepEqual([...readEdits(h.branch).keys()], [activeId]);
+  assert.match(await h.execute({ action: "restore", id: shortId }), /Cleared 1 edits/);
+  assert.match(await h.execute({ action: "drop", ids: [shortId] }), /Dropped 1 result/);
+  assert.deepEqual([...readEdits(h.branch).keys()], [activeId]);
 });

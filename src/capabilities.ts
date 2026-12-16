@@ -4,7 +4,7 @@ import { effortChoices, finite } from "./common.ts";
 const HELP_TOPICS: Record<string, Record<string, string>> = {
   context: {
     inspect:
-      'List active result IDs as compact JSON: results[] rows carry id, optional shortId, tool, chars, optional mediaBytes, preview, plus reclaimable. Supports offset and pageSize (1–50; default 25, 15 with level="compact"). stdout is JSON even when display compacts it, so CLI filters use jq on .results[], not awk. Example: freehand_context inspect --level compact.',
+      'List active result IDs as JSON: results[] rows carry id, optional shortId, tool, chars, optional mediaBytes, preview, plus reclaimable. pageSize caps rows (1–50; default 25, 15 with level="compact"); use nextOffset as offset for the next page. stdout is JSON even when display compacts it, so CLI filters use jq on .results[], not awk. Example: freehand_context inspect --level compact.',
     groups:
       "Group active editable results by user turn or tool-call batch; query=turn|batch, optional id selects exact group; offset pages.",
     history:
@@ -51,7 +51,7 @@ export function operationHelp(queryRaw: unknown) {
   if (!q)
     return {
       topics,
-      note: 'Optional operations; query a topic or action for details. Positive triggers: reclaimable hotspots, cold-cache model switch, or recall of recorded originals. Context hygiene is the model\'s job: clean stale output in one batch when a reminder or alerted pulse appears. Editing may disturb cache. Native history and permissions remain unchanged. inspect returns compact JSON (results[] with id, optional shortId, tool, chars, optional mediaBytes, preview, plus reclaimable) even when display compacts it; CLI filters use jq on .results[], not awk. inspect supports offset and pageSize (1–50; default 25, 15 with level="compact"). drop/shorten/recall/restore/transcript_export accept full IDs or unambiguous shortId prefixes (>=6 chars). CLI examples: freehand_context inspect --level compact; freehand_context drop --ids <shortId1> <shortId2>.',
+      note: 'Optional operations; query a topic or action for details. Positive triggers: reclaimable hotspots, cold-cache model switch, or recall of recorded originals. Context hygiene is the model\'s job: clean stale output in one batch when a reminder or alerted pulse appears. Editing may disturb cache. Native history and permissions remain unchanged. inspect returns JSON (results[] with id, optional shortId, tool, chars, optional mediaBytes, preview, plus reclaimable) even when display compacts it; CLI filters use jq on .results[], not awk. pageSize caps rows (1–50; default 25, 15 with level="compact"); use nextOffset as offset for the next page. drop/shorten/recall/restore/transcript_export accept full IDs or unambiguous shortId prefixes (>=6 chars). CLI examples: freehand_context inspect --level compact; freehand_context drop --ids <shortId1> <shortId2>.',
     };
   if (Object.prototype.hasOwnProperty.call(HELP_TOPICS, q)) return { topic: q, actions: HELP_TOPICS[q] };
   for (const [topic, actions] of Object.entries(HELP_TOPICS))
