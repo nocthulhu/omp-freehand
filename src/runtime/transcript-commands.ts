@@ -5,7 +5,7 @@ import type { State } from "../common.ts";
 import { readEdits } from "../context.ts";
 import { buildTranscript, readStructural, prepareTranscriptEdit, prepareTranscriptRange } from "../transcript.ts";
 import type { AdoptResult, TranscriptDoc } from "../transcript.ts";
-import { transcriptRecovery, rollbackTranscriptTransaction } from "../transcript-journal.ts";
+import { transcriptRecovery, rollbackTranscriptTransaction, releaseRollbackEmission } from "../transcript-journal.ts";
 import { parseCompletionCommand } from "../completion-check.ts";
 import type { BaseRuntime, FileRuntime, HookCtx } from "./context.ts";
 import type { createLifecycle } from "./lifecycle.ts";
@@ -327,6 +327,7 @@ export function createTranscriptCommands(R: TranscriptCommandsDeps) {
     try {
       await pi.appendEntry(entry.entryType, entry.payload);
     } catch (e) {
+      releaseRollbackEmission(owner, recovery.id);
       return notifyUI(ctx, `Transcript rollback failed: ${String(e)}. Nothing changed.`, "warning");
     }
     const r = rt(s);

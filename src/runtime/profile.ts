@@ -65,7 +65,6 @@ export function createToolProfile(R: BaseRuntime): ToolProfile {
       base = s.original.filter((t) => t !== TOOL);
       if (reg && reg.names.size) base = base.filter((t) => reg.names.has(t));
       const activeNow = active.filter((t) => t !== TOOL);
-      const unrestricted = !isRestricted(s.profile);
       // Our own dynamic-grant additions count as expected-active and stay in
       // baseline even before the host reflects them.
       const own = new Set<string>(s.dynamicGrant && !s.dynamicGrant.revoked ? s.dynamicGrant.added : []);
@@ -76,15 +75,10 @@ export function createToolProfile(R: BaseRuntime): ToolProfile {
         base = base.filter((t) => !expected.has(t) || activeSet.has(t) || own.has(t));
         if (reg) {
           for (const t of activeNow)
-            if (!base.includes(t) && !own.has(t) && (unrestricted || (!expected.has(t) && reg.external.has(t))))
-              base.push(t);
-        } else if (unrestricted) {
-          for (const t of activeNow) if (!base.includes(t) && !own.has(t)) base.push(t);
+            if (!base.includes(t) && !own.has(t) && !expected.has(t) && reg.external.has(t)) base.push(t);
         }
       } else if (reg) {
-        for (const t of activeNow) if (!base.includes(t) && (unrestricted || reg.external.has(t))) base.push(t);
-      } else if (unrestricted) {
-        for (const t of activeNow) if (!base.includes(t)) base.push(t);
+        for (const t of activeNow) if (!base.includes(t) && reg.external.has(t)) base.push(t);
       }
     }
     s.original = base;

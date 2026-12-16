@@ -232,7 +232,7 @@ test("cleanup opportunity episodes dedup per backlog, survive read-only calls an
   p = j(await h.run("perf"));
   assert.equal(p.usageSummary.missedOpportunities, 1);
   assert.equal(p.usageSummary.cleanupOpportunityOpen, true);
-  assert.match(await h.execute({ action: "drop", ids: ["missing"] }), /not eligible/);
+  assert.match(await h.execute({ action: "drop", ids: ["missing"] }), /not found/);
   p = j(await h.run("perf"));
   assert.equal(p.usageSummary.missedOpportunities, 1);
   assert.equal(p.usageSummary.cleanupOpportunityOpen, true);

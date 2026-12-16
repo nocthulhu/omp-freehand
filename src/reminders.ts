@@ -105,6 +105,7 @@ export function claimFreehandReminders(
     if (options.hasActionableCleanupHint) state.toolRoundsSinceContext = 0;
   } else if (settings.contextReminders === "periodic") {
     contextDue = state.toolRoundsSinceContext >= Math.max(1, settings.contextReminderInterval);
+    if (options.hasActionableCleanupHint) state.toolRoundsSinceContext = 0;
   }
   if (!progress && !contextDue) return undefined;
   // Only a delivered claim or a suppressed duplicate consumes this batch key.

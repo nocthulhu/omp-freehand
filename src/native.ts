@@ -420,6 +420,7 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
       records = new Map();
       sessions.set(key, records);
     }
+    reason = undefined;
     const applied: string[] = [];
     const cleared: string[] = [];
     const desired = new Map<string, { handle: AnyHandle | undefined; value: unknown }>();
@@ -562,6 +563,7 @@ export function createNativeAdapter(options: { loadHost?: HostLoader } = {}): Na
       records = new Map();
       sessions.set(key, records);
     }
+    reason = undefined;
     const restored: string[] = [];
     const seen = new Set<string>();
     const visited = new Set<object>();

@@ -735,3 +735,25 @@ test("the real preset sections navigate to a Reminders section showing the guide
   press(KEY.esc);
   assert.deepEqual(await pending, { action: "cancel" });
 });
+
+test("pressing Escape when the terminal is too small opens dirty confirmation instead of dropping unsaved changes", async () => {
+  const { pending, press, frame } = open({
+    sections: PRESET_SECTIONS,
+    field: (key) => configEditorField(key, { base: "freehand-omp", overrides: {} }),
+    start: { base: "freehand-omp", overrides: {} },
+  });
+  press(KEY.right);
+  // Render at an under-minimum width so lastTooSmall becomes true.
+  const tiny = frame(20);
+  assert.ok(tiny.some((line) => line.includes("Terminal too small")));
+  // Pressing Esc while too small must not discard the dirty draft.
+  press(KEY.esc);
+  const widened = frame(100);
+  assert.ok(
+    widened.some((line) => line.includes("Discard changes & exit")),
+    widened.join("\n"),
+  );
+  // Confirm discard to close cleanly.
+  press(KEY.down, KEY.down, KEY.enter);
+  assert.deepEqual(await pending, { action: "cancel" });
+});

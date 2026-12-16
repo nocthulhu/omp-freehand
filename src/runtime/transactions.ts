@@ -11,6 +11,7 @@ import {
   settleTranscriptTransaction,
   transcriptRecovery,
   rollbackTranscriptTransaction,
+  releaseRollbackEmission,
 } from "../transcript-journal.ts";
 import type { BaseRuntime, HookCtx } from "./context.ts";
 
@@ -192,6 +193,7 @@ export function createTransactions(R: BaseRuntime) {
       r.status = `transcript edit reverted: provider rejected the request (${reason})`;
       return true;
     } catch (e) {
+      releaseRollbackEmission(pending.owner, recovery.id);
       r.status = `transcript edit revert failed: ${String(e)}`;
       return false;
     }

@@ -439,3 +439,22 @@ test("adaptive pressure alerts escalate by ten-point bands", () => {
   assert.notEqual(adaptiveCleanupAlertKey(pressure(69.9)), adaptiveCleanupAlertKey(pressure(70)));
   assert.equal(adaptiveCleanupAlertKey(pressure(100)), "pressure:13:9");
 });
+
+test("countRecordedRequests resets after reset_boundary", () => {
+  const assistant = () => ({ type: "message", message: { role: "assistant", usage: { input: 100 } } });
+  const branch = [assistant(), assistant(), { type: "reset_boundary" }, assistant()];
+  assert.equal(countRecordedRequests(branch), 1);
+});
+
+test("tail-small never approves zero-removal or zero-cache-read non-repaying rebuilds", () => {
+  const zeroRemoval = assessCleanupEconomics({ removedTokens: 0, tailTokens: 1_000, cost: OPUS });
+  assert.equal(zeroRemoval.pays, false);
+  assert.equal(zeroRemoval.reason, "not-yet");
+  const zeroRead = assessCleanupEconomics({
+    removedTokens: 1_000,
+    tailTokens: 1_000,
+    cost: { input: 5, cacheRead: 0, cacheWrite: 6.25 },
+  });
+  assert.equal(zeroRead.pays, false);
+  assert.equal(zeroRead.reason, "not-yet");
+});

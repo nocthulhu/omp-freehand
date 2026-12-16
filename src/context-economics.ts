@@ -167,7 +167,7 @@ export function assessCleanupEconomics(input: CleanupEconomicsInput): CleanupEco
   const pressureThreshold = positiveOrNull(input.pressureThreshold);
   const underPressure = pressure !== null && pressureThreshold !== null && pressure >= pressureThreshold;
   const paysBack = breakEvenRequests <= expected;
-  const smallTail = tailTokens <= CACHE_TAIL_TOKENS;
+  const smallTail = removedTokens > 0 && tailTokens <= CACHE_TAIL_TOKENS && (rebuildOnce === 0 || carryPerRequest > 0);
   let pays = cold || smallTail || underPressure || paysBack;
   let reason: CleanupEconomicsReason = cold
     ? "cold-cache"
@@ -234,7 +234,12 @@ export function countRecordedRequests(branch: readonly unknown[] | null | undefi
   let start = 0;
   for (let index = 0; index < branch.length; index++) {
     const record = branch[index] as { type?: unknown } | null | undefined;
-    if (record?.type === "compaction" || record?.type === "branch_summary" || record?.type === "context_rollover")
+    if (
+      record?.type === "compaction" ||
+      record?.type === "branch_summary" ||
+      record?.type === "context_rollover" ||
+      record?.type === "reset_boundary"
+    )
       start = index + 1;
   }
   let count = 0;

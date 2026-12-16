@@ -61,17 +61,29 @@ export function buildTranscript(
     cache.hash = hashed.hash;
   }
 
-  // Keep the complete branch group manifest (including groups omitted from the
-  // visible document) available to the in-memory parent for safe restoration.
-  const manifest = new Map<string, TranscriptEntry[]>();
-  const branchMessages = branchMessageList(branch);
-  for (const row of locateMessages(branchMessages, branch)) {
-    const entry = makeEntry(row, scope, edits, textMap);
-    if (!entry) continue;
-    const list = manifest.get(entry.group);
-    if (list) list.push(entry);
-    else manifest.set(entry.group, [entry]);
-  }
-  Object.defineProperty(base, KNOWN_GROUPS, { value: manifest, enumerable: false, configurable: true });
+  // Compute the complete branch group manifest (including groups omitted from
+  // the visible document) lazily on first read so per-turn writes avoid a
+  // redundant full-branch locate/projection pass.
+  let cachedManifest: Map<string, TranscriptEntry[]> | undefined;
+  const branchSnapshot = [...branch];
+  const editsSnapshot = new Map(edits);
+  Object.defineProperty(base, KNOWN_GROUPS, {
+    get() {
+      if (!cachedManifest) {
+        cachedManifest = new Map<string, TranscriptEntry[]>();
+        const branchMessages = branchMessageList(branchSnapshot);
+        for (const row of locateMessages(branchMessages, branchSnapshot)) {
+          const entry = makeEntry(row, scope, editsSnapshot, textMap);
+          if (!entry) continue;
+          const list = cachedManifest.get(entry.group);
+          if (list) list.push(entry);
+          else cachedManifest.set(entry.group, [entry]);
+        }
+      }
+      return cachedManifest;
+    },
+    enumerable: false,
+    configurable: true,
+  });
   return base;
 }

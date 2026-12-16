@@ -7,6 +7,7 @@ import { TRANSCRIPT_ENTRY } from "../src/transcript.ts";
 import {
   TRANSCRIPT_TRANSACTION_ENTRY,
   rollbackTranscriptTransaction,
+  releaseRollbackEmission,
   settleTranscriptTransaction,
   stageTranscriptTransaction,
   transcriptOverlayRecords,
@@ -290,4 +291,19 @@ test("structural transcript records from transcript.ts are accepted in a transac
   assert.deepEqual(transcriptOverlayRecords(commitOf(tx)), [
     { type: "custom", customType: TRANSCRIPT_ENTRY, data: { omitGroups: ["g:1"] } },
   ]);
+});
+
+test("releaseRollbackEmission allows retrying rollback after a failed append", () => {
+  const tx = stageTranscriptTransaction(OWNER, {
+    journal: [change("r-retry", "short")],
+    revert: [change("r-retry", null)],
+  });
+  const recovery = transcriptRecovery([commitOf(tx)], OWNER);
+  const first = rollbackTranscriptTransaction(OWNER, recovery);
+  assert.ok(first);
+  assert.equal(rollbackTranscriptTransaction(OWNER, recovery), undefined);
+  releaseRollbackEmission(OWNER, recovery.id);
+  const retried = rollbackTranscriptTransaction(OWNER, recovery);
+  assert.ok(retried);
+  assert.equal(retried.payload.id, recovery.id);
 });

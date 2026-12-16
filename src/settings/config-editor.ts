@@ -556,6 +556,7 @@ export function createConfigEditorComponent(
         if (lastTooSmall) {
           if (ev.kind === "key" && ev.key === "escape") {
             if (mode) mode = undefined;
+            else if (changed()) mode = { kind: "dirty", intent: "cancel", index: 0 };
             else finish({ action: "cancel" });
           }
           continue;

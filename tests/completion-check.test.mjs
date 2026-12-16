@@ -581,3 +581,37 @@ test("CLI usage errors exit 2 and run nothing; --help exits 0", async () => {
   assert.equal(await runCompletionCli(["--help"], io), 0);
   assert.match(lines.at(-1), /Usage: node scripts\/check-omp-result\.mjs -- <command>/);
 });
+
+test("distinct user requests with identical timestamps get independent completion checks", async (t) => {
+  const dir = temp(t);
+  const receipt = path.join(dir, "receipt.json");
+  const notes = [];
+  const check = createCompletionCheck();
+  const ctx = context({ sessionId: "s-same-ts", cwd: dir, notes });
+  check.set(ctx, validator(receipt, 1, "still failing"));
+  const sameTs = 1_700_000_000_000;
+  const ev1 = stopEvent({ requestAt: sameTs });
+  const stop1 = await check.onStop(ev1, ctx, execLikeOmp);
+  assert.equal(stop1?.continue, true);
+  // Second stop for request 1 is the recheck (does not continue again).
+  const recheck1 = await check.onStop({ ...ev1, stop_hook_active: true }, ctx, execLikeOmp);
+  assert.equal(recheck1, undefined);
+  // A second user message with the exact same timestamp is a new request and gets its own continuation.
+  const last2 = {
+    role: "assistant",
+    content: [{ type: "text", text: "Done 2." }],
+    stopReason: "stop",
+    timestamp: sameTs + 2,
+  };
+  const ev2 = {
+    ...ev1,
+    messages: [
+      ...ev1.messages,
+      { role: "user", content: [{ type: "text", text: "Second request." }], timestamp: sameTs },
+      last2,
+    ],
+    last_assistant_message: last2,
+  };
+  const stop2 = await check.onStop(ev2, ctx, execLikeOmp);
+  assert.equal(stop2?.continue, true, `expected fresh continuation for second request; notes=${JSON.stringify(notes)}`);
+});

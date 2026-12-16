@@ -480,11 +480,16 @@ function sessionIdOf(ctx: CompletionContext | undefined): string | undefined {
 // Without one, no continuation is allowed, since the one-per-request budget could not be enforced.
 function requestKeyOf(messages: unknown): string | undefined {
   if (!Array.isArray(messages)) return undefined;
-  for (let i = messages.length - 1; i >= 0; i--) {
+  let userCount = 0;
+  let latestTimestamp: number | undefined;
+  for (let i = 0; i < messages.length; i++) {
     const message = messages[i] as { role?: unknown; timestamp?: unknown } | null | undefined;
-    if (message?.role === "user") return typeof message.timestamp === "number" ? String(message.timestamp) : undefined;
+    if (message?.role !== "user") continue;
+    userCount++;
+    latestTimestamp =
+      typeof message.timestamp === "number" && Number.isFinite(message.timestamp) ? message.timestamp : undefined;
   }
-  return undefined;
+  return latestTimestamp !== undefined ? `${userCount}:${latestTimestamp}` : undefined;
 }
 
 function unsupported(notice: Notice, reason: string): undefined {

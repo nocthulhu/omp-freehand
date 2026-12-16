@@ -251,3 +251,23 @@ test('default tool invocation style keeps freehand_context(action="inspect") wor
     /Review freehand_context\(action="inspect"\) and drop or shorten stale results in one batch/,
   );
 });
+
+test("periodic context reminder resets its partial interval when a pulse already gave an actionable hint", () => {
+  const state = createFreehandReminderState(0);
+  const settings = {
+    progressReminders: "off",
+    progressReminderSeconds: 180,
+    progressReminderResponses: 3,
+    progressReminderMaxStreak: 3,
+    contextReminders: "periodic",
+    contextReminderInterval: 4,
+    contextReminderRepeat: 0,
+  };
+  state.toolRoundsSinceContext = 2;
+  const mid = claimFreehandReminders(state, settings, {
+    nowMs: 1_000,
+    hasActionableCleanupHint: true,
+  });
+  assert.equal(mid, undefined);
+  assert.equal(state.toolRoundsSinceContext, 0);
+});

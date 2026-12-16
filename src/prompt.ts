@@ -41,7 +41,11 @@ function prepareTactics(base: string[], mode: PromptMode): { blocks: string[]; r
     "user-instructions",
     "system-reminder",
   ]) {
-    if (prior.lastIndexOf(`<${tag}>`) > prior.lastIndexOf(`</${tag}>`)) return unchanged("protected-section");
+    let lastOpen = -1;
+    for (const match of prior.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>`, "g"))) lastOpen = match.index ?? lastOpen;
+    let lastClose = -1;
+    for (const match of prior.matchAll(new RegExp(`</${tag}\\s*>`, "g"))) lastClose = match.index ?? lastClose;
+    if (lastOpen > lastClose) return unchanged("protected-section");
   }
   if (/<project-context(?:\s|>)/.test(prior)) return unchanged("after-project-footer");
   if (lines.slice(a.j + 2, g.j).some((v, j) => j % 2 === 0 && v.trim()))

@@ -158,11 +158,11 @@ test("batch drop applies every applicable id once, reports skips by reason, and 
   assert.match(await h.execute({ action: "drop", id: "a", ids: ["b"] }), /not both/);
   assert.match(await h.execute({ action: "drop", ids: ["a", "a"] }), /distinct/);
   assert.match(await h.execute({ action: "drop", ids: ["assistant:msg1:" + "a".repeat(64)] }), /Assistant/);
-  assert.match(await h.execute({ action: "drop", ids: ["missing"] }), /not eligible/);
+  assert.match(await h.execute({ action: "drop", ids: ["missing"] }), /not found/);
   assert.equal(readEdits(h.branch).size, 0, "nothing applicable appends nothing");
   assert.match(
     await h.execute({ action: "drop", ids: ["a", "missing"] }),
-    /^Dropped 1 result \(≈\d+ tokens\); skipped 1: 1 not eligible\.$/,
+    /^Dropped 1 result \(≈\d+ tokens\); skipped 1: 1 not found\.$/,
   );
   assert.equal(readEdits(h.branch).size, 1);
   assert.match(
@@ -176,11 +176,11 @@ test("batch drop applies every applicable id once, reports skips by reason, and 
   );
   assert.match(
     await h.execute({ action: "drop", ids: Array.from({ length: 100 }, (_, i) => `missing${i}`) }),
-    /^Nothing dropped; skipped 100: 100 not eligible\.$/,
+    /^Nothing dropped; skipped 100: 100 not found\.$/,
   );
   assert.match(
     await h.execute({ action: "drop", ids: ["c", ...Array.from({ length: 99 }, (_, i) => `missing${i}`)] }),
-    /^Dropped 1 result \(≈\d+ tokens\); skipped 99: 99 not eligible\.$/,
+    /^Dropped 1 result \(≈\d+ tokens\); skipped 99: 99 not found\.$/,
   );
   assert.equal(readEdits(h.branch).size, 3);
 });
@@ -659,4 +659,36 @@ test("inspect short IDs do not resolve to inactive results on the recorded branc
   assert.match(await h.execute({ action: "restore", id: shortId }), /Cleared 1 edits/);
   assert.match(await h.execute({ action: "drop", ids: [shortId] }), /Dropped 1 result/);
   assert.deepEqual([...readEdits(h.branch).keys()], [activeId]);
+});
+
+test("single drop of an already-dropped result reports already dropped, and cache trims ids[]", async (t) => {
+  const h = await host(t);
+  h.observe();
+  assert.match(await h.execute({ action: "drop", id: "a" }), /Saved/);
+  assert.match(await h.execute({ action: "drop", id: "a" }), /already dropped/i);
+  const cached = j(await h.execute({ action: "cache", ids: ["  b  "] }));
+  assert.equal(cached.targets[0].id, "b");
+  assert.equal(cached.targets[0].status, "editable");
+});
+
+test("cache and groups include droppable media tool results when mediaEdits is drop", async (t) => {
+  const h = await host(t);
+  h.branch.push({
+    id: "m-img",
+    type: "message",
+    message: {
+      role: "toolResult",
+      toolCallId: "img1",
+      toolName: "read",
+      content: [
+        { type: "text", text: "image caption" },
+        { type: "image", data: "A".repeat(4_000), mimeType: "image/png" },
+      ],
+    },
+  });
+  h.observe();
+  const cached = j(await h.execute({ action: "cache", id: "img1" }));
+  assert.equal(cached.targets[0].status, "editable");
+  const grouped = j(await h.execute({ action: "groups" }));
+  assert.ok(grouped.activeEligible >= 4, "media result is counted in activeEligible");
 });

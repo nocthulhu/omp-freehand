@@ -124,8 +124,8 @@ export function readStructural(branch: readonly any[]): StructuralState {
           }
           const note = { id, afterId: afterId as string | null, text };
           const index = notes.findIndex((existing) => existing.id === id);
-          if (index >= 0) notes[index] = note;
-          else notes.push(note);
+          if (index >= 0) notes.splice(index, 1);
+          notes.push(note);
           usedNoteIds.add(id);
         }
       }

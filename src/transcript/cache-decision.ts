@@ -64,7 +64,25 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
   // change so a warm cache is not broken for a speculative restoration.
   if (input.changes.restoreGroups.length) indexes.push(0);
   if (input.changes.notesChanged) {
-    for (const entry of entries) if (entry.role === "note") indexes.push(indexById.get(entry.id)!);
+    const prevNotes: { id: string; afterId: string | null; text: string | null; index: number }[] = [];
+    let lastReal: string | null = null;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      if (entry.role === "note") prevNotes.push({ id: entry.id, afterId: lastReal, text: entry.text, index: i });
+      else lastReal = entry.id;
+    }
+    const nextById = new Map<string, { afterId: string | null; text: string; pos: number }>();
+    input.changes.notes.forEach((note, pos) => {
+      if (note.id) nextById.set(note.id, { afterId: note.afterId, text: note.text, pos });
+    });
+    let prevNextPos = -1;
+    for (const prev of prevNotes) {
+      const next = nextById.get(prev.id);
+      if (!next || next.text !== prev.text || next.afterId !== prev.afterId || next.pos < prevNextPos) {
+        indexes.push(prev.index);
+      }
+      if (next) prevNextPos = Math.max(prevNextPos, next.pos);
+    }
     for (const note of input.changes.notes) {
       if (!note.id || indexById.has(note.id)) continue;
       const anchor = note.afterId === null ? -1 : indexById.get(note.afterId);
@@ -73,7 +91,7 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
   }
   const earliest = indexes.length ? Math.min(...indexes) : null;
   // Tokens this batch removes from each entry, capped at the entry's own
-  // tokens. The tail T is what remains after the earliest edited entry once
+  // tokens. The tail T is what remains from the earliest edited entry onward once
   // those removals are subtracted: removed tokens are gone, not re-read, so
   // they must not inflate the cache-rebuild cost.
   const removedByIndex = new Map<number, number>();
@@ -110,7 +128,7 @@ export function cacheEditDecision(input: CacheEditInputs): CacheEditDecision {
     for (let index = earliest; index < entries.length; index++) {
       const tokens = textTokens(entries[index]!.text);
       suffixTokens += tokens;
-      if (index > earliest) tailTokens += Math.max(0, tokens - (removedByIndex.get(index) ?? 0));
+      tailTokens += Math.max(0, tokens - (removedByIndex.get(index) ?? 0));
     }
   }
   const prices = cachePrices({

@@ -198,6 +198,7 @@ export function planTranscriptText(text: string, lastDoc: TranscriptDoc, scope: 
   const incomingById = new Map<string, TranscriptEntry>();
   const incomingGroups = new Map<string, TranscriptEntry[]>();
   const usedNoteIds = new Set(lastNotes.ids);
+  const seenIncomingNoteIds = new Set<string>();
   const noteOrder: { id: string; afterId: string | null; text: string }[] = [];
   let lastReal: string | null = null;
   for (let index = 0; index < doc.entries.length; index++) {
@@ -215,7 +216,9 @@ export function planTranscriptText(text: string, lastDoc: TranscriptDoc, scope: 
       const id = rawEntry.id
         ? rawEntry.id
         : `note:${sha256Hex(`${lastReal ?? ""}\u0000${rawEntry.text}\u0000${index}`).slice(0, 16)}`;
-      if (usedNoteIds.has(id) && !lastNotes.byId.has(id)) return rejected(`Note entry ${index + 1} reuses an id.`);
+      if (seenIncomingNoteIds.has(id) || (usedNoteIds.has(id) && !lastNotes.byId.has(id)))
+        return rejected(`Note entry ${index + 1} reuses an id.`);
+      seenIncomingNoteIds.add(id);
       usedNoteIds.add(id);
       noteOrder.push({ id, afterId: lastReal, text: rawEntry.text });
       continue;

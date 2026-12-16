@@ -1016,7 +1016,11 @@ export function cacheAwareness(
     return { status: "invalid-selection", note: "Supply id or 1–25 exact IDs, not both." };
   const selected = [
     ...new Set<string>(
-      selector.kind === "single" ? [selector.id] : selector.kind === "many" ? (selector.ids as string[]) : [],
+      selector.kind === "single"
+        ? [selector.id]
+        : selector.kind === "many"
+          ? (selector.ids as string[]).map((x) => x.trim())
+          : [],
     ),
   ];
   const key = modelKey(ctx),
@@ -1048,7 +1052,7 @@ export function cacheAwareness(
   );
   const denominator = sums.input + sums.cacheRead + sums.cacheWrite;
   const cachedInputShare = denominator ? sums.cacheRead / denominator : null;
-  const editable = new Set(s.editsPaused ? [] : eligible(s).map((m) => m.toolCallId));
+  const editable = new Set(s.editsPaused ? [] : droppableEligible(s).map((m) => m.toolCallId));
   const targets = selected.map((id) => {
     const positions = s.layout?.positions.get(id) ?? [];
     const m = positions.length === 1 ? s.active.find((m) => m.toolCallId === id) : undefined;
@@ -1108,7 +1112,7 @@ export function contextGroups(
   const mode = typeof queryRaw === "string" && queryRaw.trim() ? queryRaw.trim() : "turn";
   if (mode !== "turn" && mode !== "batch") return { status: "invalid-query", note: "query=turn or batch" };
   const selected = typeof idRaw === "string" ? idRaw.trim() : "";
-  const active = new Map((s.editsPaused ? [] : eligible(s)).map((m) => [m.toolCallId, m]));
+  const active = new Map((s.editsPaused ? [] : droppableEligible(s)).map((m) => [m.toolCallId, m]));
   const recordedCounts = new Map<string, number>();
   const entryCounts = new Map<string, number>();
   for (const e of branch) {

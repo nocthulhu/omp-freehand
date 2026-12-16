@@ -509,7 +509,7 @@ export function createSettingsWorkspaceComponent(
         if (lastTooSmall) {
           if (ev.kind === "key" && ev.key === "escape") {
             if (mode) mode = undefined;
-            else if (embedded) setTab(0);
+            else if (embedded) embedded.handleInput("\x1b");
             else finish({ kind: "cancel" });
           }
           continue;

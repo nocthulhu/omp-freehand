@@ -253,3 +253,26 @@ test("adaptive telemetry clears a pending cold cache when the switch turn has no
   assert.equal(later.cold, false);
   assert.notEqual(later.reason, "cold-cache");
 });
+
+test("cache-aware edit timing holds restore/reset while the cache is warm and applies once cold", async (t) => {
+  const h = await host(t, {
+    config: { customPresets: "fx=native+editTiming:cache-aware", agents: "main=fx" },
+  });
+  h.branch.push({ id: "r-big", type: "message", message: result("big", "read", "X".repeat(40_000)) });
+  // First request is cold: drop applies immediately.
+  await h.prep();
+  await h.observe();
+  assert.match(await h.execute({ action: "drop", id: "big" }), /Saved/);
+  const droppedView = await h.observe();
+  assert.equal(dropped(droppedView, "big"), true);
+  await h.turn();
+  // Now the cache is warm; restoring must be held instead of breaking the warm cache.
+  assert.match(await h.execute({ action: "restore", id: "big" }), /Cleared/);
+  const warmRestore = await h.observe();
+  assert.equal(dropped(warmRestore, "big"), true, "restore is held while cache is warm");
+  // Switch model so the cache becomes cold; restore now reaches the model.
+  h.ctx.model = { ...h.ctx.model, id: "other-model" };
+  await h.prep();
+  const coldRestore = await h.observe();
+  assert.equal(Boolean(dropped(coldRestore, "big")), false, "restore reaches model once cache is cold");
+});

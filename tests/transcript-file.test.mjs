@@ -864,8 +864,8 @@ test("cache-aware tail excludes what the same batch removes, and keeps the repla
     ],
   });
   const decision = cacheEditDecision({ doc: doc(entries), changes: batch, ...warm });
-  // e1 (1000 tokens) plus e0's 4-token replacement; e0's 10k removed tokens are not re-written.
-  assert.equal(decision.tailTokens, 1_004);
+  // e1 (1000 tokens) plus t1 and e0's 4-token replacements; removed tokens are not re-written.
+  assert.equal(decision.tailTokens, 1_008);
   assert.equal(decision.apply, true);
   assert.equal(decision.removedTokens, 9_996 + 9_996);
 });
@@ -1209,4 +1209,98 @@ test("committed overlay transactions replay through readStructural and their set
     applied.entries.map((row) => row.id),
     ["u1", range.changes.notes.at(-1).id, "u3", "a3"],
   );
+});
+
+test("full-scope note reordering under the same anchor persists through journal replay", () => {
+  const u1 = msg("u1", "user", "hello");
+  const a1 = msg("a1", "assistant", "world");
+  const branch = [
+    u1,
+    a1,
+    noteRecord([
+      { id: "note:first", afterId: "u1", text: "First note" },
+      { id: "note:second", afterId: "u1", text: "Second note" },
+    ]),
+  ];
+  const messages = [u1.message, a1.message];
+  const doc = buildTranscript(messages, branch, new Map(), readStructural(branch), "full");
+  assert.deepEqual(
+    doc.entries.map((row) => row.id),
+    ["u1", "note:first", "note:second", "a1"],
+  );
+  const reordered = {
+    ...doc,
+    entries: [doc.entries[0], doc.entries[2], doc.entries[1], doc.entries[3]],
+  };
+  const adopted = prepareTranscriptEdit({
+    text: JSON.stringify(reordered),
+    lastDoc: doc,
+    messages,
+    branch,
+    edits: new Map(),
+    structural: readStructural(branch),
+    scope: "full",
+  });
+  assert.equal(adopted.status, "changed", adopted.reason);
+  const nextBranch = [
+    ...branch,
+    ...adopted.journal.map((entry) => ({ type: "custom", customType: entry.entryType, data: entry.payload })),
+  ];
+  const rebuilt = buildTranscript(messages, nextBranch, new Map(), readStructural(nextBranch), "full");
+  assert.deepEqual(
+    rebuilt.entries.map((row) => row.id),
+    ["u1", "note:second", "note:first", "a1"],
+  );
+});
+
+test("duplicate copies of an existing note id are rejected", () => {
+  const u1 = msg("u1", "user", "hello");
+  const branch = [u1, noteRecord([{ id: "note:dup", afterId: "u1", text: "Original" }])];
+  const doc = buildTranscript([u1.message], branch, new Map(), readStructural(branch), "full");
+  const dupDoc = {
+    ...doc,
+    entries: [...doc.entries, { ...doc.entries[1], text: "Copy" }],
+  };
+  const planned = prepareTranscriptEdit({
+    text: JSON.stringify(dupDoc),
+    lastDoc: doc,
+    messages: [u1.message],
+    branch,
+    edits: new Map(),
+    structural: readStructural(branch),
+    scope: "full",
+  });
+  assert.equal(planned.status, "rejected");
+  assert.match(planned.reason, /reuses an id/);
+});
+
+test("cacheEditDecision does not pull earliest index back to an unchanged early note", () => {
+  const entries = [
+    { id: "u1", role: "user", group: "g:u1", editable: false, text: "u1" },
+    { id: "note:early", role: "note", group: "note:note:early", editable: true, text: "keep me" },
+    { id: "t1", role: "toolResult", group: "g:t1", editable: true, tool: "read", text: "x".repeat(40_000) },
+    { id: "u2", role: "user", group: "g:u2", editable: false, text: "u2" },
+  ];
+  const doc = { version: 1, scope: "safe", instructions: "x", entries, hash: "" };
+  const decision = cacheEditDecision({
+    doc,
+    changes: {
+      status: "changed",
+      toolEdits: [],
+      omitGroups: [],
+      restoreGroups: [],
+      notes: [
+        { id: "note:early", afterId: "u1", text: "keep me" },
+        { id: "note:late", afterId: "u2", text: "added at end" },
+      ],
+      textEdits: [],
+      notesChanged: true,
+      noteDrops: [],
+    },
+    model: "test/model",
+    lastModel: "test/model",
+    lastRequestAt: 1_000,
+    now: 2_000,
+  });
+  assert.equal(decision.tailTokens, 0, "unchanged early note must not drag the 10k-token middle entry into tailTokens");
 });

@@ -525,6 +525,7 @@ export function createFreehandCommand(R: CommandDeps) {
         "Telemetry",
         "Meter style",
         "Edit timing",
+        "Media edits",
         "Cues",
         "Reminders",
         "TTSR",
@@ -979,7 +980,7 @@ export function createFreehandCommand(R: CommandDeps) {
         ),
         "info",
       );
-    if (cmd === "pulse") return notifyUI(ctx, await footer(ctx, s), "info");
+    if (cmd === "pulse") return notifyUI(ctx, await footer(ctx, s, R.pulseOptions(ctx, s)), "info");
     if (cmd === "resources") return notifyUI(ctx, JSON.stringify(resourceLedger(ctx), null, 2), "info");
     if (cmd === "resources tree") return notifyUI(ctx, JSON.stringify(treeResources(ctx), null, 2), "info");
     return UNHANDLED;

@@ -208,8 +208,11 @@ export function createUsageEdits(R: UsageEditsDeps) {
     const pending = [...edits].filter(
       ([id, text]) => s.layout?.positions.has(id) && !s.ambiguousIds?.has(id) && previous?.get(id) !== text,
     );
-    if (!pending.length) return commit(edits);
-    const heldIds = new Set(pending.map(([id]) => id));
+    const restoredIds = previous
+      ? [...previous.keys()].filter((id) => !edits.has(id) && s.layout?.positions.has(id) && !s.ambiguousIds?.has(id))
+      : [];
+    if (!pending.length && !restoredIds.length) return commit(edits);
+    const heldIds = new Set([...pending.map(([id]) => id), ...restoredIds]);
     const visible = new Map(edits);
     for (const id of heldIds) {
       const last = previous?.get(id);
@@ -232,7 +235,7 @@ export function createUsageEdits(R: UsageEditsDeps) {
           status: "changed",
           toolEdits: pending.map(([id, replacement]) => ({ id, replacement })),
           omitGroups: [],
-          restoreGroups: [],
+          restoreGroups: restoredIds,
           notes: [],
           textEdits: [],
           assistantEdits: [],

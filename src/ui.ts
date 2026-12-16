@@ -1320,6 +1320,14 @@ async function presetActions(
     {
       label: "Rename",
       run: async () => {
+        if (references.some((r) => r.includes("active session"))) {
+          notifyUI(
+            ctx,
+            `Preset ${name} has active session pins. Run /freehand preset auto or re-select in pinned sessions before renaming.`,
+            "warning",
+          );
+          return undefined;
+        }
         const next = await askPresetName(
           ctx,
           `New name for ${name}`,

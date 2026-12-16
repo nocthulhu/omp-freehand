@@ -559,3 +559,22 @@ test("ompSetting and ompFlag return null for missing or throwing handles", async
   assert.equal(await noHost.ompSetting(ctx, "providersCacheWarming"), null);
   assert.equal(await noHost.ompFlag(ctx, "providersCacheWarming"), null);
 });
+
+test("sync clears stale override failure reason on a subsequent successful sync", async () => {
+  const host = fakeHost();
+  let failOnce = true;
+  const origOverride = host.handles.ttsrEnabled.override;
+  host.handles.ttsrEnabled.override = (settings, value) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error("transient override error");
+    }
+    return origOverride(settings, value);
+  };
+  const adapter = createNativeAdapter({ loadHost: async () => host.handles });
+  const first = await adapter.sync(ctx, { profile: "context", ttsr: "off" });
+  assert.match(first.reason ?? "", /transient override error/);
+  const second = await adapter.sync(ctx, { profile: "context", ttsr: "off" });
+  assert.equal(second.reason, undefined);
+  assert.ok(second.applied.includes("ttsr.enabled"));
+});

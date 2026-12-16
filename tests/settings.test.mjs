@@ -1054,3 +1054,12 @@ test("nativeOmpCommand verifies the omp binary and node/bun entry-point launcher
   assert.equal(nativeOmpCommand("/usr/bin/node", "/x/omp.jsx"), null);
   assert.equal(nativeOmpCommand("/usr/bin/node", "/x/my-omp.js"), null);
 });
+
+test("validateNativePreferences rejects off-grid stepped number values like pressureThreshold=61", () => {
+  const bad = validateNativePreferences({ pressureThreshold: 61 });
+  assert.deepEqual(bad.ignored, ["pressureThreshold"]);
+  assert.deepEqual(bad.preferences, {});
+  const good = validateNativePreferences({ pressureThreshold: 65 });
+  assert.deepEqual(good.ignored, []);
+  assert.deepEqual(good.preferences, { pressureThreshold: 65 });
+});

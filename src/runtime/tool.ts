@@ -547,18 +547,19 @@ export function createContextTool(R: ToolDeps) {
           const resolved = resolveToolCallId(rawId, activeIds);
           let id = rawId;
           let skip: string | null = null;
-          if (resolved.ok) {
+          if (ASSISTANT_ID.test(rawId)) skip = "assistant";
+          else if (resolved.ok) {
             id = resolved.id;
             if (resolvedSeen.has(id)) skip = "duplicate";
             else resolvedSeen.add(id);
           } else if (resolved.reason === "ambiguous") skip = "ambiguous";
+          else if (resolved.reason === "not-found") skip = "not-found";
           const current = active.get(id);
           const isMedia = current ? !textOnly(current) && hasImageBlock(current) : false;
           const currentVisible = edits.get(id) ?? (current ? textOf(current) : "");
           const marker = markerFor(id);
           if (!skip) {
-            if (ASSISTANT_ID.test(id)) skip = "assistant";
-            else if (!current || !droppableNow.has(current) || (resultCounts.get(id) ?? 0) > 1) skip = "not-eligible";
+            if (!current || !droppableNow.has(current) || (resultCounts.get(id) ?? 0) > 1) skip = "not-eligible";
             else if (savedEdits.has(id) && currentVisible === marker) skip = "already-edited";
             else if (!isMedia && !savedEdits.has(id) && currentVisible.length <= 120) skip = "too-small";
             else if (!isMedia && marker.length >= currentVisible.length) skip = "would-not-reduce";
@@ -574,6 +575,7 @@ export function createContextTool(R: ToolDeps) {
         }
         const label: Record<string, string> = {
           assistant: "assistant message",
+          "not-found": "not found",
           "not-eligible": "not eligible",
           "already-edited": "already edited",
           "too-small": "too small",
@@ -702,9 +704,12 @@ export function createContextTool(R: ToolDeps) {
       const summary = params.summary?.trim() ?? "";
       if (params.action === "shorten" && !summary) return R.reply("Provide a nonempty summary.");
       const replacement = params.action === "drop" ? marker : `${marker}\n${summary}`;
+      const currentVisible = edits.get(id) ?? textOf(current);
+      if (params.action === "drop" && savedEdits.has(id) && currentVisible === marker)
+        return R.reply("Result is already dropped; use restore or reset to reverse.");
       const isMediaDrop =
         params.action === "drop" && !savedEdits.has(id) && !textOnly(current) && hasImageBlock(current);
-      if (!isMediaDrop && replacement.length >= (edits.get(id)?.length ?? textOf(current).length))
+      if (!isMediaDrop && replacement.length >= currentVisible.length)
         return R.reply("Replacement would not reduce visible text.");
       s.transcriptBusy = true;
       try {

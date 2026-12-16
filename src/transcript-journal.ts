@@ -277,3 +277,7 @@ export function rollbackTranscriptTransaction(
   emitted.add(key);
   return entry;
 }
+
+export function releaseRollbackEmission(owner: string, id: string): void {
+  if (validOwner(owner) && typeof id === "string" && id.length) emitted.delete(ackKey(owner, id));
+}
